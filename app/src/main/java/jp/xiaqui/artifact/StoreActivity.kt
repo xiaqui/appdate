@@ -521,7 +521,9 @@ class StoreActivity : Activity() {
                             selected = updated.repo; releaseId = null; render()
                         }
                     }
-                } catch (e: ImportFailure) { field.error = e.message }
+                } catch (e: ImportFailure) {
+                    if (hasGitHub) field.error = e.message else notice(e.message.orEmpty())
+                }
             }
         }
         dialog.show()
