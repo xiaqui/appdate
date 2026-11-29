@@ -132,6 +132,7 @@ class PostPhaseTest {
         var approved = emptyList<ForgejoCandidate>()
         lateinit var dialog: AlertDialog
         lateinit var boxes: List<CheckBox>
+        lateinit var held: AlertDialog
         try {
             inst.waitForIdleSync()
             inst.runOnMainSync {
@@ -166,9 +167,12 @@ class PostPhaseTest {
                 assertEquals(listOf(two), approved)
                 assertFalse(dialog.isShowing)
 
-                val held = requireNotNull(forgejoApprovalDialog(activity,
+                held = requireNotNull(forgejoApprovalDialog(activity,
                     ForgejoDiscoveryReport(listOf(one), emptyList(), 1)) { approved = it })
                 held.show()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
                 val heldBox = all(held.window!!.decorView).filterIsInstance<CheckBox>().single()
                 assertTrue(heldBox.isShown)
                 assertTrue(heldBox.height > 0)
