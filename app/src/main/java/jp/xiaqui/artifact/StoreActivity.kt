@@ -141,8 +141,8 @@ class StoreActivity : Activity() {
         panel.addView(Button(this).apply { text = title; isAllCaps = false; setOnClickListener { doIt() } })
     }
     private fun notice(value: String) = AlertDialog.Builder(this).setMessage(value).setPositiveButton("閉じる", null).show()
-    private fun <T> work(title: String, run: () -> T, done: (T) -> Unit = { render() },
-        failed: ((Throwable) -> Unit)? = null) {
+    private fun <T> work(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
+        done: (T) -> Unit = { render() }) {
         if (busy) return
         busy = true
         page(title)
