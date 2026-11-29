@@ -58,6 +58,24 @@ class RepoMigrationTest {
         try { m.rename(r,new,true); fail() } catch (_: ImportFailure) {}
         assertNotNull(c.get(old)); assertNull(c.get(new)); reset()
     }
+    @Test fun renameUpdatesTheGitHubSourceWithoutChangingForgejo() {
+        reset(); val c = Catalog(context); var r = populated(c)
+        val githubKey = sourceIdentity(PROVIDER_GITHUB, "https://github.com", 42).key
+        val forgeKey = sourceIdentity(PROVIDER_FORGEJO, "https://forge.example", 7).key
+        val github = DistributionSource(githubKey, PROVIDER_GITHUB, "https://github.com", 42, old, 0,
+            history = r.history.map { release -> release.copy(sourceKey = githubKey,
+                assets = release.assets.map { it.copy(sourceKey = githubKey) }) })
+        val forge = DistributionSource(forgeKey, PROVIDER_FORGEJO, "https://forge.example", 7,
+            "xiaqui/forge-copy", 1)
+        c.update(r) { it.copy(sources = listOf(github, forge)) }
+        r = requireNotNull(c.get(old))
+        try {
+            val renamed = c.migrate(r, new, 42, true)
+            assertEquals(new, renamed.sources.single { it.provider == PROVIDER_GITHUB }.repository)
+            assertEquals(42L, renamed.sources.single { it.provider == PROVIDER_GITHUB }.repositoryId)
+            assertEquals(forge, renamed.sources.single { it.provider == PROVIDER_FORGEJO })
+        } finally { reset() }
+    }
     @Test fun unreadableOldKeyDoesNotDeleteCiphertextOrRegistration() {
         reset(); val c=Catalog(context); val r=populated(c); val v=StoredAuth(context)
         v.use(old,"fixture")

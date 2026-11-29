@@ -91,8 +91,15 @@ class ReleaseIntegrityFlowTest {
             assertEquals(2, requests)
             assertEquals(saved, StoreService(context, Catalog(context)).saved(current, asset))
             assertEquals(sha, SavedShelf(context).forInstall(saved) { sha256File(saved) })
-            val initialSource = current.sources.single()
-            val interrupted = catalog.replaceSourceState(current, initialSource.copy(error = "${CHECKSUM_UNAVAILABLE}HTTP 401"))
+            service.refresh(current, inspectApks = false)
+            val passive = requireNotNull(catalog.get(local.repo))
+            val passiveAsset = passive.visible.first().assets.single()
+            assertEquals(sha, passiveAsset.digest)
+            assertNotNull(passive.sources.single().inspected[passiveAsset.identity()])
+            assertEquals(saved, service.saved(passive, passiveAsset))
+            assertEquals(3, requests)
+            val initialSource = passive.sources.single()
+            val interrupted = catalog.replaceSourceState(passive, initialSource.copy(error = "${CHECKSUM_UNAVAILABLE}HTTP 401"))
             assertEquals(sha, SavedShelf(context).forInstall(saved) { sha256File(saved) })
             val active = catalog.replaceSourceState(interrupted, initialSource)
             val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", saved)
@@ -127,7 +134,7 @@ class ReleaseIntegrityFlowTest {
             val fromBackup = service.save(withBackup, withBackup.visible.first(), withBackup.visible.first().assets.single())
             files += fromBackup
             assertEquals(sha, SavedShelf(context).forInstall(fromBackup) { sha256File(fromBackup) })
-            assertEquals(3, requests)
+            assertEquals(4, requests)
             binaryCode = 200
             showList = false
             integrity.setRequired(key, false)

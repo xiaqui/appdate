@@ -352,7 +352,13 @@ internal class Catalog(context: Context) {
         if (current?.revision != r.revision) throw ImportFailure("確認中に登録が変わりました。編集を開き直してください。")
         if (get(name) != null && name != r.repo) throw ImportFailure("変更先は登録済みです。双方を保持しました。保存内容を確認して重複登録を手動で解決してください。")
         if (canonical(name) != name && canonical(name) != r.repo) throw ImportFailure("変更先は他の改名履歴と衝突しています。双方を保持しました。")
-        val updated = current.copy(repo = name, githubId = id, previews = previews, revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
+        val renamedSources = current.sources.map { source ->
+            if (source.provider == PROVIDER_GITHUB && source.repository == r.repo)
+                source.copy(repositoryId = id, repository = name)
+            else source
+        }
+        val updated = current.copy(repo = name, githubId = id, previews = previews, sources = renamedSources,
+            revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
         val aliases = JSONObject(prefs.getString("@aliases", "{}")!!)
         aliases.keys().asSequence().toList().forEach { key -> if (aliases.getString(key) == r.repo) aliases.put(key, name) }
         aliases.remove(name)

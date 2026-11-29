@@ -237,22 +237,21 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 integrity.observe(integrity.sourceKey(original), history)
                 val known = original.inspected.toMutableMap()
                 val errors = mutableListOf<String>()
-                val latest = history.firstOrNull { current.previews || !it.preview }
-                if (inspectApks) for (asset in latest?.assets.orEmpty().take(4)) {
+                history = history.map { release -> release.copy(assets = release.assets.map { asset ->
                     val previous = original.history.asSequence().flatMap { it.assets.asSequence() }
                         .firstOrNull { it.id == asset.id && it.size == asset.size && it.updated == asset.updated &&
                             it.releaseId == asset.releaseId && it.checksum == asset.checksum &&
-                            (asset.digest == null || it.digest == asset.digest) }
+                            (asset.digest == null || it.digest == asset.digest) && known[it.identity()] != null }
+                    if (previous?.digest != null) asset.copy(digest = previous.digest) else asset
+                }) }
+                val latest = history.firstOrNull { current.previews || !it.preview }
+                if (inspectApks) for (asset in latest?.assets.orEmpty().take(4)) {
                     val needsList = integrity.needed(integrity.sourceKey(original), asset.releaseId)
                     if (needsList && asset.checksum == null) {
                         errors += "${asset.name}: ${CHECKSUM_ERROR}このReleaseには一覧が必要です。"
                         continue
                     }
-                    if (previous != null && known[previous.identity()] != null && original.error.isEmpty()) {
-                        history = history.map { release -> release.copy(assets = release.assets.map { if (it.id == asset.id) previous else it }) }
-                        continue
-                    }
-                    if (asset.identity() in known && asset.checksum == null && original.error.isEmpty()) continue
+                    if (asset.identity() in known && original.error.isEmpty()) continue
                     try {
                         val shadow = current.copy(sources = catalog.sources(current).map { if (it.key == original.key) original.copy(history = history) else it })
                         val parsed = fetch(shadow, asset, inspectAllowed) { file, info, _ -> info to sha256File(file) }
