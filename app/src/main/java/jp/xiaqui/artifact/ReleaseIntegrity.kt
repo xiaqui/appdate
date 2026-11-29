@@ -14,7 +14,9 @@ import java.security.MessageDigest
 internal const val CHECKSUM_NAME = "SHA256SUMS"
 internal const val MAX_CHECKSUM_BYTES = 64L * 1024
 internal const val CHECKSUM_ERROR = "SHA256SUMS検証："
-internal class ChecksumFailure(reason: String) : ImportFailure(CHECKSUM_ERROR + reason)
+internal const val CHECKSUM_UNAVAILABLE = "SHA256SUMS取得："
+internal class ChecksumFailure(reason: String, unavailable: Boolean = false) :
+    ImportFailure((if (unavailable) CHECKSUM_UNAVAILABLE else CHECKSUM_ERROR) + reason)
 internal data class ChecksumAsset(val id: Long, val size: Long, val url: String, val updated: String)
 internal val invalidChecksumAsset = ChecksumAsset(0, 0, "", "")
 
@@ -64,9 +66,10 @@ internal fun readChecksumBytes(input: InputStream, attachment: ChecksumAsset, al
         override fun read(b: ByteArray, off: Int, len: Int): Int { allowed(); return super.read(b, off, len) }
         override fun read(): Int { allowed(); return super.read() }
     }
-    if (attachment.size !in 1..MAX_CHECKSUM_BYTES ||
-        transfer(guarded, output, attachment.size) != attachment.size)
-        throw ImportFailure("SHA256SUMSの取得サイズが一致しません。")
+    if (attachment.size !in 1..MAX_CHECKSUM_BYTES) throw ChecksumFailure("一覧のサイズが上限外です。")
+    val size = try { transfer(guarded, output, attachment.size) }
+    catch (_: ImportFailure) { throw ChecksumFailure("一覧が添付サイズを超えています。") }
+    if (size != attachment.size) throw ChecksumFailure("一覧の取得が途中で終了しました。", unavailable = true)
     return output.toByteArray()
 }
 
@@ -203,11 +206,13 @@ internal class ReleaseIntegrity(context: Context) {
             throw ChecksumFailure("このReleaseには一覧が必要です。")
         if (list == null) return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, null)
         if (list.id <= 0 || apk.releaseId <= 0) throw ChecksumFailure("Release添付が重複・不正です。")
-        val expected = try { parseExpectedChecksum(load(list), apk.name) }
+        val bytes = try { load(list) }
         catch (failure: Exception) {
-            if (failure is InterruptedException || failure is UpdateDeferred) throw failure
-            throw ChecksumFailure(storeError(failure))
+            if (failure is InterruptedException || failure is UpdateDeferred || failure is ChecksumFailure) throw failure
+            throw ChecksumFailure(storeError(failure), unavailable = true)
         }
+        val expected = try { parseExpectedChecksum(bytes, apk.name) }
+        catch (failure: ImportFailure) { throw ChecksumFailure(storeError(failure)) }
         if (sha256File(staged) != expected) throw ChecksumFailure("保存したAPKのSHA-256が一覧と一致しません。")
         return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, list, expected)
     }

@@ -137,7 +137,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val now = System.currentTimeMillis()
             catalog.update(r) {
-                val snapshot = if (errors.isEmpty() || it.fetched == 0L || errors.any { CHECKSUM_ERROR in it }) history else it.history
+                val snapshot = if (errors.isEmpty() || it.fetched == 0L ||
+                    errors.any { CHECKSUM_ERROR in it || CHECKSUM_UNAVAILABLE in it }) history else it.history
                 val retained = snapshot.flatMap { release -> release.assets }.map { asset -> asset.identity() }.toSet()
                 it.copy(history = snapshot, checked = now, fetched = if (errors.isEmpty()) now else it.fetched,
                     error = errors.joinToString("\n"), inspected = (it.inspected + known).filterKeys(retained::contains))
@@ -289,7 +290,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
 
     fun saved(r: Registration, a: ReleaseApk): File? {
         val origin = source(r, a)
-        return shelf.verified(r.repo, a, binding = binding(origin, a), requiredProofs = failedSourceProofs(r, origin, a))
+        return shelf.verified(r.repo, a, binding = binding(origin, a),
+            requiredProofs = failedSourceProofs(r, origin, a), expectedInfo = r.inspected[a.identity()])
     }
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)

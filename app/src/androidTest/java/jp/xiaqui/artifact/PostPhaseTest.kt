@@ -231,6 +231,52 @@ class PostPhaseTest {
         }
     }
 
+    @Test fun downloadResultAndCurrentAssetAreShownWithoutAnOldSavedStatus() {
+        val preferences = AutoSettings(context).apply { startupEnabled = false; periodicEnabled = false }.prefs
+        AutoUpdates.run(context, AutoTrigger.MANUAL, approved = emptyMap())
+        val catalog = Catalog(context)
+        val shelf = SavedShelf(context)
+        val original = File(context.applicationInfo.sourceDir)
+        val installed = Installation.describe(context, original)
+        val newer = installed.copy(label = "保存状態テスト", code = installed.code + 1)
+        val repo = "ui/selected-download"
+        val old = ReleaseApk(624, "old.apk", original.length(), null)
+        val current = ReleaseApk(625, "latest.apk", original.length(), null)
+        val registration = catalog.register(null, repo, true)
+        val saved = shelf.save(original.copyTo(File.createTempFile("ui-old-", ".apk", context.cacheDir), true),
+            old.name, installed, "GitHub Release", repo, "old", old)
+        catalog.update(registration) { it.copy(history = listOf(StoreRelease(1, "最新タグ", "2026", false, listOf(current))),
+            inspected = mapOf(current.identity() to newer)) }
+        preferences.edit().putString("repo:$repo", "保存済み").commit()
+        val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                val views = all(activity.window.decorView)
+                assertTrue(views.filterIsInstance<TextView>().any { it.text.contains("一括ダウンロード：取得対象なし") })
+                views.single { it.isClickable && it.contentDescription?.startsWith("保存状態テスト ·") == true }.performClick()
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            var currentState = emptyList<String>()
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                inst.runOnMainSync {
+                    currentState = all(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+                }
+                if ("最新APKを取得" in currentState) break
+                Thread.sleep(40)
+            }
+            assertTrue(currentState.toString(), "未取得・有効な保存APKなし" in currentState)
+            assertTrue("最新APKを取得" in currentState)
+            assertFalse(currentState.any { it.contains("自動/一括取得：保存済み") })
+            assertTrue(saved.isFile)
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+            preferences.edit().remove("manual-summary").remove("repo:$repo").commit()
+            shelf.delete(saved)
+            catalog.remove(repo)
+        }
+    }
+
     private fun all(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { all(view.getChildAt(it)) } else emptyList()
 }

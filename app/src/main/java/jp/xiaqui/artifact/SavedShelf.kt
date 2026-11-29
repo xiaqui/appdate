@@ -87,11 +87,14 @@ internal class SavedShelf(private val context: Context) {
     }
 
     fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest, binding: ReleaseBinding? = null,
-        requiredProofs: List<ReleaseBinding> = emptyList()): File? =
+        requiredProofs: List<ReleaseBinding> = emptyList(), expectedInfo: ApkInfo? = null): File? =
         synchronized(lock) {
             candidates(repo, asset, binding).firstOrNull { file ->
                 val r = record(file) ?: return@firstOrNull false
                 if (file.length() != asset.size) return@firstOrNull false
+                if (expectedInfo != null && (r.optString("package") != expectedInfo.pkg ||
+                        r.optString("signer") != expectedInfo.signer || r.optLong("versionCode") != expectedInfo.code))
+                    return@firstOrNull false
                 if (binding != null && (binding.list != null || integrity.needed(binding.source, binding.releaseId)) &&
                     bindings(r).none { sameAsset(it, binding) && it.expected != null }) return@firstOrNull false
                 if (!bindings(r).containsAll(requiredProofs)) return@firstOrNull false
@@ -116,7 +119,8 @@ internal class SavedShelf(private val context: Context) {
         if (bindings.any { !integrity.permits(it) || it.expected != null && it.expected != sha })
             throw ImportFailure("SHA256SUMSの検証結果が保存APKと一致しません。")
         if (repo != null && asset != null) {
-            val existing = verified(repo, asset, sha, bindings.lastOrNull()) ?: verifiedAcrossSources(info, sha)
+            val existing = verified(repo, asset, sha, bindings.lastOrNull(), expectedInfo = info)
+                ?: verifiedAcrossSources(info, sha)
             if (existing != null) {
                 val r = requireNotNull(record(existing))
                 writeBindings(r, (bindings(r) + bindings).associateBy(ReleaseBinding::key).values.toList())
