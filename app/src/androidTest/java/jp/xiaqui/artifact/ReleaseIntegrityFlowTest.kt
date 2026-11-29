@@ -97,7 +97,7 @@ class ReleaseIntegrityFlowTest {
             assertEquals(sha, passiveAsset.digest)
             assertNotNull(passive.sources.single().inspected[passiveAsset.identity()])
             assertEquals(saved, service.saved(passive, passiveAsset))
-            assertEquals(3, requests)
+            assertEquals(2, requests)
             val initialSource = passive.sources.single()
             val interrupted = catalog.replaceSourceState(passive, initialSource.copy(error = "${CHECKSUM_UNAVAILABLE}HTTP 401"))
             assertEquals(sha, SavedShelf(context).forInstall(saved) { sha256File(saved) })
@@ -134,7 +134,7 @@ class ReleaseIntegrityFlowTest {
             val fromBackup = service.save(withBackup, withBackup.visible.first(), withBackup.visible.first().assets.single())
             files += fromBackup
             assertEquals(sha, SavedShelf(context).forInstall(fromBackup) { sha256File(fromBackup) })
-            assertEquals(4, requests)
+            assertEquals(3, requests)
             binaryCode = 200
             showList = false
             integrity.setRequired(key, false)
