@@ -30,8 +30,12 @@ class ReleaseIntegrityFlowTest {
         var requests = 0
         val api = ForgejoProvider({ if (it == key) "fixture-token" else null }) { url ->
             object : HttpURLConnection(url) {
+                private var authorization: String? = null
+                override fun setRequestProperty(name: String, value: String) {
+                    if (name == "Authorization") authorization = value
+                }
                 override fun getResponseCode(): Int {
-                    assertEquals("token fixture-token", getRequestProperty("Authorization"))
+                    assertEquals("token fixture-token", authorization)
                     assertFalse(instanceFollowRedirects)
                     return when {
                         url.path.endsWith("/checksum") -> checksumCode
@@ -54,9 +58,13 @@ class ReleaseIntegrityFlowTest {
         }
         val github = GitHubReleases(SessionAuth().apply { use("checksum-fixture/backup", "github-token") }) { url ->
             object : HttpURLConnection(url) {
+                private var authorization: String? = null
+                override fun setRequestProperty(name: String, value: String) {
+                    if (name == "Authorization") authorization = value
+                }
                 override fun getResponseCode(): Int {
                     assertEquals("api.github.com", url.host)
-                    assertEquals("Bearer github-token", getRequestProperty("Authorization"))
+                    assertEquals("Bearer github-token", authorization)
                     return if (url.path.endsWith("/assets/91")) 200 else 503
                 }
                 override fun getInputStream() = apk.inputStream()
