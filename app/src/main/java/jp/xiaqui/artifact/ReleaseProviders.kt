@@ -141,17 +141,21 @@ internal class ForgejoProvider(
 
     private fun <T> attachment(source: DistributionSource, endpoint: String, name: String, consume: (InputStream) -> T): T {
         val url = URL(endpoint)
+        rejectCredentialUrl(endpoint)
         val origin = URI(normalizeServer(source.server))
         val basePath = origin.path.trimEnd('/')
         val repositoryPath = source.repository.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-        val rawPath = runCatching { url.toURI().rawPath }.getOrNull().orEmpty()
+        val uri = runCatching { url.toURI() }.getOrNull()
+            ?: throw ImportFailure("Forgejo ${name}の取得URLを検証できません。")
+        val rawPath = uri.rawPath
         val allowedPaths = listOf(
             "$basePath/attachments/",
             "$basePath/$repositoryPath/releases/download/",
             "$basePath/api/v1/repos/$repositoryPath/releases/assets/"
         )
         if (url.protocol != "https" || !url.host.equals(origin.host, true) || url.port !in listOf(-1,443) ||
-            url.userInfo != null || rawPath.contains("\\") || rawPath.split('/').any { it in listOf(".", "..") } ||
+            url.userInfo != null || uri.rawQuery != null || uri.rawFragment != null || uri.path.contains("\\") ||
+            uri.path.split('/').any { it in listOf(".", "..") } ||
             allowedPaths.none(rawPath::startsWith))
             throw ImportFailure("Forgejo ${name}の取得URLを検証できません。")
         val connection = connect(url)

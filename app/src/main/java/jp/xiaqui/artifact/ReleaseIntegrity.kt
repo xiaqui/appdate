@@ -90,11 +90,26 @@ internal class ReleaseIntegrity(context: Context) {
     private val prefs = context.getSharedPreferences("release-integrity-v1", Context.MODE_PRIVATE)
     private val catalog = Catalog(context)
 
-    fun github(repo: String) = "github|${catalog.canonical(repo.lowercase())}"
-    fun sourceKey(source: DistributionSource) = if (source.provider == PROVIDER_GITHUB) github(source.repository) else source.key
+    fun github(repo: String): String {
+        val name = catalog.canonical(repo.lowercase())
+        val id = catalog.get(name)?.githubId?.takeIf { it > 0 } ?: catalog.rememberedId(name)
+        return if (id > 0) "github-id|$id" else "github|$name"
+    }
+    fun sourceKey(source: DistributionSource) = when {
+        source.provider != PROVIDER_GITHUB -> source.key
+        source.repositoryId > 0 -> "github-id|${source.repositoryId}"
+        else -> github(source.repository)
+    }
     private fun canonical(source: String) = if (source.startsWith("github|") && !source.startsWith("github|https://"))
         github(source.removePrefix("github|")) else source
-    fun required(source: String) = prefs.getBoolean("required|${canonical(source)}", false)
+    fun required(source: String): Boolean {
+        val key = canonical(source)
+        val setting = "required|$key"
+        if (prefs.contains(setting)) return prefs.getBoolean(setting, false)
+        return key.startsWith("github-id|") && prefs.all.any { (marker, enabled) ->
+            marker.startsWith("required|github|") && enabled == true && canonical(marker.removePrefix("required|")) == key
+        }
+    }
     fun setRequired(source: String, required: Boolean) = synchronized(repoDataLock) {
         if (!prefs.edit().putBoolean("required|${canonical(source)}", required).commit())
             throw ImportFailure("配布元のSHA256SUMS設定を保存できません。")
@@ -118,7 +133,14 @@ internal class ReleaseIntegrity(context: Context) {
     fun needed(source: String, releaseId: Long, tag: String? = null): Boolean {
         val key = canonical(source)
         return required(key) || (releaseId > 0 && prefs.getBoolean("release|$key|$releaseId", false)) ||
-            (tag != null && prefs.getBoolean("tag|$key|$tag", false))
+            (tag != null && prefs.getBoolean("tag|$key|$tag", false)) ||
+            key.startsWith("github-id|") && prefs.all.any { (marker, enabled) ->
+            if (enabled != true || !(marker.startsWith("release|github|") || marker.startsWith("tag|github|"))) return@any false
+            val parts = marker.split('|', limit = 4)
+            parts.size == 4 && canonical("${parts[1]}|${parts[2]}") == key &&
+                (parts[0] == "release" && releaseId > 0 && parts[3] == releaseId.toString() ||
+                    parts[0] == "tag" && tag != null && parts[3] == tag)
+        }
     }
 
     fun sameSource(left: String, right: String) = canonical(left) == canonical(right)
@@ -143,9 +165,11 @@ internal class ReleaseIntegrity(context: Context) {
     fun permits(binding: ReleaseBinding): Boolean {
         if (binding.list == null) return binding.expected == null && !needed(binding.source, binding.releaseId)
         if (binding.list.id <= 0 || binding.expected?.matches(Regex("[0-9a-f]{64}")) != true) return false
-        val current = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
+        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
             .filter { sameSource(sourceKey(it), binding.source) }
-            .flatMap { it.history.asSequence() }.filter { it.id == binding.releaseId }
+            .toList()
+        if (sources.any { CHECKSUM_ERROR in it.error && it.history.firstOrNull()?.id == binding.releaseId }) return false
+        val current = sources.asSequence().flatMap { it.history.asSequence() }.filter { it.id == binding.releaseId }
             .flatMap { it.assets.asSequence() }.filter { it.id == binding.assetId }.toList()
         return current.all { it.name == binding.name && it.checksum == binding.list }
     }

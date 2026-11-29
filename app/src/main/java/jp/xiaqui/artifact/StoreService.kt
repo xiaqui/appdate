@@ -51,7 +51,19 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
 
     private fun binding(r: Registration, asset: ReleaseApk): ReleaseBinding {
         val origin = source(r, asset)
-        return ReleaseBinding(integrity.sourceKey(origin), asset.releaseId, asset.id, asset.name, asset.checksum)
+        val key = integrity.sourceKey(origin)
+        if (asset.checksum == null && asset.digest != null && r.sources.isNotEmpty() &&
+            r.visible.firstOrNull()?.assets?.contains(asset) == true) {
+            val failedEquivalent = catalog.sources(r).filter { it.approved && it.key != origin.key && it.error.isNotEmpty() }
+                .any { candidate ->
+                    val expected = candidate.history.firstOrNull { r.previews || !it.preview }?.assets?.singleOrNull()
+                        ?: return@any false
+                    expected.digest?.equals(asset.digest, true) == true &&
+                        (expected.checksum != null || integrity.needed(integrity.sourceKey(candidate), expected.releaseId))
+                }
+            if (failedEquivalent) throw ChecksumFailure("同一SHA-256の予備配布元でも、一覧を確認できないAPKには切り替えません。")
+        }
+        return ReleaseBinding(key, asset.releaseId, asset.id, asset.name, asset.checksum)
     }
 
     private fun <T> fetch(r: Registration, asset: ReleaseApk, allowed: () -> Unit = {},
@@ -60,6 +72,9 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         val staged = File.createTempFile("release-", ".apk", temp)
         try {
             val primary = source(r, asset)
+            val requested = binding(r, asset)
+            if (requested.list == null && integrity.needed(requested.source, requested.releaseId))
+                throw ChecksumFailure("このReleaseには一覧が必要です。")
             val proofs = mutableListOf<ReleaseBinding>()
             fun verify(origin: DistributionSource, apk: ReleaseApk): ReleaseBinding =
                 integrity.verify(integrity.sourceKey(origin), apk, staged) { provider(origin).checksum(origin, it, allowed) }

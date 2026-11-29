@@ -17,7 +17,11 @@ class ApkProvider : FileProvider() {
         val segments = uri.pathSegments
         if (mode != "r" || segments.size != 2 || segments[0] != "saved" || File(segments[1]).name != segments[1])
             throw java.io.FileNotFoundException("Invalid APK URI")
-        return try { shelf.forInstall(File(shelf.dir, segments[1])) { super.openFile(uri, mode) } }
+        return try {
+            shelf.forInstall(File(shelf.dir, segments[1])) {
+                super.openFile(uri, mode) ?: throw java.io.FileNotFoundException("APK file is unavailable")
+            }
+        }
         catch (e: Exception) { throw java.io.FileNotFoundException("APK validation failed").apply { initCause(e) } }
     }
 }

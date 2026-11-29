@@ -118,7 +118,7 @@ internal object AutoUpdates {
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
     private val startupRequests=CoalescedRequests()
-    private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,String>()
+    private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
@@ -165,7 +165,7 @@ internal object AutoUpdates {
             val info=a?.let { r.inspected[it.identity()] }
             r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent) && a != null &&
                 (info == null || updateEligible(info,runCatching { Installation.installed(context,info.pkg) }.getOrNull(),Build.VERSION.SDK_INT)) &&
-                SavedShelf(context).candidate(r.repo,a)?.let { info != null && checkedFiles[key(r.repo,a)]==stamp(it) } != true
+                checkedFiles[key(r.repo,a)]?.let { (file, verified) -> info != null && file.isFile && stamp(file)==verified } != true
         }
     }
     fun manual(context: Context, approved: Map<String,String>, override: Boolean, done: () -> Unit) = executor.submit {
@@ -295,12 +295,13 @@ internal object AutoUpdates {
         val service=StoreService(context,catalog)
         checkedFiles.clear()
         catalog.names().mapNotNull(catalog::get).forEach { r ->
-            if (r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
+            if (r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
             r.visible.firstOrNull()?.assets?.singleOrNull()?.let { a ->
-                service.saved(r,a)?.let { checkedFiles[key(r.repo,a)]=stamp(it) }
+                runCatching { service.saved(r,a) }.getOrNull()?.let { checkedFiles[key(r.repo,a)]=it to stamp(it) }
             }
         }
-        publishReady(context,rows)
+        val currentFiles = checkedFiles.values.map { it.first }.toSet()
+        publishReady(context,rows.filter { it.first in currentFiles })
         AutoSettings(context).prefs.edit().putLong("reconciled",System.currentTimeMillis()).commit()
     }
 
