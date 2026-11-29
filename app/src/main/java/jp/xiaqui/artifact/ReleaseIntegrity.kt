@@ -149,6 +149,11 @@ internal class ReleaseIntegrity(context: Context) {
         val uri = url.toURI().normalize()
         val githubApi = uri.host.equals("api.github.com", true) &&
             uri.path.matches(Regex("/repos/[^/]+/[^/]+/releases/assets/[0-9]+/?"))
+        val githubDownload = uri.host.equals("github.com", true) &&
+            uri.path.matches(Regex("/[^/]+/[^/]+/releases/(latest/)?download/.+"))
+        val githubStorage = uri.host.equals("release-assets.githubusercontent.com", true) ||
+            uri.host.equals("github-releases.githubusercontent.com", true) ||
+            uri.host.equals("objects.githubusercontent.com", true) && uri.path.startsWith("/github-production-release-asset-")
         val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
         val managedForgeAttachment = sources.filter { it.provider == PROVIDER_FORGEJO }.any { source ->
             val server = URI(source.server)
@@ -158,7 +163,7 @@ internal class ReleaseIntegrity(context: Context) {
                 uri.path.startsWith("$path/${source.repository}/releases/download/", ignoreCase = true) ||
                 uri.path.startsWith("$path/api/v1/repos/${source.repository}/releases/assets/", ignoreCase = true)
         }
-        if (githubApi || managedForgeAttachment)
+        if (githubApi || githubDownload || githubStorage || managedForgeAttachment)
             throw ImportFailure("Release APKはAppDateの配布元一覧またはGitHub Releaseページから取得してください。")
     }
 
@@ -173,6 +178,24 @@ internal class ReleaseIntegrity(context: Context) {
             .flatMap { it.assets.asSequence() }.filter { it.id == binding.assetId }.toList()
         return current.all { it.name == binding.name && it.checksum == binding.list }
     }
+
+    fun remember(proofs: List<ReleaseBinding>) = synchronized(repoDataLock) {
+        val checked = proofs.filter { it.expected != null }
+        if (checked.isEmpty()) return@synchronized
+        val edit = prefs.edit()
+        checked.forEach { edit.putString(proofKey(it), it.json().toString()) }
+        if (!edit.commit()) throw ChecksumFailure("照合済みの期待値を保存できません。")
+    }
+
+    fun offlineProof(binding: ReleaseBinding, digest: String): ReleaseBinding? {
+        if (binding.list == null) return null
+        val raw = prefs.getString(proofKey(binding), null) ?: return null
+        val known = runCatching { ReleaseBinding.read(JSONObject(raw)) }.getOrNull() ?: return null
+        return known.takeIf { it == binding.copy(expected = digest.lowercase()) && permits(it) }
+    }
+
+    private fun proofKey(binding: ReleaseBinding) =
+        "proof|${canonical(binding.source)}|${binding.releaseId}|${binding.assetId}"
 
     fun verify(source: String, apk: ReleaseApk, staged: File, load: (ChecksumAsset) -> ByteArray): ReleaseBinding {
         val list = apk.checksum

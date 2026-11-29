@@ -9,7 +9,7 @@ import android.widget.Toast
 import java.io.File
 
 /** Android 6's stock UI does not accept a FileProvider URI. Stage with the public session API. */
-internal fun stageMarshmallowInstall(context: Context, file: File): Int {
+internal fun stageMarshmallowInstall(context: Context, file: File): Int = SavedShelf(context).forInstall(file) {
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
     params.setSize(file.length())
@@ -21,7 +21,7 @@ internal fun stageMarshmallowInstall(context: Context, file: File): Int {
                 session.fsync(out)
             }
         }
-        return id
+        id
     } catch (failure: Exception) {
         installer.abandonSession(id)
         throw failure
@@ -31,7 +31,7 @@ internal fun stageMarshmallowInstall(context: Context, file: File): Int {
 @android.annotation.SuppressLint("UnspecifiedImmutableFlag")
 internal fun requestMarshmallowInstall(context: Context, file: File) {
     val installer = context.packageManager.packageInstaller
-    val id = SavedShelf(context).forInstall(file) { stageMarshmallowInstall(context, file) }
+    val id = stageMarshmallowInstall(context, file)
     try {
         installer.openSession(id).use { session ->
             // API 23 requires a mutable result PendingIntent so PackageInstaller can supply status.

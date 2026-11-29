@@ -44,6 +44,10 @@ internal class AutoSettings(context: Context) {
         val status=if (AutoUpdates.running.get()) "確認中・キャッシュを表示" else "最終処理"
         return "$status · $summary\n最終確認 ${StoreTime.local(prefs.getLong("attempt",0))} / 最終成功 ${StoreTime.local(prefs.getLong("success",0))}"
     }
+    fun manualSummary(): String = prefs.getString("manual-summary", "").orEmpty().let { summary ->
+        if (!AutoUpdates.running.get() && summary.startsWith("一括ダウンロード：取得中"))
+            summary.replaceFirst("取得中", "中断・再試行可能") else summary
+    }
 }
 
 internal data class AutoPreferences(val startup: Boolean, val periodic: Boolean, val download: Boolean)

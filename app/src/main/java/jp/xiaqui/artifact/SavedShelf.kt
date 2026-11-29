@@ -72,6 +72,7 @@ internal class SavedShelf(private val context: Context) {
         if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile)
             throw ImportFailure("保存APKの実体を確認できません。")
         val r = record(file)
+        if (r == null && ledger.contains(file.name)) throw ImportFailure("保存APKの検証履歴を読み取れません。")
         if (r != null) authorizedHash(file, r)
         checkReleaseApk(file)
         val info = Installation.describe(context, file)
@@ -85,13 +86,15 @@ internal class SavedShelf(private val context: Context) {
         use()
     }
 
-    fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest, binding: ReleaseBinding? = null): File? =
+    fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest, binding: ReleaseBinding? = null,
+        requiredProofs: List<ReleaseBinding> = emptyList()): File? =
         synchronized(lock) {
             candidates(repo, asset, binding).firstOrNull { file ->
                 val r = record(file) ?: return@firstOrNull false
                 if (file.length() != asset.size) return@firstOrNull false
                 if (binding != null && (binding.list != null || integrity.needed(binding.source, binding.releaseId)) &&
                     bindings(r).none { sameAsset(it, binding) && it.expected != null }) return@firstOrNull false
+                if (!bindings(r).containsAll(requiredProofs)) return@firstOrNull false
                 runCatching { authorizedHash(file, r).let { expected == null || it.equals(expected, true) } }.getOrDefault(false)
             }
         }

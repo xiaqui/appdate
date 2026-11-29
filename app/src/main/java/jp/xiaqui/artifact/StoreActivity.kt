@@ -76,7 +76,7 @@ class StoreActivity : Activity() {
     private val manualListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "manual-summary") runOnUiThread {
             manualSummaryView?.let { view ->
-                view.text = automatic.prefs.getString("manual-summary", "")
+                view.text = automatic.manualSummary()
                 view.visibility = if (view.text.isNullOrEmpty()) View.GONE else View.VISIBLE
             }
         }
@@ -452,7 +452,7 @@ class StoreActivity : Activity() {
             }
         })
         batch.display()?.let { label(it) }
-        val downloadSummary = automatic.prefs.getString("manual-summary", "").orEmpty()
+        val downloadSummary = automatic.manualSummary()
         manualSummaryView = TextView(this).apply {
             text = downloadSummary
             visibility = if (downloadSummary.isEmpty()) View.GONE else View.VISIBLE

@@ -261,7 +261,9 @@ open class MainActivity : Activity() {
                 android.os.Build.VERSION.SDK_INT == 23 -> work("標準インストーラに転送中…", {
                     requestMarshmallowInstall(this, file)
                 }) { confirm(file, metadata) }
-                settings != null -> launch(settings, SETTINGS)
+                settings != null -> work("保存したAPKを再照合中…", {
+                    shelf.forInstall(file) { settings }
+                }) { launch(it, SETTINGS) }
                 else -> work("保存したAPKを再照合中…", {
                     shelf.forInstall(file) { Installation.installer(this, file) }
                 }) { launch(it, INSTALL) }

@@ -49,21 +49,23 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         .firstOrNull { it.key == asset.sourceKey || r.sources.isEmpty() && asset.sourceKey == "github" && it.provider == PROVIDER_GITHUB }
         ?: throw ImportFailure("APKの配布元を確認できません。更新確認をやり直してください。")
 
-    private fun binding(r: Registration, asset: ReleaseApk): ReleaseBinding {
-        val origin = source(r, asset)
-        val key = integrity.sourceKey(origin)
-        if (asset.checksum == null && asset.digest != null && r.sources.isNotEmpty() &&
-            r.visible.firstOrNull()?.assets?.contains(asset) == true) {
-            val failedEquivalent = catalog.sources(r).filter { it.approved && it.key != origin.key && it.error.isNotEmpty() }
-                .any { candidate ->
-                    val expected = candidate.history.firstOrNull { r.previews || !it.preview }?.assets?.singleOrNull()
-                        ?: return@any false
-                    expected.digest?.equals(asset.digest, true) == true &&
-                        (expected.checksum != null || integrity.needed(integrity.sourceKey(candidate), expected.releaseId))
-                }
-            if (failedEquivalent) throw ChecksumFailure("同一SHA-256の予備配布元でも、一覧を確認できないAPKには切り替えません。")
+    private fun binding(origin: DistributionSource, asset: ReleaseApk) =
+        ReleaseBinding(integrity.sourceKey(origin), asset.releaseId, asset.id, asset.name, asset.checksum)
+
+    private fun failedSourceProofs(r: Registration, origin: DistributionSource, asset: ReleaseApk): List<ReleaseBinding> {
+        val digest = asset.digest ?: return emptyList()
+        if (r.sources.isEmpty() || r.visible.firstOrNull()?.assets?.contains(asset) != true) return emptyList()
+        return catalog.sources(r).mapNotNull { candidate ->
+            if (!candidate.approved || candidate.key == origin.key || candidate.error.isEmpty() ||
+                candidate.priority >= origin.priority && candidate.key != r.sourceChoice?.sourceKey) return@mapNotNull null
+            val expected = candidate.history.firstOrNull { r.previews || !it.preview }?.assets?.singleOrNull()
+                ?: return@mapNotNull null
+            val prior = binding(candidate, expected)
+            if (!digest.equals(expected.digest, true) ||
+                prior.list == null && !integrity.needed(prior.source, prior.releaseId)) return@mapNotNull null
+            integrity.offlineProof(prior, digest)
+                ?: throw ChecksumFailure("予備配布元への切替に必要な元のAPKの期待値を確認できません。")
         }
-        return ReleaseBinding(key, asset.releaseId, asset.id, asset.name, asset.checksum)
     }
 
     private fun <T> fetch(r: Registration, asset: ReleaseApk, allowed: () -> Unit = {},
@@ -72,10 +74,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         val staged = File.createTempFile("release-", ".apk", temp)
         try {
             val primary = source(r, asset)
-            val requested = binding(r, asset)
+            val requested = binding(primary, asset)
             if (requested.list == null && integrity.needed(requested.source, requested.releaseId))
                 throw ChecksumFailure("このReleaseには一覧が必要です。")
-            val proofs = mutableListOf<ReleaseBinding>()
+            val proofs = failedSourceProofs(r, primary, asset).toMutableList()
+            var primaryProof: ReleaseBinding? = null
             fun verify(origin: DistributionSource, apk: ReleaseApk): ReleaseBinding =
                 integrity.verify(integrity.sourceKey(origin), apk, staged) { provider(origin).checksum(origin, it, allowed) }
             try { provider(primary).download(primary, asset, staged, allowed) }
@@ -93,12 +96,17 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 provider(fallback.first).download(fallback.first, fallback.second, staged, allowed)
                 if (sha256File(staged) != expected) throw ImportFailure("予備配布元のAPKが選択済みのSHA-256と一致しません。")
                 proofs += verify(fallback.first, fallback.second)
+                primaryProof = expected?.let { integrity.offlineProof(requested, it) }
             }
-            proofs += verify(primary, asset)
+            proofs += primaryProof ?: verify(primary, asset)
+            val hashes = proofs.mapNotNull { it.expected }.distinct()
+            if (hashes.size > 1 || hashes.singleOrNull()?.let { it != sha256File(staged) } == true)
+                throw ChecksumFailure("配布元間で期待SHA-256が一致しません。")
             checkReleaseApk(staged)
             val info = Installation.describe(context, staged)
             if (info.signer.isEmpty()) throw ImportFailure("APKの署名を取得できません。")
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            integrity.remember(proofs)
             return apply(staged, info, proofs)
         } finally { staged.delete() }
     }
@@ -279,7 +287,10 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         info
     } }
 
-    fun saved(r: Registration, a: ReleaseApk): File? = shelf.verified(r.repo, a, binding = binding(r, a))
+    fun saved(r: Registration, a: ReleaseApk): File? {
+        val origin = source(r, a)
+        return shelf.verified(r.repo, a, binding = binding(origin, a), requiredProofs = failedSourceProofs(r, origin, a))
+    }
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
