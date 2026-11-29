@@ -93,6 +93,11 @@ class RepoMigrationTest {
         c.update(combined) { it.copy(history = forge.history, inspected = forge.inspected, sources = listOf(github, forge)) }
         combined = requireNotNull(c.get(old))
         assertEquals(5L, githubSourceForMigration(c, combined)?.history?.first()?.id)
+        val formalOnly = c.register(old, old, false)
+        assertFalse(formalOnly.previews)
+        assertEquals(githubKey, formalOnly.visible.first().sourceKey)
+        assertEquals(info, formalOnly.inspected[githubAsset.identity()])
+        assertTrue(formalOnly.sourceSelectionCurrent)
         c.remove(old)
         val forgeOnly = c.addSource(null, forge, info, previews = true)
         val updated = c.updatePreviews(forgeOnly, false)

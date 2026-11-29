@@ -392,7 +392,11 @@ internal class Catalog(context: Context) {
         if (repo != old && get(repo) != null) throw ImportFailure("登録済みのリポジトリです。")
         val prior = if (repo == old) get(repo) else null
         val revision = UUID.randomUUID().toString()
-        val result = prior?.copy(previews = previews, revision = revision, refreshBaseRevision = null) ?: Registration(repo, previews, revision, githubId = identity)
+        val result = when {
+            prior == null -> Registration(repo, previews, revision, githubId = identity)
+            prior.sources.isEmpty() -> prior.copy(previews = previews, revision = revision, refreshBaseRevision = null)
+            else -> aggregate(prior.copy(previews = previews), sources(prior), prior.sourceChoice)
+        }
         val change = prefs.edit()
         if (old != null && old != repo) change.remove(old)
         if (!change.putString(repo, CatalogCodec.encode(result)).commit()) throw ImportFailure("登録を保存できません。")
