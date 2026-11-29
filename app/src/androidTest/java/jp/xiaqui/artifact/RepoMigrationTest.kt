@@ -62,9 +62,11 @@ class RepoMigrationTest {
         reset(); val c = Catalog(context); var r = populated(c)
         val githubKey = sourceIdentity(PROVIDER_GITHUB, "https://github.com", 42).key
         val forgeKey = sourceIdentity(PROVIDER_FORGEJO, "https://forge.example", 7).key
+        val githubHistory = r.history.map { release -> release.copy(sourceKey = githubKey,
+            assets = release.assets.map { it.copy(sourceKey = githubKey) }) }
+        val githubInfo = r.inspected.values.single()
         val github = DistributionSource(githubKey, PROVIDER_GITHUB, "https://github.com", 42, old, 0,
-            history = r.history.map { release -> release.copy(sourceKey = githubKey,
-                assets = release.assets.map { it.copy(sourceKey = githubKey) }) })
+            history = githubHistory, inspected = mapOf(githubHistory.first().assets.first().identity() to githubInfo))
         val forge = DistributionSource(forgeKey, PROVIDER_FORGEJO, "https://forge.example", 7,
             "xiaqui/forge-copy", 1)
         c.update(r) { it.copy(sources = listOf(github, forge)) }
@@ -74,6 +76,8 @@ class RepoMigrationTest {
             assertEquals(new, renamed.sources.single { it.provider == PROVIDER_GITHUB }.repository)
             assertEquals(42L, renamed.sources.single { it.provider == PROVIDER_GITHUB }.repositoryId)
             assertEquals(forge, renamed.sources.single { it.provider == PROVIDER_FORGEJO })
+            assertEquals(githubKey, renamed.visible.first().sourceKey)
+            assertTrue(renamed.sourceSelectionCurrent)
         } finally { reset() }
     }
     @Test fun migrationHistoryUsesTheGitHubSourceAndForgeOnlySettingsRemainEditable() {

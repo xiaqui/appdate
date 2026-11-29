@@ -368,8 +368,10 @@ internal class Catalog(context: Context) {
                 source.copy(repositoryId = id, repository = name)
             else source
         }
-        val updated = current.copy(repo = name, githubId = id, previews = previews, sources = renamedSources,
-            revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
+        val renamed = current.copy(repo = name, githubId = id, previews = previews, sources = renamedSources)
+        val updated = if (renamedSources.isEmpty())
+            renamed.copy(revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
+        else aggregate(renamed, renamedSources, current.sourceChoice)
         val aliases = JSONObject(prefs.getString("@aliases", "{}")!!)
         aliases.keys().asSequence().toList().forEach { key -> if (aliases.getString(key) == r.repo) aliases.put(key, name) }
         aliases.remove(name)
