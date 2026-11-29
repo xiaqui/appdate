@@ -75,7 +75,7 @@ private fun releaseJson(release: StoreRelease): JSONObject {
     val assets = JSONArray()
     release.assets.forEach { a -> assets.put(JSONObject().put("id", a.id).put("name", a.name)
         .put("size", a.size).put("digest", a.digest).put("updated", a.updated).put("sourceKey", a.sourceKey)
-        .put("downloadUrl", a.downloadUrl)) }
+        .put("downloadUrl", a.downloadUrl).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())) }
     return JSONObject().put("id", release.id).put("tag", release.tag).put("published", release.published)
         .put("commit", release.commit).put("preview", release.preview).put("sourceKey", release.sourceKey).put("assets", assets)
 }
@@ -85,7 +85,8 @@ private fun release(j: JSONObject): StoreRelease {
     return StoreRelease(j.getLong("id"), j.getString("tag"), j.getString("published"), j.getBoolean("preview"),
         j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
             a.getLong("size"), a.optString("digest").ifEmpty { null }, a.optString("updated"),
-            a.optString("sourceKey", sourceKey), a.optString("downloadUrl")) }, j.optString("commit"), sourceKey)
+            a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId"),
+            a.optJSONObject("checksum")?.let(::checksumAsset)) }, j.optString("commit"), sourceKey)
 }
 
 internal object CatalogCodec {

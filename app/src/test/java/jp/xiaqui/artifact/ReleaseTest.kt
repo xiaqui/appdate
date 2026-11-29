@@ -53,7 +53,7 @@ class ReleaseTest {
         val rows = """[{"id":5,"name":"other.apk","size":4},{"id":6,"name":"readme","size":1},{"id":7,"name":"app.apk","size":3}]"""
         val api = service(Reply(200, response), Reply(200, """{"id":3}"""), Reply(200, rows))
         assertEquals(listOf(ReleaseItem(3,"preview")), api.releases(link))
-        assertEquals(listOf(ReleaseApk(7,"app.apk",3,null)), api.assets(link.copy(name="app.apk")))
+        assertEquals(listOf(ReleaseApk(7,"app.apk",3,null, releaseId = 3)), api.assets(link.copy(name="app.apk")))
         assertTrue(requests.all { it.getRequestProperty("Authorization") == "Bearer fixture" })
         assertTrue(requests.last().url.path.endsWith("/releases/3/assets"))
     }

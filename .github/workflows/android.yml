@@ -302,10 +302,10 @@ jobs:
             title="legacy Android TLS compatibility"
             details="PR #13 keeps system trust and adds the fingerprint-pinned official ISRG Root X1 for AppDate HTTPS on Android 6/7 without trusting arbitrary user CAs or disabling hostname, expiry, signature, redirect, or cleartext checks. Install over the existing AppDate on Z4T and a Z3TC without manually adding that CA; confirm registration, PAT, history, saved APKs, Wi-Fi limits, automatic download, and explicit APK inspection remain intact."
           elif [[ "$GITHUB_REF_NAME" == work/forgejo-provider ]]; then
-            test "$version" = 0.9.3
-            test "$code" = 20
-            title="Forgejo limited PAT and Android 6 approval UI"
-            details="Explains repository-listing HTTP 403 separately from authentication failure, keeps limited-repository PATs for manual URL registration, and renders selectable Forgejo approval candidates on Android 6 with zero-selection approval blocked. Install over 0.9.2 and verify existing registrations, PATs, history, saved APKs, priorities, Wi-Fi limits, conflict choice, fallback, recovery, and Z4T/Z3TC TLS paths remain intact."
+            test "$version" = 0.9.4
+            test "$code" = 21
+            title="Saved APK status and release checksum verification"
+            details="Shows whether the current release APK is saved, adds a direct update action and batch download result, and verifies SHA256SUMS for managed release APKs. Enable required checksum verification in the source details for the new Forgejo delivery route. Install over 0.9.3 and retain registrations, PATs, history, saved APKs and source priorities."
           fi
           apk_source=$(jq -er .sourceSha delivery/manifest.json)
           export PREVIEW_SOURCE="$GITHUB_SHA"

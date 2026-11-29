@@ -54,7 +54,7 @@ internal object GitHubAccess {
     }
 }
 
-internal class DirectHttps : RemoteSource {
+internal class DirectHttps(private val checkUrl: (URL) -> Unit = {}) : RemoteSource {
     override fun download(url: URL, destination: File) {
         rejectCredentialUrl(url.toString())
         var next = url
@@ -62,6 +62,7 @@ internal class DirectHttps : RemoteSource {
             rejectCredentialUrl(next.toString(), signedRedirect = hop > 0)
             if (!next.protocol.equals("https", true) || next.userInfo != null || next.host.isEmpty())
                 throw ImportFailure("認証情報を含まないHTTPSリンクを指定してください。")
+            checkUrl(next)
             if (GitHubAccess.needsBrowser(next)) throw ImportFailure("GitHubにサインインしたブラウザでArtifactを保存し、「ZIP / APK を開く」で選んでください。")
             val connection = TlsCompatibility.open(next)
             try {

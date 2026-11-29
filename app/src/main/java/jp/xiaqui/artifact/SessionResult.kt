@@ -31,7 +31,7 @@ internal fun stageMarshmallowInstall(context: Context, file: File): Int {
 @android.annotation.SuppressLint("UnspecifiedImmutableFlag")
 internal fun requestMarshmallowInstall(context: Context, file: File) {
     val installer = context.packageManager.packageInstaller
-    val id = stageMarshmallowInstall(context, file)
+    val id = SavedShelf(context).forInstall(file) { stageMarshmallowInstall(context, file) }
     try {
         installer.openSession(id).use { session ->
             // API 23 requires a mutable result PendingIntent so PackageInstaller can supply status.

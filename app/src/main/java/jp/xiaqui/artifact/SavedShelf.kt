@@ -1,12 +1,14 @@
 package jp.xiaqui.artifact
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /** Keep original filenames and v1 ledger keys; legacy files need no destructive migration. */
 internal class SavedShelf(private val context: Context) {
     private val catalog = Catalog(context)
+    private val integrity = ReleaseIntegrity(context)
     val dir = File(context.filesDir, "apks")
     private val ledger = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
     fun entries(): List<File> = synchronized(lock) {
@@ -22,28 +24,76 @@ internal class SavedShelf(private val context: Context) {
         }
     }
 
-    private fun candidates(repo: String, asset: ReleaseApk) = dir.listFiles().orEmpty().filter { file ->
+    private fun candidates(repo: String, asset: ReleaseApk, binding: ReleaseBinding? = null) = dir.listFiles().orEmpty().filter { file ->
         val r = record(file)
         val key = r?.optString("asset")
         // Before multi-source support the ledger key had no source namespace, but did include updated.
         // Keep accepting it so repo rename history and already-downloaded APKs survive lazy migration.
         val oldKey = "${asset.id}:${asset.size}:${asset.digest.orEmpty()}:${asset.updated}"
-        file.isFile && r != null && catalog.canonical(r.optString("repo")) == repo && (key == asset.identity() || key == oldKey)
+        file.isFile && r != null && ((catalog.canonical(r.optString("repo")) == repo &&
+            (key == asset.identity() || key == oldKey)) || binding != null && bindings(r).any { sameAsset(it, binding) })
     }
 
     fun candidate(repo: String, asset: ReleaseApk) = candidates(repo, asset).firstOrNull()
 
-    private fun hash(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        java.security.DigestInputStream(file.inputStream(), digest).use { transfer(it, null, MAX_INPUT) }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+    private fun sameAsset(a: ReleaseBinding, b: ReleaseBinding) = integrity.sameSource(a.source,b.source) &&
+        a.releaseId == b.releaseId && a.assetId == b.assetId && a.name == b.name && a.list == b.list
+
+    private fun bindings(record: JSONObject): List<ReleaseBinding> {
+        val values = record.optJSONArray("bindings") ?: return emptyList()
+        return (0 until values.length()).map { ReleaseBinding.read(values.getJSONObject(it)) }
     }
 
-    fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest): File? =
-        candidates(repo, asset).firstOrNull { file ->
-            val sha = expected ?: record(file)?.optString("sha256")?.takeIf { it.length == 64 }
-            sha != null && file.length() == asset.size && try { hash(file).equals(sha,true) }
-                catch (_: java.io.IOException) { false }
+    private fun legacyNeedsProof(record: JSONObject): Boolean {
+        val repo = catalog.canonical(record.optString("repo"))
+        val tag = record.optString("tag").takeIf { it.isNotEmpty() }
+        val identity = record.optString("asset")
+        if (identity.startsWith("forgejo|")) {
+            val key = identity.substringBeforeLast('|') + "|" + identity.substringAfterLast('|').substringBefore(':')
+            return integrity.needed(key, 0, tag)
+        }
+        if (repo.isEmpty()) return false
+        if (record.optString("source") == "Forgejo Release") return true
+        return integrity.needed(integrity.github(repo), 0, tag)
+    }
+
+    private fun authorizedHash(file: File, r: JSONObject): String {
+        val actual = sha256File(file)
+        if (actual != r.optString("sha256")) throw ImportFailure("保存後にAPKの内容が変わりました。再取得してください。")
+        val proofs = bindings(r)
+        val valid = if (proofs.isEmpty()) !legacyNeedsProof(r) else proofs.all {
+            integrity.permits(it) && (it.expected == null || it.expected == actual)
+        }
+        if (!valid) throw ImportFailure("保存APKのSHA256SUMSを照合できません。該当Releaseから再取得してください。")
+        return actual
+    }
+
+    fun <T> forInstall(file: File, use: () -> T): T = synchronized(lock) {
+        if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile)
+            throw ImportFailure("保存APKの実体を確認できません。")
+        val r = record(file)
+        if (r != null) authorizedHash(file, r)
+        checkReleaseApk(file)
+        val info = Installation.describe(context, file)
+        if (info.signer.isBlank() || r != null && (r.optString("package") != info.pkg ||
+                r.optString("signer") != info.signer || r.optLong("versionCode") != info.code) ||
+            !info.sdk.supports(android.os.Build.VERSION.SDK_INT))
+            throw ImportFailure("保存APKのパッケージ・署名・版・対応OSを確認できません。")
+        val installed = Installation.installed(context, info.pkg)
+        if (installed != null && installed.signer != info.signer)
+            throw ImportFailure("導入済みアプリとAPKの署名が異なります。")
+        use()
+    }
+
+    fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest, binding: ReleaseBinding? = null): File? =
+        synchronized(lock) {
+            candidates(repo, asset, binding).firstOrNull { file ->
+                val r = record(file) ?: return@firstOrNull false
+                if (file.length() != asset.size) return@firstOrNull false
+                if (binding != null && (binding.list != null || integrity.needed(binding.source, binding.releaseId)) &&
+                    bindings(r).none { sameAsset(it, binding) && it.expected != null }) return@firstOrNull false
+                runCatching { authorizedHash(file, r).let { expected == null || it.equals(expected, true) } }.getOrDefault(false)
+            }
         }
 
     fun verifiedAcrossSources(info: ApkInfo, digest: String?): File? = synchronized(lock) {
@@ -52,24 +102,42 @@ internal class SavedShelf(private val context: Context) {
             val r = record(file) ?: return@firstOrNull false
             file.isFile && r.optString("package") == info.pkg && r.optString("signer") == info.signer &&
                 r.optLong("versionCode") == info.code && r.optString("sha256").equals(digest, true) &&
-                runCatching { hash(file).equals(digest, true) }.getOrDefault(false)
+                runCatching { authorizedHash(file, r).equals(digest, true) }.getOrDefault(false)
         }
     }
 
     fun save(staged: File, name: String, info: ApkInfo, source: String, repo: String? = null,
-        tag: String? = null, asset: ReleaseApk? = null, automatic: Boolean = false): File = synchronized(lock) {
-        val sha = hash(staged)
-        if (repo != null && asset != null) verified(repo,asset,sha)?.let { if (!automatic) pin(it); return@synchronized it }
+        tag: String? = null, asset: ReleaseApk? = null, automatic: Boolean = false,
+        bindings: List<ReleaseBinding> = emptyList()): File = synchronized(lock) {
+        val sha = sha256File(staged)
+        if (bindings.any { !integrity.permits(it) || it.expected != null && it.expected != sha })
+            throw ImportFailure("SHA256SUMSの検証結果が保存APKと一致しません。")
+        if (repo != null && asset != null) {
+            val existing = verified(repo, asset, sha, bindings.lastOrNull()) ?: verifiedAcrossSources(info, sha)
+            if (existing != null) {
+                val r = requireNotNull(record(existing))
+                writeBindings(r, (bindings(r) + bindings).associateBy(ReleaseBinding::key).values.toList())
+                if (!ledger.edit().putString(existing.name,r.toString()).commit())
+                    throw ImportFailure("既存APKに照合済みの配布元を記録できません。")
+                if (!automatic) pin(existing) else markPending(existing)
+                return@synchronized existing
+            }
+        }
         makeRoom(info.pkg, staged.length(), automatic)
-        val file = ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit=false)
         val r = JSONObject().put("source",source).put("repo",repo).put("tag",tag).put("asset",asset?.identity())
             .put("name",name).put("package",info.pkg).put("versionCode",info.code).put("versionName",info.version)
             .put("label",info.label).put("automatic",automatic).put("pending",automatic)
             .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
             .put("sha256",sha).put("signer",info.signer).put("savedAt",System.currentTimeMillis())
-        if (!ledger.edit().putString(file.name,r.toString()).commit())
-            throw ImportFailure("APKを保存しました。履歴の書き込みに失敗したため、保存したAPK一覧から再度開いてください。")
-        file
+        writeBindings(r, bindings)
+        ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit=false) { file ->
+            if (!ledger.edit().putString(file.name,r.toString()).commit())
+                throw ImportFailure("APKの検証履歴を保存できません。")
+        }
+    }
+
+    private fun writeBindings(record: JSONObject, rows: List<ReleaseBinding>) {
+        if (rows.isNotEmpty()) record.put("bindings", JSONArray().apply { rows.forEach { put(it.json()) } })
     }
 
     fun protect(file: File) = synchronized(lock) { active[file.name]=(active[file.name] ?: 0)+1 }
@@ -83,6 +151,7 @@ internal class SavedShelf(private val context: Context) {
         if (!ledger.edit().putString(file.name,r.put("pending",true).toString()).commit())
             throw ImportFailure("インストール待ち状態を保存できません。")
     }
+    fun pending(file: File) = synchronized(lock) { record(file)?.optBoolean("pending") == true }
     fun pin(file: File) = synchronized(lock) {
         val r=record(file) ?: return@synchronized
         if (r.optBoolean("automatic")) {
@@ -94,7 +163,7 @@ internal class SavedShelf(private val context: Context) {
         val rows=dir.listFiles().orEmpty().filter { it.isFile }.map { f ->
             val r=record(f)
             val signer=r?.optString("signer").orEmpty()
-            val valid=r != null && r.optString("sha256").length==64 && runCatching { hash(f)==r.optString("sha256") }.getOrDefault(false)
+            val valid=r != null && runCatching { authorizedHash(f,r) }.isSuccess
             RetainedApk(f.name,retainedPackage(f.name,r?.optString("package").orEmpty()),r?.optLong("versionCode") ?: 0,signer,
                 f.length(),r?.optLong("savedAt") ?: 0,r?.optBoolean("automatic") == true,r?.optBoolean("pending") == true || f.name in active,valid)
         }
@@ -124,7 +193,7 @@ internal class SavedShelf(private val context: Context) {
                 return@mapNotNull null
             }
             if (!updateEligible(info,local,android.os.Build.VERSION.SDK_INT) ||
-                !runCatching { hash(file)==r.optString("sha256") }.getOrDefault(false)) return@mapNotNull null
+                !runCatching { authorizedHash(file,r) }.isSuccess) return@mapNotNull null
             file to info
         }.groupBy { it.second.pkg }.values.map { it.maxBy { row -> row.second.code } }
     }

@@ -73,6 +73,15 @@ class StoreActivity : Activity() {
     private val batchPrefs by lazy { getSharedPreferences("batch-result", MODE_PRIVATE) }
     private val imports by lazy { getSharedPreferences("repo-import-result", MODE_PRIVATE) }
     private val automatic by lazy { AutoSettings(this) }
+    private val manualListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "manual-summary") runOnUiThread {
+            manualSummaryView?.let { view ->
+                view.text = automatic.prefs.getString("manual-summary", "")
+                view.visibility = if (view.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            }
+        }
+    }
+    private var manualSummaryView: TextView? = null
     private val connections by lazy { SourceConnections(this) }
     private val batchListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == "phase" && prefs.getString("phase", "") != CheckPhase.RUNNING.name)
@@ -110,10 +119,12 @@ class StoreActivity : Activity() {
     override fun onResume() {
         super.onResume()
         batchPrefs.registerOnSharedPreferenceChangeListener(batchListener)
+        automatic.prefs.registerOnSharedPreferenceChangeListener(manualListener)
         if (!busy) renderPreservingScroll()
     }
     override fun onPause() {
         batchPrefs.unregisterOnSharedPreferenceChangeListener(batchListener)
+        automatic.prefs.unregisterOnSharedPreferenceChangeListener(manualListener)
         super.onPause()
     }
     override fun onStop() {
@@ -123,6 +134,7 @@ class StoreActivity : Activity() {
     override fun onDestroy() { executor.shutdownNow(); super.onDestroy() }
 
     private fun page(heading: String) {
+        manualSummaryView = null
         title = "Release Store"
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,pad,pad,pad) }
         scroller = ScrollView(this).apply { addView(panel) }
@@ -331,6 +343,7 @@ class StoreActivity : Activity() {
                         source.checked > 0 -> "確認成功 ${stamp(source.checked)}"
                         else -> "未確認"
                     })
+                    checksumOption(service.integrity.sourceKey(source))
                     if (source.approved && index > 0) button("この配布元を優先") {
                         val keys = ordered.map { it.key }.toMutableList().also { list ->
                             val key = list.removeAt(index); list.add(0, key)
@@ -371,7 +384,18 @@ class StoreActivity : Activity() {
                     }
                 }
             }
-            automatic.prefs.getString("repo:${r.repo}", null)?.let { label("自動/一括取得：$it") }
+            if (r.sources.isEmpty()) checksumOption(service.integrity.github(r.repo))
+            if (r.error.isEmpty() && r.sourceSelectionCurrent) {
+                val latest = r.visible.firstOrNull()
+                val asset = latest?.assets?.singleOrNull()
+                val info = asset?.let { r.inspected[it.identity()] }
+                if (latest != null && asset != null) {
+                    AutoUpdates.detailOutcome(this, r, asset)?.let { label("最新APKの自動/一括取得：$it") }
+                    val installed = info?.let { Installation.installed(this, it.pkg) }
+                    val update = info != null && updateEligible(info, installed, android.os.Build.VERSION.SDK_INT)
+                    if (update) apkAction(r, latest, asset, true)
+                }
+            }
             button("更新を確認 / 再試行") { refresh(listOf(r)) }
             button("個別PATの設定・再認証") { auth(r) }
             button("登録を編集") { edit(r) }
@@ -428,6 +452,12 @@ class StoreActivity : Activity() {
             }
         })
         batch.display()?.let { label(it) }
+        val downloadSummary = automatic.prefs.getString("manual-summary", "").orEmpty()
+        manualSummaryView = TextView(this).apply {
+            text = downloadSummary
+            visibility = if (downloadSummary.isEmpty()) View.GONE else View.VISIBLE
+            panel.addView(this)
+        }
         itemsPage(registrations) { repo -> catalog.get(repo)?.let(::addRow) }
     }
 
@@ -627,6 +657,49 @@ class StoreActivity : Activity() {
     private fun refresh(rows: List<Registration>) = work("更新を確認中…", {
         for (r in rows) { if (Thread.currentThread().isInterrupted) throw InterruptedException(); service.refresh(r) }
     })
+    private fun checksumOption(source: String) {
+        val required = service.integrity.required(source)
+        button(if (required) "SHA256SUMS：必須" else "SHA256SUMS：添付時に照合") {
+            val message = if (required)
+                "旧方式のReleaseも扱う設定へ戻します。一覧を確認済みのReleaseは引き続き照合が必要です。"
+            else "新しい自動配送を使う配布元に設定します。SHA256SUMSのない旧Releaseは保存したままインストールを保留します。"
+            AlertDialog.Builder(this).setMessage(message).setNegativeButton("戻る", null)
+                .setPositiveButton(if (required) "旧方式に対応" else "照合を必須にする") { _, _ ->
+                    try {
+                        service.integrity.setRequired(source, !required)
+                        AutoUpdates.reconcileAsync(this)
+                        renderPreservingScroll()
+                    } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                }.show()
+        }
+    }
+
+    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false) {
+        val state = TextView(this).apply { text = "保存状態を照合中…" }
+        val action = Button(this).apply { isAllCaps = false; isEnabled = false; text = "APKを確認中…" }
+        panel.addView(state)
+        panel.addView(action)
+        executor.execute {
+            val saved = runCatching { service.saved(r, asset) }.getOrNull()
+            runOnUiThread {
+                if (isDestroyed || isFinishing || state.parent !== panel) return@runOnUiThread
+                state.text = if (saved == null) "未取得・有効な保存APKなし"
+                    else if (service.shelf.pending(saved)) "保存済み・インストール待ち" else "保存済み"
+                action.text = if (saved != null) "保存済みAPKを開く"
+                    else if (latest) "最新APKを取得" else "保存してインストール確認へ"
+                action.isEnabled = true
+                action.setOnClickListener {
+                    fun prepare(override: Boolean) = work("APKを準備中…", {
+                        service.save(r, release, asset) { requireApkNetwork(this,"取得",override) }
+                    }) { file -> render(); open(file) }
+                    if (saved != null || networkState(this).wifi) prepare(false)
+                    else AlertDialog.Builder(this).setMessage("Wi-Fiに接続していません。このAPKを今回だけモバイル通信で取得しますか？")
+                        .setNegativeButton("戻る", null).setPositiveButton("今回のみ許可") { _, _ -> prepare(true) }.show()
+                }
+            }
+        }
+    }
+
     private fun assets(r: Registration, h: StoreRelease) {
         page(h.tag)
         label(r.repo + " · " + StoreTime.published(h.published))
@@ -639,9 +712,7 @@ class StoreActivity : Activity() {
             val meta = r.inspected[a.identity()]
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
             if (meta == null) button("APK情報を確認") { work("APKを解析中…", { service.inspect(r, a) }) }
-            button(if (service.saved(r, a) != null) "保存済みAPKを開く" else "保存してインストール確認へ") {
-                work("APKを準備中…", { service.save(r, h, a) }) { file -> render(); open(file) }
-            }
+            apkAction(r, h, a)
         }
     }
     private fun open(file: File) = startActivity(Intent(this, SavedActivity::class.java).putExtra("saved", file.name))

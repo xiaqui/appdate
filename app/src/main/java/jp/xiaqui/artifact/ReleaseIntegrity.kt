@@ -1,0 +1,167 @@
+package jp.xiaqui.artifact
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.net.URI
+import java.net.URL
+import java.security.DigestInputStream
+import java.security.MessageDigest
+
+internal const val CHECKSUM_NAME = "SHA256SUMS"
+internal const val MAX_CHECKSUM_BYTES = 64L * 1024
+internal const val CHECKSUM_ERROR = "SHA256SUMS検証："
+internal class ChecksumFailure(reason: String) : ImportFailure(CHECKSUM_ERROR + reason)
+internal data class ChecksumAsset(val id: Long, val size: Long, val url: String, val updated: String)
+internal val invalidChecksumAsset = ChecksumAsset(0, 0, "", "")
+
+internal fun checksumAttachment(rows: List<JSONObject>, name: String, id: Long): ChecksumAsset? {
+    val checksums = rows.filter { it.optString("name").equals(CHECKSUM_NAME, ignoreCase = true) }
+    if (checksums.isEmpty()) return null
+    val row = checksums.singleOrNull() ?: return invalidChecksumAsset
+    val checksumId = row.optLong("id")
+    val size = row.optLong("size")
+    if (row.optString("name") != CHECKSUM_NAME || checksumId <= 0 || size !in 1..MAX_CHECKSUM_BYTES ||
+        rows.count { it.optLong("id") == checksumId } != 1 ||
+        rows.count { it.optLong("id") == id } != 1 || rows.count { it.optString("name") == name } != 1)
+        return invalidChecksumAsset
+    return ChecksumAsset(checksumId, size, row.optString("browser_download_url"),
+        row.optString("updated_at", row.optString("created_at")))
+}
+
+private val checksumLine = Regex("([0-9a-f]{64})  (.+)")
+private fun safeChecksumName(name: String) =
+    name.length in 1..255 && name == name.trim() && name.endsWith(".apk", true) &&
+        name.all { it in ' '..'~' && it !in "/\\:*?\"<>|" }
+
+internal fun parseExpectedChecksum(bytes: ByteArray, apkName: String): String {
+    fun invalid(): Nothing = throw ImportFailure("SHA256SUMSの書式・ファイル名を確認できません。")
+    if (bytes.isEmpty() || bytes.size > MAX_CHECKSUM_BYTES || bytes.last() != 10.toByte() ||
+        bytes.any { it != 10.toByte() && it.toInt() !in 32..126 } || !safeChecksumName(apkName)) invalid()
+    val seen = mutableSetOf<String>()
+    var expected: String? = null
+    for (line in bytes.toString(Charsets.US_ASCII).dropLast(1).split('\n')) {
+        val match = checksumLine.matchEntire(line) ?: invalid()
+        val (sha, name) = match.destructured
+        if (!safeChecksumName(name) || !seen.add(name)) invalid()
+        if (name == apkName) expected = sha
+    }
+    return expected ?: throw ImportFailure("SHA256SUMSに対象APKの記載がありません。")
+}
+
+internal fun sha256File(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    DigestInputStream(file.inputStream(), digest).use { transfer(it, null, MAX_INPUT) }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+internal fun readChecksumBytes(input: InputStream, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray {
+    val output = ByteArrayOutputStream()
+    val guarded = object : FilterInputStream(input) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int { allowed(); return super.read(b, off, len) }
+        override fun read(): Int { allowed(); return super.read() }
+    }
+    if (attachment.size !in 1..MAX_CHECKSUM_BYTES ||
+        transfer(guarded, output, attachment.size) != attachment.size)
+        throw ImportFailure("SHA256SUMSの取得サイズが一致しません。")
+    return output.toByteArray()
+}
+
+internal data class ReleaseBinding(val source: String, val releaseId: Long, val assetId: Long,
+    val name: String, val list: ChecksumAsset?, val expected: String? = null) {
+    val key get() = "$source|$releaseId|$assetId"
+    fun json() = JSONObject().put("source", source).put("releaseId", releaseId).put("assetId", assetId)
+        .put("name", name).put("list", list?.json()).put("expected", expected)
+    companion object {
+        fun read(json: JSONObject) = ReleaseBinding(json.getString("source"), json.getLong("releaseId"),
+            json.getLong("assetId"), json.getString("name"), json.optJSONObject("list")?.let(::checksumAsset),
+            json.optString("expected").takeIf { it.isNotEmpty() })
+    }
+}
+
+internal fun ChecksumAsset.json() = JSONObject().put("id", id).put("size", size).put("url", url).put("updated", updated)
+internal fun checksumAsset(json: JSONObject) =
+    ChecksumAsset(json.getLong("id"), json.getLong("size"), json.getString("url"), json.getString("updated"))
+
+internal class ReleaseIntegrity(context: Context) {
+    private val prefs = context.getSharedPreferences("release-integrity-v1", Context.MODE_PRIVATE)
+    private val catalog = Catalog(context)
+
+    fun github(repo: String) = "github|${catalog.canonical(repo.lowercase())}"
+    fun sourceKey(source: DistributionSource) = if (source.provider == PROVIDER_GITHUB) github(source.repository) else source.key
+    private fun canonical(source: String) = if (source.startsWith("github|") && !source.startsWith("github|https://"))
+        github(source.removePrefix("github|")) else source
+    fun required(source: String) = prefs.getBoolean("required|${canonical(source)}", false)
+    fun setRequired(source: String, required: Boolean) = synchronized(repoDataLock) {
+        if (!prefs.edit().putBoolean("required|${canonical(source)}", required).commit())
+            throw ImportFailure("配布元のSHA256SUMS設定を保存できません。")
+    }
+
+    fun observe(source: String, releases: List<StoreRelease>) = synchronized(repoDataLock) {
+        val edit = prefs.edit()
+        var changed = false
+        for (release in releases) {
+            if (release.assets.none { it.checksum != null }) continue
+            val key = canonical(source)
+            val markers = listOf("release|$key|${release.id}") +
+                release.tag.takeIf { it.isNotEmpty() }?.let { listOf("tag|$key|$it") }.orEmpty()
+            for (marker in markers) {
+                if (!prefs.getBoolean(marker, false)) { edit.putBoolean(marker, true); changed = true }
+            }
+        }
+        if (changed && !edit.commit()) throw ImportFailure("SHA256SUMSの検証条件を保存できません。")
+    }
+
+    fun needed(source: String, releaseId: Long, tag: String? = null): Boolean {
+        val key = canonical(source)
+        return required(key) || (releaseId > 0 && prefs.getBoolean("release|$key|$releaseId", false)) ||
+            (tag != null && prefs.getBoolean("tag|$key|$tag", false))
+    }
+
+    fun sameSource(left: String, right: String) = canonical(left) == canonical(right)
+
+    fun checkUnboundUrl(url: URL) {
+        val uri = url.toURI().normalize()
+        val githubApi = uri.host.equals("api.github.com", true) &&
+            uri.path.matches(Regex("/repos/[^/]+/[^/]+/releases/assets/[0-9]+/?"))
+        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
+        val managedForgeAttachment = sources.filter { it.provider == PROVIDER_FORGEJO }.any { source ->
+            val server = URI(source.server)
+            if (!uri.host.equals(server.host, true)) return@any false
+            val path = server.path.trimEnd('/')
+            uri.path.startsWith("$path/attachments/") ||
+                uri.path.startsWith("$path/${source.repository}/releases/download/", ignoreCase = true) ||
+                uri.path.startsWith("$path/api/v1/repos/${source.repository}/releases/assets/", ignoreCase = true)
+        }
+        if (githubApi || managedForgeAttachment)
+            throw ImportFailure("Release APKはAppDateの配布元一覧またはGitHub Releaseページから取得してください。")
+    }
+
+    fun permits(binding: ReleaseBinding): Boolean {
+        if (binding.list == null) return binding.expected == null && !needed(binding.source, binding.releaseId)
+        if (binding.list.id <= 0 || binding.expected?.matches(Regex("[0-9a-f]{64}")) != true) return false
+        val current = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
+            .filter { sameSource(sourceKey(it), binding.source) }
+            .flatMap { it.history.asSequence() }.filter { it.id == binding.releaseId }
+            .flatMap { it.assets.asSequence() }.filter { it.id == binding.assetId }.toList()
+        return current.all { it.name == binding.name && it.checksum == binding.list }
+    }
+
+    fun verify(source: String, apk: ReleaseApk, staged: File, load: (ChecksumAsset) -> ByteArray): ReleaseBinding {
+        val list = apk.checksum
+        if (list == null && needed(source, apk.releaseId))
+            throw ChecksumFailure("このReleaseには一覧が必要です。")
+        if (list == null) return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, null)
+        if (list.id <= 0 || apk.releaseId <= 0) throw ChecksumFailure("Release添付が重複・不正です。")
+        val expected = try { parseExpectedChecksum(load(list), apk.name) }
+        catch (failure: Exception) {
+            if (failure is InterruptedException || failure is UpdateDeferred) throw failure
+            throw ChecksumFailure(storeError(failure))
+        }
+        if (sha256File(staged) != expected) throw ChecksumFailure("保存したAPKのSHA-256が一覧と一致しません。")
+        return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, list, expected)
+    }
+}

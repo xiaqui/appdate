@@ -39,6 +39,7 @@ internal fun sourceIdentity(provider: String, server: String, repositoryId: Long
 internal interface ReleaseProvider {
     fun history(source: DistributionSource): List<StoreRelease>
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
+    fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray
 }
 
 internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider {
@@ -48,6 +49,8 @@ internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider
         }
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) =
         api.download(ReleaseLink(source.repository, null, null, true), apk, target, allowed)
+    override fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit) =
+        api.checksum(ReleaseLink(source.repository, null, null, true), attachment, allowed)
 }
 
 /** Forgejo v1 API adapter. Tokens are scoped to one normalized server and are never sent to redirects. */
@@ -95,13 +98,15 @@ internal class ForgejoProvider(
                 val row = rows.getJSONObject(index)
                 if (row.optBoolean("draft")) continue
                 val assets = row.optJSONArray("assets") ?: JSONArray()
-                val apks = (0 until assets.length()).mapNotNull { assetIndex ->
-                    val asset = assets.getJSONObject(assetIndex)
+                val attachments = (0 until assets.length()).map(assets::getJSONObject)
+                val releaseId = row.getLong("id")
+                val apks = attachments.mapNotNull { asset ->
                     val name = asset.optString("name")
                     val size = asset.optLong("size")
+                    val id = asset.getLong("id")
                     if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
-                        ReleaseApk(asset.getLong("id"), name, size, null, asset.optString("created_at"), source.key,
-                            asset.optString("browser_download_url"))
+                        ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
+                            asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id))
                 }
                 if (apks.isNotEmpty()) add(StoreRelease(row.getLong("id"), row.getString("tag_name"),
                     row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease"), apks,
@@ -116,7 +121,26 @@ internal class ForgejoProvider(
         if (apk.size !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です。")
         val sha = MessageDigest.getInstance("SHA-256")
         allowed()
-        val url = URL(apk.downloadUrl)
+        attachment(source, apk.downloadUrl, "APK") { input ->
+            val guarded = object : java.io.FilterInputStream(input) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int { allowed(); return super.read(b, off, len) }
+                override fun read(): Int { allowed(); return super.read() }
+            }
+            val count = target.outputStream().use { transfer(DigestInputStream(guarded, sha), it, apk.size) }
+            if (count != apk.size) throw ImportFailure("Forgejo APKの取得が途中で終了しました。")
+            val digest = sha.digest().joinToString("") { "%02x".format(it) }
+            if (apk.digest != null && !digest.equals(apk.digest, true))
+                throw ChecksumFailure("Forgejo APKのSHA-256が確認済み内容と一致しません。")
+        }
+    }
+
+    override fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray {
+        allowed()
+        return attachment(source, attachment.url, CHECKSUM_NAME) { readChecksumBytes(it, attachment, allowed) }
+    }
+
+    private fun <T> attachment(source: DistributionSource, endpoint: String, name: String, consume: (InputStream) -> T): T {
+        val url = URL(endpoint)
         val origin = URI(normalizeServer(source.server))
         val basePath = origin.path.trimEnd('/')
         val repositoryPath = source.repository.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
@@ -129,7 +153,7 @@ internal class ForgejoProvider(
         if (url.protocol != "https" || !url.host.equals(origin.host, true) || url.port !in listOf(-1,443) ||
             url.userInfo != null || rawPath.contains("\\") || rawPath.split('/').any { it in listOf(".", "..") } ||
             allowedPaths.none(rawPath::startsWith))
-            throw ImportFailure("Forgejo APKの取得URLを検証できません。")
+            throw ImportFailure("Forgejo ${name}の取得URLを検証できません。")
         val connection = connect(url)
         try {
             connection.instanceFollowRedirects = false
@@ -138,18 +162,8 @@ internal class ForgejoProvider(
             connection.useCaches = false
             token(source.authKey.ifBlank { source.key })?.let { connection.setRequestProperty("Authorization", "token $it") }
             connection.setRequestProperty("Accept", "application/octet-stream")
-            if (connection.responseCode != 200) throw ImportFailure("Forgejo APKを取得できません（HTTP ${connection.responseCode}）。")
-            connection.inputStream.use { input ->
-            val guarded = object : java.io.FilterInputStream(input) {
-                override fun read(b: ByteArray, off: Int, len: Int): Int { allowed(); return super.read(b, off, len) }
-                override fun read(): Int { allowed(); return super.read() }
-            }
-            val count = target.outputStream().use { transfer(DigestInputStream(guarded, sha), it, apk.size) }
-            if (count != apk.size) throw ImportFailure("Forgejo APKの取得が途中で終了しました。")
-            val digest = sha.digest().joinToString("") { "%02x".format(it) }
-            if (apk.digest != null && !digest.equals(apk.digest, true))
-                throw ImportFailure("Forgejo APKのSHA-256が確認済み内容と一致しません。")
-            }
+            if (connection.responseCode != 200) throw ImportFailure("Forgejo ${name}を取得できません（HTTP ${connection.responseCode}）。")
+            return connection.inputStream.use(consume)
         } finally { connection.disconnect() }
     }
 
@@ -206,6 +220,9 @@ internal fun resolveSources(sources: List<DistributionSource>, previews: Boolean
         noApk == approved.size && approved.isNotEmpty() && failed == 0 -> "全配布元の確認成功・今回の対象APKなし。前回のアプリ情報を保持しています。"
         else -> ""
     }
+    if (approved.any { CHECKSUM_ERROR in it.error })
+        return SourceResolution(null, "配布元のSHA256SUMSを確認できません。自動取得を停止しました。",
+            partial = true, notice = notice)
     if (incomplete.isNotEmpty()) return SourceResolution(null,
         "配布元の最新APKを照合できません（未解析または複数APK）。自動取得を停止しました。",
         partial = failed > 0, notice = notice)

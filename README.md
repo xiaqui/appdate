@@ -2,6 +2,10 @@
 
 GitHub Releasesを配布元として、登録した複数のpublic/privateリポジトリのAPKを端末で確認・更新する試作です。Android 6〜10（API 23〜29）が主要対象で、基盤アプリとしてAndroid 14（API 34）までCI互換性を確認します。
 
+0.9.4検収版では、詳細から最新の保存済みAPKを開けます。一括ダウンロードの終了結果はアプリ一覧の集計領域に表示します。
+
+Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳細で「SHA256SUMS：添付時に照合」→「照合を必須にする」を選びます。既存PATを利用します。一覧がない旧Releaseは互換設定で利用でき、添付一覧を確認済みのReleaseは再起動後も照合対象です。必須設定では一覧のない旧版もインストールを保留し、保存済みAPKや履歴は保持します。詳細は [Forgejo 複数配布元対応](docs/WORK_FORGEJO_MULTI_SOURCE_JA.md) を参照してください。
+
 0.9.3検収版では、承認したForgejo接続先のRelease APKも同じアプリ行へ統合できます。Forgejoのrepo一括取得は `/api/v1/user/repos` を使うため `read:user` と `read:repository` が必要です。特定repoだけに限定したPATでHTTP 403となった場合も、PATと既存登録を保持したまま「repo URL / owner/repoを手動登録」から対象repoを追加できます。401の認証失敗、403の一括取得権限不足、通信失敗は別々に表示します。
 
 0.9.2検収版では、承認したForgejo接続先のRelease APKも同じアプリ行へ統合できます。アプリはAPK実体のpackageNameと署名、配布元はprovider・正規化サーバーURL・repository IDで区別します。repo名だけでは統合しません。同じversionCodeの独立ビルドが競合した場合は、配布元とSHA-256を確認してその版だけの候補を明示選択できます。通常の優先順位は変えず、新版や内容変更では選択を失効します。

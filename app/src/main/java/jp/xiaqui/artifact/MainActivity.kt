@@ -25,6 +25,7 @@ open class MainActivity : Activity() {
     private var details = ""
     private var reading: android.os.CancellationSignal? = null
     private val shelf by lazy { SavedShelf(this) }
+    private val integrity by lazy { ReleaseIntegrity(this) }
     private val storeDir get() = shelf.dir
 
     override fun onCreate(state: Bundle?) {
@@ -147,7 +148,7 @@ open class MainActivity : Activity() {
         work("読み込み中…", {
             directory.deleteRecursively()
             if (!directory.mkdirs()) throw ImportFailure("一時領域を作成できません。")
-            SourceReader(contentResolver).read(uri, staged, signal)
+            SourceReader(contentResolver, DirectHttps(integrity::checkUnboundUrl)).read(uri, staged, signal)
             val index = Archive(staged).inspect()
             if (index.standalone && index.choices.isNotEmpty() &&
                 packageManager.getPackageArchiveInfo(staged.path, 0) == null) index.copy(standalone = false)
@@ -171,7 +172,7 @@ open class MainActivity : Activity() {
         work("Release一覧を取得中…", { releases.releases(link) }) { items ->
             page(link.repository)
             if (items.isEmpty()) text("公開済みReleaseがありません。")
-            items.forEach { item -> button(item.tag) { selectAsset(link, item.id) } }
+            items.forEach { item -> button(item.tag) { selectAsset(link.copy(tag = item.tag), item.id) } }
             button("戻る") { home() }
         }
     }
@@ -196,18 +197,23 @@ open class MainActivity : Activity() {
             directory.deleteRecursively()
             if (!directory.mkdirs()) throw ImportFailure("一時領域を作成できません。")
             val staged = File(directory, "release.apk")
-            releases.download(link, apk, staged)
+            val origin = integrity.github(link.repository)
+            integrity.observe(origin, listOf(StoreRelease(apk.releaseId, link.tag.orEmpty(), "", false, listOf(apk))))
+            fun allowed() = requireApkNetwork(this, "取得", override = true)
+            releases.download(link, apk, staged, ::allowed)
+            val binding = integrity.verify(origin, apk, staged) { releases.checksum(link, it, ::allowed) }
             checkReleaseApk(staged)
-            saveApk(staged, apk.name, directory, link, apk)
+            saveApk(staged, apk.name, directory, link, apk, listOf(binding))
         }) { (file, metadata) -> confirm(file, metadata) }
     }
 
-    private fun saveApk(candidate: File, name: String, directory: File, link: ReleaseLink? = null, asset: ReleaseApk? = null): Pair<File, String> {
+    private fun saveApk(candidate: File, name: String, directory: File, link: ReleaseLink? = null,
+        asset: ReleaseApk? = null, bindings: List<ReleaseBinding> = emptyList()): Pair<File, String> {
         val metadata = Installation.inspect(this, candidate)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val origin = if (link != null) "GitHub Release" else if (source?.scheme == "content") "端末ファイル" else "共有URL"
         val dest = shelf.save(candidate, name, Installation.describe(this, candidate), origin,
-            link?.repository, link?.tag, asset)
+            link?.repository, link?.tag, asset, bindings = bindings)
         directory.deleteRecursively()
         return dest to metadata
     }
@@ -256,8 +262,9 @@ open class MainActivity : Activity() {
                     requestMarshmallowInstall(this, file)
                 }) { confirm(file, metadata) }
                 settings != null -> launch(settings, SETTINGS)
-                else -> try { launch(Installation.installer(this, file), INSTALL) }
-                    catch (e: ImportFailure) { confirm(file, metadata, e.message.orEmpty()) }
+                else -> work("保存したAPKを再照合中…", {
+                    shelf.forInstall(file) { Installation.installer(this, file) }
+                }) { launch(it, INSTALL) }
             }
         }
         button("他のファイルを開く") { source = null; home() }

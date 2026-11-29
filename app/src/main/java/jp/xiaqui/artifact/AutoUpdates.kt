@@ -73,7 +73,7 @@ private fun networkState(caps: NetworkCapabilities?) = NetworkState(
     caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
 )
 
-private fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
+internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
     val manager = context.getSystemService(ConnectivityManager::class.java)
     val active = manager.activeNetwork
     val caps = manager.getNetworkCapabilities(active)
@@ -119,7 +119,7 @@ internal object AutoUpdates {
     val running=AtomicBoolean(false)
     private val startupRequests=CoalescedRequests()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,String>()
-    private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}"
+    private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
     fun schedule(context: Context) {
@@ -177,11 +177,18 @@ internal object AutoUpdates {
         AutoTrigger.MANUAL -> true
     }
     fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,String>?=null) {
-        if (!running.compareAndSet(false,true)) return
         val settings=AutoSettings(context)
         val manual=trigger==AutoTrigger.MANUAL
         val prefs=settings.prefs
+        if (!running.compareAndSet(false,true)) {
+            if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
+            return
+        }
         var success=0; var failures=0; var held=0; var inspected=0
+        var total = 0
+        fun manualProgress(result: String) {
+            if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：$result · 確認 $inspected/$total / 準備完了 $success / 失敗 $failures / 保留 $held").commit()
+        }
         var batchRun: BatchRun? = null
         try {
             synchronized(updateCheckLock) {
@@ -190,6 +197,8 @@ internal object AutoUpdates {
             val catalog=Catalog(context); val service=StoreService(context,catalog)
             val repos=if (manual) approvedManualCandidates(manualCandidates(context),approved.orEmpty()).map { it.repo }
                 else catalog.names()
+            total = repos.size
+            manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
                 if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size)
             for(repo in repos) {
@@ -246,8 +255,10 @@ internal object AutoUpdates {
                 } else if (!manual) batchRun?.record(final?.let {
                     rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
                 })
-                prefs.edit().putString("repo:$repo",outcome).commit()
+                prefs.edit().putString("repo:$repo",outcome)
+                    .putString("repo-asset:$repo", r.visible.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
                 inspected++
+                manualProgress("取得中")
                 prefs.edit().putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · $outcome").commit()
             }
             if(Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -255,11 +266,19 @@ internal object AutoUpdates {
                 (if(held>0 || failures>0) "\n"+prefs.getString("summary","") else ""))
             if(failures==0 && held==0) change.putLong("success",System.currentTimeMillis())
             change.commit()
+            manualProgress(when {
+                failures > 0 && success > 0 -> "一部失敗"
+                failures > 0 -> "失敗"
+                held > 0 -> "保留あり"
+                success == 0 -> "取得対象なし"
+                else -> "完了"
+            })
             batchRun?.complete()
             reconcile(context)
             }
         } catch(e: Exception) {
             batchRun?.fail(e)
+            manualProgress("未完了")
             prefs.edit().putString("summary","未完了 · 取得 $success / 失敗 $failures / 保留 $held\n"+
                 if(e is InterruptedException) "中断しました。保存済みAPKは保持します。" else storeError(e)).commit()
         } finally { running.set(false); prefs.edit().putLong("finished",System.currentTimeMillis()).commit() }
@@ -273,15 +292,22 @@ internal object AutoUpdates {
         val rows=shelf.ready()
         // Reconcile completed files off the UI thread; a changed/invalid file re-enters manual candidates.
         val catalog=Catalog(context)
+        val service=StoreService(context,catalog)
         checkedFiles.clear()
         catalog.names().mapNotNull(catalog::get).forEach { r ->
             if (r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
             r.visible.firstOrNull()?.assets?.singleOrNull()?.let { a ->
-                shelf.verified(r.repo,a)?.let { checkedFiles[key(r.repo,a)]=stamp(it) }
+                service.saved(r,a)?.let { checkedFiles[key(r.repo,a)]=stamp(it) }
             }
         }
         publishReady(context,rows)
         AutoSettings(context).prefs.edit().putLong("reconciled",System.currentTimeMillis()).commit()
+    }
+
+    fun detailOutcome(context: Context, r: Registration, a: ReleaseApk): String? {
+        val prefs=AutoSettings(context).prefs
+        if (prefs.getString("repo-asset:${r.repo}", null) != key(r.repo, a)) return null
+        return prefs.getString("repo:${r.repo}", null)?.takeUnless { it == "取得成功" || it == "保存済み" }
     }
     fun notificationIntent(context: Context, rows: List<Pair<java.io.File,ApkInfo>>): Intent =
         if(rows.size==1) Intent(context,SavedActivity::class.java).putExtra("saved",rows.single().first.name)
