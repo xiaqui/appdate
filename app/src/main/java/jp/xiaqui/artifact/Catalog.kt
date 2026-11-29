@@ -38,7 +38,8 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val link get() = ReleaseLink(repo, null, null, true)
     val visible get() = history.filter { previews || !it.preview }
 }
-internal fun ReleaseApk.identity() = "${sourceKey.ifBlank { "github" }}:$id:$size:${digest.orEmpty()}:$updated"
+internal fun ReleaseApk.legacyIdentity() = "$id:$size:${digest.orEmpty()}:$updated"
+internal fun ReleaseApk.identity() = "${sourceKey.ifBlank { "github" }}:${legacyIdentity()}"
 
 internal fun repoName(raw: String): String {
     rejectCredentialUrl(raw)
@@ -114,20 +115,29 @@ internal object CatalogCodec {
     }
     fun decode(raw: String): Registration {
         val j = JSONObject(raw)
-        val inspected = j.getJSONObject("inspected")
+        val history = j.getJSONArray("history").mapRows(::release)
+        val sourceRows = j.optJSONArray("sources")
+        val registrationInspected = inspected(j.getJSONObject("inspected"), history, legacy = (sourceRows?.length() ?: 0) == 0)
         return Registration(j.getString("repo"), j.getBoolean("previews"), j.getString("revision"),
-            j.getLong("fetched"), j.getString("error"), j.getJSONArray("history").mapRows(::release),
-            inspected.keys().asSequence().associateWith { metadata(inspected.getJSONObject(it)) }, j.optLong("checked", 0), j.optLong("githubId", 0),
-            j.optJSONArray("sources")?.mapRows { s ->
-                val sourceInspected = s.optJSONObject("inspected") ?: JSONObject()
+            j.getLong("fetched"), j.getString("error"), history, registrationInspected, j.optLong("checked", 0), j.optLong("githubId", 0),
+            sourceRows?.mapRows { s ->
+                val sourceHistory = s.optJSONArray("history")?.mapRows(::release).orEmpty()
                 DistributionSource(s.getString("key"), s.getString("provider"), s.getString("server"),
                     s.getLong("repositoryId"), s.getString("repository"), s.getInt("priority"), s.optString("authKey"), s.optBoolean("approved", true),
-                    s.optLong("fetched"), s.optLong("checked"), s.optString("error"),
-                    s.optJSONArray("history")?.mapRows(::release).orEmpty(),
-                    sourceInspected.keys().asSequence().associateWith { metadata(sourceInspected.getJSONObject(it)) })
+                    s.optLong("fetched"), s.optLong("checked"), s.optString("error"), sourceHistory,
+                    inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB))
             }.orEmpty(), j.optJSONObject("sourceChoice")?.let { choice -> SourceChoice(
                 choice.getString("sourceKey"), choice.getLong("versionCode"), choice.getString("digest")) },
             j.optString("sourceNotice"), j.optBoolean("sourceSelectionCurrent", true), j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() })
+    }
+
+    private fun inspected(json: JSONObject, history: List<StoreRelease>, legacy: Boolean): Map<String, ApkInfo> {
+        val entries = json.keys().asSequence().associateWith { metadata(json.getJSONObject(it)) }.toMutableMap()
+        if (legacy) history.forEach { release -> release.assets.forEach { asset ->
+            val old = entries.remove(asset.legacyIdentity())
+            if (old != null && asset.identity() !in entries) entries[asset.identity()] = old
+        } }
+        return entries
     }
 }
 
@@ -148,7 +158,7 @@ internal class Catalog(context: Context) {
             assets = release.assets.map { it.copy(sourceKey = key) }) }
         val inspected = mutableMapOf<String, ApkInfo>()
         r.history.flatMap { it.assets }.forEach { old ->
-            val info = r.inspected[old.identity()] ?: r.inspected[old.identity().removePrefix("github:")]
+            val info = r.inspected[old.identity()] ?: r.inspected[old.legacyIdentity()]
             if (info != null) inspected[old.copy(sourceKey = key).identity()] = info
         }
         return DistributionSource(key, PROVIDER_GITHUB, "https://github.com", r.githubId, r.repo, 100,

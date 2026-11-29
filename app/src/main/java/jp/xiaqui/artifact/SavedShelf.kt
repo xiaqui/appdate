@@ -29,9 +29,10 @@ internal class SavedShelf(private val context: Context) {
         val key = r?.optString("asset")
         // Before multi-source support the ledger key had no source namespace, but did include updated.
         // Keep accepting it so repo rename history and already-downloaded APKs survive lazy migration.
-        val oldKey = "${asset.id}:${asset.size}:${asset.digest.orEmpty()}:${asset.updated}"
+        val oldKey = asset.legacyIdentity()
+        val legacyGitHub = asset.sourceKey == "github" || asset.sourceKey.startsWith("github|")
         file.isFile && r != null && ((catalog.canonical(r.optString("repo")) == repo &&
-            (key == asset.identity() || key == oldKey)) || binding != null && bindings(r).any { sameAsset(it, binding) })
+            (key == asset.identity() || legacyGitHub && key == oldKey)) || binding != null && bindings(r).any { sameAsset(it, binding) })
     }
 
     fun candidate(repo: String, asset: ReleaseApk) = candidates(repo, asset).firstOrNull()

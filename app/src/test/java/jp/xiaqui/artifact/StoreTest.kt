@@ -30,6 +30,18 @@ class StoreTest {
         assertEquals(listOf(row), restored.visible)
         assertNotEquals(x.identity(), x.copy(updated="changed").identity())
     }
+    @Test fun migratesOldGitHubInspectionKeysWithoutReDownloading() {
+        val a = ReleaseApk(1, "demo.apk", 2, "abc", "previous")
+        val info = apk.copy(sdk = ApkSdk(23, 35), sdkChecked = true)
+        val release = StoreRelease(3, "old", "2026", false, listOf(a))
+        val old = Registration("o/r", true, "legacy", 10, "", listOf(release),
+            mapOf(a.legacyIdentity() to info))
+        val restored = CatalogCodec.decode(CatalogCodec.encode(old))
+        assertEquals(mapOf(a.identity() to info), restored.inspected)
+        assertTrue(rowFor(restored, true) { info }.name.contains(info.label))
+        val current = old.copy(inspected = old.inspected + (a.identity() to info.copy(label = "Updated")))
+        assertEquals("Updated", CatalogCodec.decode(CatalogCodec.encode(current)).inspected[a.identity()]?.label)
+    }
     @Test fun compactVersionsSeparateLastSuccessFromFailureAndAmbiguity() {
         val a = ReleaseApk(1, "demo.apk", 2, "abc")
         val h = StoreRelease(3, "hidden-tag", "2026", true, listOf(a))
