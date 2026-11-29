@@ -14,10 +14,12 @@ internal class RepoMigration(context: Context,
         val lookup: (String, Long, String) -> RepoIdentity = { name, id, credentials -> api.resolve(name, id, credentials) }
         lookup
     }, private val proveHistory: (Registration, String) -> Unit = { r, name ->
-        if (r.githubId == 0L && r.history.isEmpty() && SavedShelf(context).hasOrigin(r.repo))
+        val github = githubSourceForMigration(catalog, r)
+            ?: throw ImportFailure("GitHub配布元がない登録は改名できません。表示設定だけ変更してください。")
+        if (r.githubId == 0L && github.history.isEmpty() && SavedShelf(context).hasOrigin(r.repo))
             throw ImportFailure("旧IDとRelease履歴が未記録の保存APKがあります。出所の同一性を証明できないため移行を保留しました。旧登録で更新確認を成功させてから再試行してください。")
-        if (r.githubId == 0L && (r.history.isNotEmpty() || r.inspected.isNotEmpty())) {
-            val anchor = r.history.firstOrNull()?.id
+        if (r.githubId == 0L && (github.history.isNotEmpty() || github.inspected.isNotEmpty())) {
+            val anchor = github.history.firstOrNull()?.id
                 ?: throw ImportFailure("旧GitHub IDと履歴の同一性を証明できません。旧登録を保持しました。")
             val api = GitHubReleases(object : ReleaseAuth {
                 override fun tokenFor(repository: String) = vault.readToken(r.repo, true)
@@ -91,3 +93,6 @@ internal class RepoMigration(context: Context,
         }
     }
 }
+
+internal fun githubSourceForMigration(catalog: Catalog, r: Registration) =
+    catalog.sources(r).firstOrNull { it.provider == PROVIDER_GITHUB }

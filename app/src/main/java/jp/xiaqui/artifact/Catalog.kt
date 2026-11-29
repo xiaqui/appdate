@@ -254,6 +254,17 @@ internal class Catalog(context: Context) {
         updated
     }
 
+    fun updatePreviews(r: Registration, previews: Boolean): Registration = synchronized(lock) {
+        val current = get(r.repo) ?: throw ImportFailure("登録が変更されました。開き直してください。")
+        if (current.revision != r.revision) throw ImportFailure("登録が確認中に変更されました。開き直してください。")
+        val updated = if (current.sources.isEmpty())
+            current.copy(previews = previews, revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
+        else aggregate(current.copy(previews = previews), sources(current), current.sourceChoice)
+        if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())
+            throw ImportFailure("表示設定を保存できません。以前の設定は保持しています。")
+        updated
+    }
+
     fun reorderSources(r: Registration, orderedKeys: List<String>): Registration = synchronized(lock) {
         val current = get(r.repo) ?: throw ImportFailure("登録が変更されました。")
         val rows = sources(current)

@@ -76,6 +76,31 @@ class RepoMigrationTest {
             assertEquals(forge, renamed.sources.single { it.provider == PROVIDER_FORGEJO })
         } finally { reset() }
     }
+    @Test fun migrationHistoryUsesTheGitHubSourceAndForgeOnlySettingsRemainEditable() {
+        reset(); val c = Catalog(context)
+        val info = ApkInfo("fixture.pkg", "Fixture", "1", 1, "signer")
+        val githubKey = sourceIdentity(PROVIDER_GITHUB, "https://github.com", 0).key
+        val forgeKey = sourceIdentity(PROVIDER_FORGEJO, "https://forge.example", 7).key
+        val githubAsset = ReleaseApk(11, "github.apk", 4, "a".repeat(64), sourceKey = githubKey, releaseId = 5)
+        val forgeAsset = ReleaseApk(12, "forge.apk", 4, "b".repeat(64), sourceKey = forgeKey, releaseId = 99)
+        val github = DistributionSource(githubKey, PROVIDER_GITHUB, "https://github.com", 0, old, 0,
+            history = listOf(StoreRelease(5, "github", "2026", false, listOf(githubAsset), sourceKey = githubKey)),
+            inspected = mapOf(githubAsset.identity() to info))
+        val forge = DistributionSource(forgeKey, PROVIDER_FORGEJO, "https://forge.example", 7, "xiaqui/forge-copy", 1,
+            history = listOf(StoreRelease(99, "forge", "2026", true, listOf(forgeAsset), sourceKey = forgeKey)),
+            inspected = mapOf(forgeAsset.identity() to info))
+        var combined = c.register(null, old, true)
+        c.update(combined) { it.copy(history = forge.history, inspected = forge.inspected, sources = listOf(github, forge)) }
+        combined = requireNotNull(c.get(old))
+        assertEquals(5L, githubSourceForMigration(c, combined)?.history?.first()?.id)
+        c.remove(old)
+        val forgeOnly = c.addSource(null, forge, info, previews = true)
+        val updated = c.updatePreviews(forgeOnly, false)
+        assertFalse(updated.previews)
+        assertEquals(listOf(forge), updated.sources)
+        assertTrue(updated.visible.isEmpty())
+        reset()
+    }
     @Test fun unreadableOldKeyDoesNotDeleteCiphertextOrRegistration() {
         reset(); val c=Catalog(context); val r=populated(c); val v=StoredAuth(context)
         v.use(old,"fixture")

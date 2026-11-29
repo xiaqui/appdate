@@ -468,12 +468,15 @@ class StoreActivity : Activity() {
     }
 
     private fun edit(r: Registration?) {
+        val hasGitHub = r == null || catalog.sources(r).any { it.provider == PROVIDER_GITHUB }
         val field = EditText(this).apply { hint = "owner/repo または GitHub URL"; setSingleLine(); setText(r?.repo.orEmpty()) }
         val preview = CheckBox(this).apply { text = "最新の対象にプレリリースも含める"; isChecked = r?.previews ?: true }
         val fields = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(pad,0,pad,0); addView(field); addView(preview)
+            orientation = LinearLayout.VERTICAL; setPadding(pad,0,pad,0)
+            if (hasGitHub) addView(field)
+            addView(preview)
         }
-        if (r != null) fields.addView(Button(this).apply {
+        if (r != null && hasGitHub) fields.addView(Button(this).apply {
             text = "中断復旧：未登録の変更先PATを解除"
             setOnClickListener {
                 try {
@@ -490,14 +493,19 @@ class StoreActivity : Activity() {
                 } catch (e: ImportFailure) { field.error = e.message }
             }
         })
-        val dialog = AlertDialog.Builder(this).setTitle(if (r == null) "リポジトリ登録" else "登録を編集（改名はGitHub IDを確認）").setView(fields)
+        val title = when { r == null -> "リポジトリ登録"; hasGitHub -> "登録を編集（改名はGitHub IDを確認）"; else -> "表示設定を編集" }
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(fields)
             .setNegativeButton("戻る", null).setPositiveButton("保存", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
-                    val name = repoName(field.text.toString())
                     val previews = preview.isChecked
-                    if (r != null) {
+                    if (r != null && !hasGitHub) {
+                        val updated = catalog.updatePreviews(r, previews)
+                        dialog.dismiss(); selected = updated.repo; releaseId = null; render()
+                        notice("設定を保存しました。")
+                    } else if (r != null) {
+                        val name = repoName(field.text.toString())
                         dialog.dismiss()
                         work("GitHub ID・認証を確認して登録を保存中…", {
                             RepoMigration(this, catalog, vault).rename(r, name, previews)
@@ -507,6 +515,7 @@ class StoreActivity : Activity() {
                                 "現在名：${updated.repo}\nRelease履歴・APK解析・取得日時・状態・個別認証・保存APK参照を保持して移行しました。")
                         }
                     } else {
+                        val name = repoName(field.text.toString())
                         dialog.dismiss()
                         work("登録を保存中…", { RepoMigration(this, catalog, vault).register(name, previews) }) { updated ->
                             selected = updated.repo; releaseId = null; render()
