@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 
 internal fun storeError(e: Exception) = when {
+    e is ForgejoEnumerationDenied -> e.message ?: "Forgejoのrepo一括取得を利用できません。"
     e is UpdateDeferred -> e.message ?: "取得を保留しました。"
     e is AssetConnectionFailure -> e.message.orEmpty()
     e is ImportFailure -> e.message ?: "APK取得失敗"
@@ -13,6 +14,7 @@ internal fun storeError(e: Exception) = when {
     e is java.io.IOException -> "通信・ファイル読取に失敗しました。再試行してください。"
     else -> "APKまたはRelease情報を読み取れません。"
 }
+internal class ForgejoEnumerationDenied(message: String) : java.io.IOException(message)
 internal data class ForgejoCandidate(val source: DistributionSource, val info: ApkInfo, val existingRepo: String?)
 internal data class ForgejoDiscoveryReport(val candidates: List<ForgejoCandidate>, val held: List<String>, val fetched: Int) {
     val summary get() = "Forgejo repo取得 $fetched / 登録候補 ${candidates.size} / 保留 ${held.size}" +

@@ -144,6 +144,23 @@ class ReleaseProvidersTest {
         assertFalse(requests.single().instanceFollowRedirects)
     }
 
+    @Test fun forgejoDiscoveryDistinguishesLimitedTokenFromInvalidAuthentication() {
+        val limited = ForgejoDiscovery("https://forge.example", "sugi", "limited") { url ->
+            Reply(url, 403, "")
+        }
+        val denied = assertThrows(ForgejoEnumerationDenied::class.java) { limited.page(1) }
+        assertTrue(denied.message!!.contains("HTTP 403"))
+        assertTrue(denied.message!!.contains("個別URL登録"))
+        assertFalse(denied.message!!.contains("limited"))
+
+        val expired = ForgejoDiscovery("https://forge.example", "sugi", "expired") { url ->
+            Reply(url, 401, "")
+        }
+        val rejected = assertThrows(ImportFailure::class.java) { expired.page(1) }
+        assertTrue(rejected.message!!.contains("HTTP 401"))
+        assertFalse(rejected.message!!.contains("個別URL登録"))
+    }
+
     @Test fun manualForgejoRepoStaysOnConfiguredServerAndOwner() {
         val requests = mutableListOf<Reply>()
         val api = ForgejoDiscovery("https://forge.example/sub", "sugi", "secret-token") { url ->

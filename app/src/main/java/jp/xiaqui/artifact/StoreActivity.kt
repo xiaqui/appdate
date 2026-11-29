@@ -16,6 +16,50 @@ internal fun protectSensitiveDialog(dialog: AlertDialog) {
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 }
 
+internal fun forgejoApprovalDialog(activity: Activity, report: ForgejoDiscoveryReport,
+    approve: (List<ForgejoCandidate>) -> Unit): AlertDialog? {
+    if (report.candidates.isEmpty()) return null
+    val pad = (16 * activity.resources.displayMetrics.density).toInt()
+    val checked = BooleanArray(report.candidates.size) { true }
+    val content = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(pad, pad / 2, pad, pad / 2)
+        addView(TextView(activity).apply {
+            text = "packageNameと署名をAPK実体で確認済みです。候補を確認し、不要な配布元はチェックを外してください。承認後はForgejo優先、既存GitHubは予備になります。"
+            setPadding(0, pad / 2, 0, pad / 2)
+        })
+    }
+    val boxes = report.candidates.mapIndexed { index, candidate ->
+        val target = candidate.existingRepo?.let { "既存アプリへ配布元追加" } ?: "新規アプリ登録"
+        CheckBox(activity).apply {
+            text = "${candidate.info.label} ${candidate.info.version} (${candidate.info.code})\n" +
+                "${candidate.source.repository} · $target"
+            isChecked = true
+            isAllCaps = false
+            contentDescription = "Forgejo候補 ${index + 1}"
+            setPadding(0, pad / 3, 0, pad / 3)
+            content.addView(this)
+        }
+    }
+    val scroll = ScrollView(activity).apply { addView(content) }
+    val dialog = AlertDialog.Builder(activity).setTitle("Forgejo配布元の承認")
+        .setView(scroll).setNegativeButton("保留", null)
+        .setPositiveButton("選択した候補を承認", null).create()
+    dialog.setOnShowListener {
+        val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        fun update() { positive.isEnabled = checked.any { it } }
+        boxes.forEachIndexed { index, box ->
+            box.setOnCheckedChangeListener { _, value -> checked[index] = value; update() }
+        }
+        positive.setOnClickListener {
+            val selected = report.candidates.filterIndexed { index, _ -> checked[index] }
+            if (selected.isNotEmpty()) { dialog.dismiss(); approve(selected) }
+        }
+        update()
+    }
+    return dialog
+}
+
 class StoreActivity : Activity() {
     private lateinit var catalog: Catalog
     private lateinit var service: StoreService
@@ -97,7 +141,8 @@ class StoreActivity : Activity() {
         panel.addView(Button(this).apply { text = title; isAllCaps = false; setOnClickListener { doIt() } })
     }
     private fun notice(value: String) = AlertDialog.Builder(this).setMessage(value).setPositiveButton("閉じる", null).show()
-    private fun <T> work(title: String, run: () -> T, done: (T) -> Unit = { render() }) {
+    private fun <T> work(title: String, run: () -> T, done: (T) -> Unit = { render() },
+        failed: ((Throwable) -> Unit)? = null) {
         if (busy) return
         busy = true
         page(title)
@@ -108,8 +153,10 @@ class StoreActivity : Activity() {
                 if (!isDestroyed && !isFinishing) {
                     busy = false
                     result.fold(done) { failure ->
-                        render()
-                        notice(if (failure is Exception) storeError(failure) else "処理に失敗しました。")
+                        if (failed != null) failed(failure) else {
+                            render()
+                            notice(if (failure is Exception) storeError(failure) else "処理に失敗しました。")
+                        }
                     }
                 }
             }
@@ -218,7 +265,7 @@ class StoreActivity : Activity() {
             button("repoを再取得") { importCommon() }
             imports.getString("summary", null)?.let { label(it) }
             label("追加の配布元", true)
-            label("Forgejoは接続先・owner・PATをサーバー単位で登録します。候補を確認して承認するまで既存アプリの優先順位は変えません。")
+            label("Forgejoは接続先・owner・PATをサーバー単位で登録します。限定repo PATでは一括取得が403になるため、そのまま個別URL登録を利用できます。候補を確認して承認するまで既存アプリの優先順位は変えません。")
             button("Forgejo接続先を登録・repo取得") { forgejoConnection() }
             connections.all().forEach { connection ->
                 val host = runCatching { java.net.URI(connection.server).host }.getOrNull() ?: "Forgejo"
@@ -478,7 +525,7 @@ class StoreActivity : Activity() {
         val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,0,pad,0)
             addView(server); addView(owner); addView(token) }
         val dialog = AlertDialog.Builder(this).setTitle("Forgejo接続先")
-            .setMessage("自動repo取得にはread:userとread:repositoryを使用します。PATはこの接続先だけに送信し、端末内へ暗号化保存します。")
+            .setMessage("repo一括取得にはread:userとread:repositoryを使用します。限定repo PATは個別URL登録で利用できます。PATはこの接続先だけに送信し、端末内へ暗号化保存します。")
             .setView(fields).setNegativeButton("戻る", null).setPositiveButton("保存して候補取得", null).create()
         protectSensitiveDialog(dialog)
         dialog.setOnShowListener {
@@ -497,13 +544,22 @@ class StoreActivity : Activity() {
     }
 
     private fun importForgejo(connection: SourceConnection) {
-        work("Forgejoのrepo・APKを確認中…", {
+        work("Forgejoのrepo・APKを確認中…", run = {
             val token = vault.tokenForSource(connection.key) ?: throw ImportFailure("Forgejo PATを再入力してください。")
             service.discoverForgejo(connection, token)
-        }) { report ->
+        }, done = { report ->
             imports.edit().putString("summary", report.summary).commit()
             showForgejoCandidates(report)
-        }
+        }, failed = { failure ->
+            render()
+            if (failure is ForgejoEnumerationDenied) {
+                AlertDialog.Builder(this).setTitle("repo一括取得を利用できません")
+                    .setMessage(failure.message)
+                    .setNegativeButton("閉じる", null)
+                    .setPositiveButton("repoを個別登録") { _, _ -> manualForgejo(connection) }
+                    .show()
+            } else notice(if (failure is Exception) storeError(failure) else "処理に失敗しました。")
+        })
     }
 
     private fun manualForgejo(connection: SourceConnection) {
@@ -524,17 +580,7 @@ class StoreActivity : Activity() {
 
     private fun showForgejoCandidates(report: ForgejoDiscoveryReport) {
         if (report.candidates.isEmpty()) { render(); notice(report.summary); return }
-        val choices = report.candidates.map { candidate ->
-                val target = candidate.existingRepo?.let { "既存アプリへ配布元追加" } ?: "新規アプリ登録"
-                "${candidate.info.label} ${candidate.info.version} (${candidate.info.code})\n${candidate.source.repository} · $target"
-        }.toTypedArray()
-        val checked = BooleanArray(choices.size) { true }
-        AlertDialog.Builder(this).setTitle("Forgejo配布元の承認")
-            .setMessage("packageNameと署名をAPK実体で確認済みです。個別に除外できます。承認後はForgejo優先、既存GitHubは予備になります。")
-            .setMultiChoiceItems(choices, checked) { _, which, value -> checked[which] = value }
-            .setNegativeButton("保留", null)
-            .setPositiveButton("選択した候補を承認") { _, _ ->
-                val selectedCandidates = report.candidates.filterIndexed { index, _ -> checked[index] }
+        forgejoApprovalDialog(this, report) { selectedCandidates ->
                 work("配布元を登録・初回確認中…", {
                     val approval = service.approveForgejo(selectedCandidates)
                     approval.approved.distinctBy { it.repo }.forEach {
@@ -543,7 +589,7 @@ class StoreActivity : Activity() {
                     }
                     approval
                 }) { approval -> settings = false; selected = null; render(); notice(approval.summary) }
-            }.show()
+        }!!.show()
     }
 
     private fun importCommon(returnHome: Boolean = false) {

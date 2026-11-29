@@ -3,9 +3,12 @@ package jp.xiaqui.artifact
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.HttpURLConnection
+import java.net.URL
 
 @RunWith(AndroidJUnit4::class)
 class ForgejoConflictFlowTest {
@@ -18,6 +21,55 @@ class ForgejoConflictFlowTest {
         return DistributionSource(key, provider, if (provider == PROVIDER_GITHUB) "https://github.com" else "https://forge.example",
             priority.toLong() + 1, "owner/repo$priority", priority, history = listOf(release),
             inspected = mapOf(asset.identity() to app), checked = 1, fetched = 1)
+    }
+
+    private class Reply(url: URL, private val status: Int, private val body: String) : HttpURLConnection(url) {
+        override fun getResponseCode() = status
+        override fun getInputStream() = body.byteInputStream()
+        override fun disconnect() {}
+        override fun connect() {}
+        override fun usingProxy() = false
+    }
+
+    @Test fun limitedPat403ThenManualApprovalKeepsSettingsAndDoesNotDuplicateSource() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val catalog = Catalog(context)
+        val connections = SourceConnections(context)
+        val vault = StoredAuth(context)
+        val connection = connections.saveForgejo("https://forge.example", "sugi")
+        val token = "fixtureLimitedPat"
+        vault.useSource(connection.key, token)
+        val github = source("github-limited-flow", PROVIDER_GITHUB, 1, "a".repeat(64))
+        var registration = catalog.addSource(null, github, app)
+        val key = registration.repo
+        try {
+            val listed = ForgejoDiscovery(connection.server, connection.owner, token) { url -> Reply(url, 403, "") }
+            assertThrows(ForgejoEnumerationDenied::class.java) { listed.page(1) }
+            assertEquals(token, vault.tokenForSource(connection.key))
+            assertTrue(connections.all().any { it.key == connection.key })
+            assertEquals(github.key, catalog.sources(requireNotNull(catalog.get(key))).single().key)
+
+            val manual = ForgejoDiscovery(connection.server, connection.owner, token) { url ->
+                Reply(url, 200, """{"id":42,"full_name":"sugi/app"}""")
+            }
+            val repo = manual.repository("sugi/app")
+            val forge = source("forgejo|https://forge.example|${repo.id}", PROVIDER_FORGEJO, 0,
+                "b".repeat(64)).copy(repositoryId = repo.id, repository = repo.name, authKey = connection.key)
+            val candidate = ForgejoCandidate(forge, app, key)
+            val service = StoreService(context, catalog)
+            registration = service.approveForgejo(listOf(candidate)).approved.single()
+            assertEquals(2, catalog.sources(registration).map { it.key }.distinct().size)
+            assertEquals(token, vault.tokenForSource(connection.key))
+
+            registration = service.approveForgejo(listOf(candidate)).approved.single()
+            assertEquals(2, catalog.sources(registration).size)
+            assertEquals(2, catalog.sources(registration).map { it.key }.distinct().size)
+            assertEquals(token, vault.tokenForSource(connection.key))
+        } finally {
+            catalog.remove(key)
+            vault.forgetSource(connection.key)
+            connections.remove(connection.key)
+        }
     }
 
     @Test fun conflictPreservesKnownDisplayUntilExactCandidateIsChosen() {

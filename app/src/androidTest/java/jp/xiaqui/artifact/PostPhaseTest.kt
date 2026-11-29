@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -106,6 +108,73 @@ class PostPhaseTest {
                 assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
                 dialog.dismiss()
                 assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        } finally { inst.runOnMainSync { activity.finish() } }
+    }
+
+    @Test fun forgejoApprovalShowsCandidatesAndRequiresAVisibleSelection() {
+        AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
+        val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java)
+            .putExtra("settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun candidate(index: Int, existing: Boolean): ForgejoCandidate {
+            val key = "forgejo|https://forge.example|$index"
+            val asset = ReleaseApk(index.toLong(), "app.apk", 10, "a".repeat(64), sourceKey = key)
+            val source = DistributionSource(key, PROVIDER_FORGEJO, "https://forge.example", index.toLong(),
+                "sugi/app$index", index, history = listOf(StoreRelease(index.toLong(), "v1", "2026", false,
+                    listOf(asset), sourceKey = key)), inspected = mapOf(asset.identity() to
+                    ApkInfo("jp.example.app$index", "候補 $index", "1.0", index.toLong(), "AA")))
+            return ForgejoCandidate(source, source.inspected.getValue(asset.identity()),
+                if (existing) "xiaqui/app$index" else null)
+        }
+        val one = candidate(1, true)
+        val two = candidate(2, false)
+        val report = ForgejoDiscoveryReport(listOf(one, two), emptyList(), 2)
+        var approved = emptyList<ForgejoCandidate>()
+        lateinit var dialog: AlertDialog
+        lateinit var boxes: List<CheckBox>
+        try {
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                assertNull(forgejoApprovalDialog(activity, ForgejoDiscoveryReport(emptyList(), emptyList(), 0)) {})
+                dialog = requireNotNull(forgejoApprovalDialog(activity, report) { approved = it })
+                dialog.show()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                boxes = all(dialog.window!!.decorView).filterIsInstance<CheckBox>()
+                assertEquals(2, boxes.size)
+                assertTrue(boxes[0].text.contains("候補 1"))
+                assertTrue(boxes[0].text.contains("既存アプリへ配布元追加"))
+                assertTrue(boxes[1].text.contains("新規アプリ登録"))
+                boxes.forEach { box ->
+                    val visible = Rect()
+                    assertTrue(box.isShown)
+                    assertTrue(box.height > 0)
+                    assertTrue(box.getGlobalVisibleRect(visible))
+                    assertTrue(visible.width() > 0)
+                    assertTrue(visible.height() > 0)
+                }
+                val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                assertTrue(positive.isEnabled)
+                boxes.forEach { it.isChecked = false }
+                assertFalse(positive.isEnabled)
+                positive.performClick()
+                assertTrue(dialog.isShowing)
+                boxes[1].isChecked = true
+                assertTrue(positive.isEnabled)
+                positive.performClick()
+                assertEquals(listOf(two), approved)
+                assertFalse(dialog.isShowing)
+
+                val held = requireNotNull(forgejoApprovalDialog(activity,
+                    ForgejoDiscoveryReport(listOf(one), emptyList(), 1)) { approved = it })
+                held.show()
+                val heldBox = all(held.window!!.decorView).filterIsInstance<CheckBox>().single()
+                assertTrue(heldBox.isShown)
+                assertTrue(heldBox.height > 0)
+                held.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                assertFalse(held.isShowing)
+                assertEquals(listOf(two), approved)
             }
         } finally { inst.runOnMainSync { activity.finish() } }
     }

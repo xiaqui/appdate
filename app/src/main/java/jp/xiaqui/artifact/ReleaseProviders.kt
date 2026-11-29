@@ -259,7 +259,13 @@ internal class ForgejoDiscovery(
             connection.setRequestProperty("Authorization", "token $token")
             connection.setRequestProperty("Accept", "application/json")
             val status = connection.responseCode
-            if (status != 200) throw ImportFailure("Forgejo repo列挙に失敗しました（HTTP $status）。read:userとread:repository権限を確認してください。")
+            if (status == 403) throw ForgejoEnumerationDenied(
+                "Forgejoのrepo一括取得にはユーザー一覧の読取権限が必要です（HTTP 403）。" +
+                    "限定repo PATは保存済みで、そのまま個別URL登録に利用できます。" +
+                    "read:userや全repo権限の追加は必須ではありません。"
+            )
+            if (status == 401) throw ImportFailure("Forgejo認証が拒否されました（HTTP 401）。PATの期限・失効状態を確認してください。")
+            if (status != 200) throw ImportFailure("Forgejo repo列挙に失敗しました（HTTP $status）。通信状態とサーバー設定を確認してください。")
             val rows = JSONArray(connection.inputStream.use { input ->
                 val out = ByteArrayOutputStream(); transfer(input, out, 8L * 1024 * 1024); out.toString("UTF-8")
             })
