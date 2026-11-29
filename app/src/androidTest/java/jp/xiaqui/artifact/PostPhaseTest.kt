@@ -177,6 +177,9 @@ class PostPhaseTest {
                 assertTrue(heldBox.isShown)
                 assertTrue(heldBox.height > 0)
                 held.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
                 assertFalse(held.isShowing)
                 assertEquals(listOf(two), approved)
             }
