@@ -1,8 +1,7 @@
 name: Personal Release Store
 on:
   push:
-    # Keep this trigger and the reuse query on the same TASK branch.
-    branches: ['work/startup-refresh-summary']
+    branches: ['work/startup-refresh-summary', 'fix/android7-wifi-diagnostics']
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -45,6 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           reuse_run_id=
+          reuse_branch=$(jq -rn --arg branch "$GITHUB_REF_NAME" '$branch | @uri')
           if [[ -n "$REQUESTED_RUN_ID" ]]; then
             reuse_run_id=$REQUESTED_RUN_ID
           elif [[ "$GITHUB_EVENT_NAME" == push ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null && \
@@ -59,7 +59,7 @@ jobs:
               jq -e '[.artifacts[] | select(.name == "verified-preview-bundle" and (.expired | not))] | length == 1' <<<"$artifacts" >/dev/null || continue
               reuse_run_id=$candidate
               break
-            done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?branch=work%2Fstartup-refresh-summary&status=completed&per_page=100" --jq '.workflow_runs[].id')
+            done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?branch=$reuse_branch&status=completed&per_page=100" --jq '.workflow_runs[].id')
           fi
           if [[ -n "$reuse_run_id" ]]; then
             [[ "$reuse_run_id" =~ ^[0-9]+$ ]]
@@ -197,16 +197,20 @@ jobs:
           elif spec=$(python3 .github/release/device-result-identity.py "$apk_source" "$GITHUB_SHA"); then
             identity=$(jq -er .currentIdentity <<<"$spec")
             all_ok=true
-            for api in 23 29 34; do
+            required_apis=(23 29 34)
+            if [[ "$GITHUB_REF_NAME" == fix/android7-wifi-diagnostics ]]; then
+              required_apis+=(24)
+            fi
+            for api in "${required_apis[@]}"; do
               jq -e --arg name "device ($api)" \
                 '[.jobs[] | select(.name == $name and .conclusion == "success")] | length == 1' \
                 <<<"$jobs" >/dev/null || all_ok=false
             done
             if [[ "$all_ok" == true ]]; then
               reused=true
-              reason="same APK and device test conditions; API 23/29/34 succeeded in source run"
+              reason="same APK and device test conditions; all required APIs succeeded in source run"
             else
-              reason="source run lacks a successful API 23/29/34 device result"
+              reason="source run lacks one or more required device results"
             fi
           else
             reason="device test conditions changed"
@@ -220,7 +224,7 @@ jobs:
             echo "- APK source: $apk_source"
             echo "- APK SHA-256: $apk_digest"
             echo "- Device condition identity: ${identity:-not reusable}"
-            echo "- API 23/29/34 result reused: $reused"
+            echo "- Required API results reused: $reused"
             echo "- Decision: $reason"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
@@ -237,7 +241,7 @@ jobs:
       fail-fast: false
       matrix:
         # Routine CI covers Android 6, 10, and 14. Broader OS coverage is reserved for release checks.
-        api: ${{ fromJSON((inputs.full_matrix == true || contains(github.event.head_commit.message, '[full-matrix]')) && '[23,29,30,31,33,34,35]' || '[23,29,34]') }}
+        api: ${{ fromJSON((inputs.full_matrix == true || contains(github.event.head_commit.message, '[full-matrix]')) && (github.ref_name == 'fix/android7-wifi-diagnostics' && '[23,24,29,30,31,33,34,35]' || '[23,29,30,31,33,34,35]') || (github.ref_name == 'fix/android7-wifi-diagnostics' && '[23,24,29,34]' || '[23,29,34]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -269,7 +273,7 @@ jobs:
 
   preview:
     needs: [verify, reuse, device]
-    if: always() && (needs.device.result == 'success' || needs.reuse.outputs.device_reused == 'true') && (needs.verify.result == 'success' || needs.reuse.result == 'success') && github.ref == 'refs/heads/work/startup-refresh-summary' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-preview]'))
+    if: always() && (needs.device.result == 'success' || needs.reuse.outputs.device_reused == 'true') && (needs.verify.result == 'success' || needs.reuse.result == 'success') && (github.ref == 'refs/heads/work/startup-refresh-summary' || github.ref == 'refs/heads/fix/android7-wifi-diagnostics') && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-preview]'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -279,7 +283,7 @@ jobs:
         with:
           name: verified-preview-bundle
           path: delivery
-      - name: Verify Release Asset and publish startup-refresh preview
+      - name: Verify Release Asset and publish the requested preview
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -289,6 +293,14 @@ jobs:
           python3 .github/release/check-published-version.py
           version=$(jq -er .versionName delivery/manifest.json)
           code=$(jq -er .versionCode delivery/manifest.json)
+          title="startup refresh summary"
+          details="Startup refresh and shared automatic/manual summary."
+          if [[ "$GITHUB_REF_NAME" == fix/android7-wifi-diagnostics ]]; then
+            test "$version" = 0.9.1
+            test "$code" = 18
+            title="legacy Android TLS compatibility"
+            details="PR #13 keeps system trust and adds the fingerprint-pinned official ISRG Root X1 for AppDate HTTPS on Android 6/7 without trusting arbitrary user CAs or disabling hostname, expiry, signature, redirect, or cleartext checks. Install over the existing AppDate on Z4T and a Z3TC without manually adding that CA; confirm registration, PAT, history, saved APKs, Wi-Fi limits, automatic download, and explicit APK inspection remain intact."
+          fi
           apk_source=$(jq -er .sourceSha delivery/manifest.json)
           export PREVIEW_SOURCE="$GITHUB_SHA"
           apk="delivery/ReleaseStore-v${version}-preview.apk"
@@ -297,7 +309,7 @@ jobs:
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           state=$(python .github/release/check-preview.py)
           if [[ "$state" == absent ]]; then
-            gh release create "$PREVIEW_TAG" -R "$GITHUB_REPOSITORY" --target "$PREVIEW_SOURCE" --draft --prerelease --title "AppDate $version · startup refresh summary" --notes "Startup refresh and shared automatic/manual summary preview $version ($code). APK source: $apk_source. CI workflow head: $GITHUB_SHA. APK SHA-256: $sha. Same fixed xiaqui signing certificate. Device acceptance pending; not for silent installation. Issue #9, pull-to-refresh, naming overhaul and UI redesign are not included."
+            gh release create "$PREVIEW_TAG" -R "$GITHUB_REPOSITORY" --target "$PREVIEW_SOURCE" --draft --prerelease --title "AppDate $version · $title" --notes "$details AppDate $version ($code). APK source: $apk_source. CI workflow head: $GITHUB_SHA. APK SHA-256: $sha. Same fixed xiaqui signing certificate. Device acceptance pending; not for silent installation. Issue #9, pull-to-refresh, naming overhaul and UI redesign are not included."
           fi
           asset=$(basename "$apk")
           if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIEW_TAG" --jq '.assets[].name' | grep -Fxq "$asset"; then

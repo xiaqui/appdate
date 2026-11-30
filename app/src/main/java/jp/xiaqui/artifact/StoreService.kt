@@ -5,6 +5,7 @@ import java.io.File
 
 internal fun storeError(e: Exception) = when {
     e is UpdateDeferred -> e.message ?: "取得を保留しました。"
+    e is AssetConnectionFailure -> e.message.orEmpty()
     e is ImportFailure -> e.message ?: "APK取得失敗"
     e is java.util.zip.ZipException -> "破損APKです。"
     e is java.net.SocketTimeoutException || e is java.net.UnknownHostException -> "通信失敗。接続を確認し再試行してください。"

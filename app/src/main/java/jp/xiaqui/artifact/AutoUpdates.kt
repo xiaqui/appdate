@@ -4,6 +4,7 @@ import android.app.*
 import android.app.job.*
 import android.content.*
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -63,9 +64,49 @@ internal data class NetworkState(val connected: Boolean, val wifi: Boolean)
 internal fun networkState(context: Context): NetworkState {
     val manager=context.getSystemService(ConnectivityManager::class.java)
     val caps=manager.getNetworkCapabilities(manager.activeNetwork)
-    return NetworkState(caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)==true,
-        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true)
+    return networkState(caps)
 }
+
+private fun networkState(caps: NetworkCapabilities?) = NetworkState(
+    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
+    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+)
+
+private fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val active = manager.activeNetwork
+    val caps = manager.getNetworkCapabilities(active)
+    if (downloadAllowed(networkState(caps), wifiOnly = true, override = override)) return
+
+    val details = networkDiagnostic(manager, active, caps)
+    throw UpdateDeferred("Wi-Fi待ち・通信切断のため${operation}を保留しました（$details）。")
+}
+
+// The active capabilities come from the gate, not a second network sample.
+private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, caps: NetworkCapabilities?): String {
+    val transports = when {
+        active == null -> "none"
+        caps == null -> "capabilities-unavailable"
+        else -> listOf(
+            NetworkCapabilities.TRANSPORT_WIFI to "wifi",
+            NetworkCapabilities.TRANSPORT_CELLULAR to "cell",
+            NetworkCapabilities.TRANSPORT_VPN to "vpn",
+            NetworkCapabilities.TRANSPORT_ETHERNET to "ethernet"
+        ).filter { caps.hasTransport(it.first) }.joinToString("+") { it.second }.ifEmpty { "other" }
+    }
+    val otherWifi = try {
+        manager.allNetworks.any { network ->
+            network != active && manager.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.toString()
+    } catch (_: SecurityException) {
+        "unavailable"
+    }
+    val internet = networkState(caps).connected
+    val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    return "active=$transports, internet=$internet, validated=${validated ?: "unknown"}, otherWifi=$otherWifi"
+}
+
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifi || override)
 internal fun automaticInspectionAllowed(downloadEnabled: Boolean, network: NetworkState) =
     downloadEnabled && downloadAllowed(network, wifiOnly = true, override = false)
@@ -166,8 +207,7 @@ internal object AutoUpdates {
                     service.refresh(initial,inspectApks) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                         if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
-                        if (!automaticInspectionAllowed(true,networkState(context)))
-                            throw UpdateDeferred("Wi-Fi待ち・通信切断のためAPK解析を保留しました。")
+                        requireApkNetwork(context, "APK解析")
                     }
                 }
                 val r=catalog.get(repo)
@@ -185,8 +225,7 @@ internal object AutoUpdates {
                         outcome=service.prepareUpdate(r) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                             if (!manual && !settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
-                            if(!downloadAllowed(networkState(context),true,override))
-                                throw UpdateDeferred("Wi-Fi待ち・通信切断のため取得を保留しました。")
+                            requireApkNetwork(context, "取得", override)
                         }
                         when {
                             outcome=="取得成功" || outcome=="保存済み" -> success++

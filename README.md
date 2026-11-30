@@ -45,6 +45,14 @@ PR #6の0.8.1/code 13検収版は [`store-preview-fa230d039ad8`](https://github.
 - 単一・複数APKのアプリ名、packageName、versionCode、導入済み版を確認。プレリリース表示を切り替え、過去版を選択。
 - 旧版・署名違いの表示を確認。Android 6/7と8以降でOS確認画面を開き、キャンセル後の保存、再起動後の再試行を確認。
 
+### Z4T（Android 7）・Z3TC（Android 6）のTLS再検収
+
+1. 0.9.1（versionCode 18）を既存のAppDateへ上書きします。登録、認証、保存済みAPK、更新設定が残っていることを確認します。
+2. 症状が出たWi-Fiにつなぎ、起動時の自動更新確認とWi-Fi接続時のAPK自動取得をONにしてAppDateを開き直します。処理完了後、repo詳細の「今回の確認」と「自動／一括取得」を記録します。
+3. 同じ回線・同じReleaseのAPK詳細を開き、個別の再解析を実行します。Z4Tと、ISRG Root X1を手動導入していないZ3TCの双方で成功することを確認します。
+4. TLS失敗が残る場合は、保留行の `active`、`internet`、`validated`、`otherWifi` と、表示された通信段階・エラー種別を控えます。PAT、署名付きURL、SSID、IPアドレスは記録しません。
+5. 端末に既にあるCAは削除せず、AppDate側の互換実装だけで再検収します。信頼境界とfingerprintは `docs/TLS_COMPATIBILITY_JA.md` を参照してください。
+
 JDK 17、Gradle 8.9、Android SDK 35。ローカル検証は `gradle testDebugUnitTest lintDebug assembleDebug`、端末試験は `gradle connectedDebugAndroidTest`。エミュレータの自動試験と物理端末の検収は区別します。
 
 Release・更新確認・保存日時は表示時に端末のタイムゾーンで yyyy/MM/dd HH:mm に変換します。保存したAPKはメニューの一つの画面で扱い、端末ファイルとGitHub取得分の出所を表示します。記録のない旧APKは「旧保存分」と表示し、ファイル欠落時も履歴を保持します。APK詳細では実ファイルの署名を確認できます。別applicationIdの旧Installerはアプリ専用領域が異なるため、自動移行の対象外です。
