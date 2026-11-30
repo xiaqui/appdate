@@ -9,7 +9,7 @@ import android.widget.Toast
 import java.io.File
 
 /** Android 6's stock UI does not accept a FileProvider URI. Stage with the public session API. */
-internal fun stageMarshmallowInstall(context: Context, file: File): Int {
+internal fun stageMarshmallowInstall(context: Context, file: File): Int = SavedShelf(context).forInstall(file) {
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
     params.setSize(file.length())
@@ -21,7 +21,7 @@ internal fun stageMarshmallowInstall(context: Context, file: File): Int {
                 session.fsync(out)
             }
         }
-        return id
+        id
     } catch (failure: Exception) {
         installer.abandonSession(id)
         throw failure

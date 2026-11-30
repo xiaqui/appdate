@@ -12,7 +12,9 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 
 internal data class ReleaseItem(val id: Long, val tag: String)
-internal data class ReleaseApk(val id: Long, val name: String, val size: Long, val digest: String?, val updated: String = "")
+internal data class ReleaseApk(val id: Long, val name: String, val size: Long, val digest: String?, val updated: String = "",
+    val sourceKey: String = "github", val downloadUrl: String = "", val releaseId: Long = 0,
+    val checksum: ChecksumAsset? = null)
 
 internal class AssetConnectionFailure(stage: String, cause: IOException) : IOException(
     "APK通信失敗（$stage・" + when (cause) {
@@ -144,9 +146,10 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             val id = row.getLong("id")
             val embedded = row.optJSONArray("assets")
             val apks = if (embedded == null || embedded.length() >= 30) assets(link, id)
-                else (0 until embedded.length()).mapNotNull { apk(embedded.getJSONObject(it), null) }
+                else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link.name)
             retainedBytes += 128L + 4L * row.getString("tag_name").length +
-                apks.sumOf { 192L + 4L * (it.name.length + it.digest.orEmpty().length + it.updated.length) }
+                apks.sumOf { 192L + 4L * (it.name.length + it.digest.orEmpty().length + it.updated.length +
+                    (it.checksum?.url?.length ?: 0)) }
             if (retainedBytes > 512L * 1024) throw ImportFailure("履歴の端末保存上限を超えています。以前の取得情報を保持します。")
             if (apks.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
                 row.getString("published_at"), row.optBoolean("prerelease"), apks,
@@ -154,11 +157,13 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         }
     }.distinctBy { it.id }.sortedByDescending { it.published }
 
-    private fun apk(row: JSONObject, wanted: String?): ReleaseApk? {
+    private fun apkRows(rows: List<JSONObject>, releaseId: Long, wanted: String?) = rows.mapNotNull { row ->
         val name = row.getString("name")
-        if (!name.endsWith(".apk", true) || wanted != null && name != wanted) return null
+        if (!name.endsWith(".apk", true) || wanted != null && name != wanted) return@mapNotNull null
+        val id = row.getLong("id")
         val digest = row.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
-        return ReleaseApk(row.getLong("id"), name, row.getLong("size"), digest, row.optString("updated_at"))
+        ReleaseApk(id, name, row.getLong("size"), digest, row.optString("updated_at"), releaseId = releaseId,
+            checksum = checksumAttachment(rows, name, id)?.copy(url = ""))
     }
 
     fun assets(link: ReleaseLink, releaseId: Long? = null): List<ReleaseApk> {
@@ -166,17 +171,24 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             if (it.optBoolean("draft")) throw ImportFailure("下書きReleaseは対象外です。")
             it.getLong("id")
         }
-        val result = mutableListOf<ReleaseApk>()
+        val result = mutableListOf<JSONObject>()
         for (page in 1..10) {
             val rows = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=$page"))
             for (index in 0 until rows.length()) {
-                apk(rows.getJSONObject(index), link.name)?.let(result::add)
+                result.add(rows.getJSONObject(index))
             }
-            if (rows.length() < 100 || (link.name != null && result.isNotEmpty())) return result
+            if (rows.length() < 100) return apkRows(result, id, link.name)
         }
         val overflow = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=11"))
-        if (overflow.length() == 0) return result
+        if (overflow.length() == 0) return apkRows(result, id, link.name)
         throw ImportFailure("このReleaseのAsset数が上限（1,000件）を超えています。")
+    }
+
+    fun checksum(link: ReleaseLink, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray {
+        allowed()
+        return read(link, "${link.apiBase}/assets/${attachment.id}", true) {
+            readChecksumBytes(it, attachment, allowed)
+        }
     }
 
     fun download(link: ReleaseLink, apk: ReleaseApk, target: File, allowed: () -> Unit = {}) {
@@ -192,6 +204,6 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             if (count != apk.size) throw ImportFailure("APKの取得が途中で終了しました。")
         }
         val digest = sha.digest().joinToString("") { "%02x".format(it) }
-        if (apk.digest != null && !digest.equals(apk.digest, true)) throw ImportFailure("APKのSHA-256がReleaseと一致しません。")
+        if (apk.digest != null && !digest.equals(apk.digest, true)) throw ChecksumFailure("APKのSHA-256がReleaseと一致しません。")
     }
 }

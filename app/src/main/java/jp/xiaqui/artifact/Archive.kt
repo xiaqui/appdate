@@ -8,7 +8,7 @@ import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
-class ImportFailure(message: String) : IOException(message)
+open class ImportFailure(message: String) : IOException(message)
 
 internal const val MAX_INPUT = 128L * 1024 * 1024
 private const val MAX_EXPANDED = 384L * 1024 * 1024
@@ -67,7 +67,8 @@ internal class Archive(private val file: File) {
 }
 
 internal class ApkStore(private val dir: File) {
-    fun save(staged: File, name: String, pkg: String? = null, enforceFilenamePackageLimit: Boolean = true): File = synchronized(lock) {
+    fun save(staged: File, name: String, pkg: String? = null, enforceFilenamePackageLimit: Boolean = true,
+        beforeMove: (File) -> Unit = {}): File = synchronized(lock) {
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException()
         val stem = name.substringAfterLast('/').dropLast(4).replace(Regex("[^A-Za-z0-9._-]"), "_")
             .take(60).trim('.').ifEmpty { "artifact" }
@@ -77,6 +78,7 @@ internal class ApkStore(private val dir: File) {
             (enforceFilenamePackageLimit && prefix.isNotEmpty() && files.count { it.name.startsWith(prefix) } >= 3))
             throw ImportFailure("保存上限です。「保存したAPK」で不要な世代を削除して再試行してください。")
         val target = File(dir, "$prefix$stem-${UUID.randomUUID()}.apk")
+        beforeMove(target)
         if (!staged.renameTo(target)) throw ImportFailure("APKの保存に失敗しました。")
         target
     }

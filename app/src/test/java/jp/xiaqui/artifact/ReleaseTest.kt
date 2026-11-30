@@ -53,7 +53,7 @@ class ReleaseTest {
         val rows = """[{"id":5,"name":"other.apk","size":4},{"id":6,"name":"readme","size":1},{"id":7,"name":"app.apk","size":3}]"""
         val api = service(Reply(200, response), Reply(200, """{"id":3}"""), Reply(200, rows))
         assertEquals(listOf(ReleaseItem(3,"preview")), api.releases(link))
-        assertEquals(listOf(ReleaseApk(7,"app.apk",3,null)), api.assets(link.copy(name="app.apk")))
+        assertEquals(listOf(ReleaseApk(7,"app.apk",3,null, releaseId = 3)), api.assets(link.copy(name="app.apk")))
         assertTrue(requests.all { it.getRequestProperty("Authorization") == "Bearer fixture" })
         assertTrue(requests.last().url.path.endsWith("/releases/3/assets"))
     }
@@ -63,6 +63,20 @@ class ReleaseTest {
         val pages = List(10) { Reply(200, rows) } + Reply(200,"[]")
         assertTrue(service(*pages.toTypedArray()).assets(link, 7).isEmpty())
         assertEquals("per_page=100&page=11", requests.last().url.query)
+    }
+
+    @Test fun readsChecksumWithSelectedReleaseAndDropsAuthAtRedirect() {
+        val checksum = "${"a".repeat(64)}  app.apk\n"
+        val rows = """[{"id":7,"name":"app.apk","size":3},{"id":8,"name":"SHA256SUMS","size":${checksum.length}}]"""
+        val api = service(Reply(200, """{"id":3}"""), Reply(200, rows),
+            Reply(302, redirect = "https://fixture.example/list"), Reply(200, checksum))
+        val asset = api.assets(link.copy(name="app.apk")).single()
+        assertEquals(3L, asset.releaseId)
+        assertEquals("a".repeat(64), parseExpectedChecksum(api.checksum(link, requireNotNull(asset.checksum)) {}, asset.name))
+        assertTrue(requests[1].url.path.endsWith("/releases/3/assets"))
+        assertTrue(requests[2].url.path.endsWith("/releases/assets/8"))
+        assertEquals("Bearer fixture", requests[2].getRequestProperty("Authorization"))
+        assertNull(requests[3].getRequestProperty("Authorization"))
     }
 
     @Test fun historyPaginatesAndUsesPublicationOrderIncludingPreviews() {

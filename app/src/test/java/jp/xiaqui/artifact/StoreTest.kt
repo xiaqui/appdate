@@ -30,6 +30,18 @@ class StoreTest {
         assertEquals(listOf(row), restored.visible)
         assertNotEquals(x.identity(), x.copy(updated="changed").identity())
     }
+    @Test fun migratesOldGitHubInspectionKeysWithoutReDownloading() {
+        val a = ReleaseApk(1, "demo.apk", 2, "abc", "previous")
+        val info = apk.copy(sdk = ApkSdk(23, 35), sdkChecked = true)
+        val release = StoreRelease(3, "old", "2026", false, listOf(a))
+        val old = Registration("o/r", true, "legacy", 10, "", listOf(release),
+            mapOf(a.legacyIdentity() to info))
+        val restored = CatalogCodec.decode(CatalogCodec.encode(old))
+        assertEquals(mapOf(a.identity() to info), restored.inspected)
+        assertTrue(rowFor(restored, true) { info }.name.contains(info.label))
+        val current = old.copy(inspected = old.inspected + (a.identity() to info.copy(label = "Updated")))
+        assertEquals("Updated", CatalogCodec.decode(CatalogCodec.encode(current)).inspected[a.identity()]?.label)
+    }
     @Test fun compactVersionsSeparateLastSuccessFromFailureAndAmbiguity() {
         val a = ReleaseApk(1, "demo.apk", 2, "abc")
         val h = StoreRelease(3, "hidden-tag", "2026", true, listOf(a))
@@ -44,6 +56,15 @@ class StoreTest {
         val uninspected = rowFor(r.copy(inspected=emptyMap()),true) { apk }
         assertEquals("APK要確認",uninspected.status)
         assertEquals("複数APK",multiple.status)
+        val knownSdk = apk.copy(sdk = ApkSdk(23, 35))
+        val noCurrent = rowFor(r.copy(inspected=mapOf(a.identity() to knownSdk),
+            sources=listOf(DistributionSource("source",PROVIDER_GITHUB,
+            "https://github.com",1,"o/r",0)), sourceSelectionCurrent=false,
+            sourceNotice="全配布元の確認成功・今回の対象APKなし。前回のアプリ情報を保持しています。"),true) { knownSdk }
+        assertEquals("配布なし", noCurrent.status)
+        assertTrue(noCurrent.versions.contains("前回"))
+        assertTrue(noCurrent.versions.contains("v9"))
+        assertTrue(noCurrent.name.contains(knownSdk.sdk.label))
         val legacy = org.json.JSONObject(CatalogCodec.encode(r)).apply { remove("checked") }
         assertEquals(0L,CatalogCodec.decode(legacy.toString()).checked)
     }

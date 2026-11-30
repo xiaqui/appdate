@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -110,6 +112,80 @@ class PostPhaseTest {
         } finally { inst.runOnMainSync { activity.finish() } }
     }
 
+    @Test fun forgejoApprovalShowsCandidatesAndRequiresAVisibleSelection() {
+        AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
+        val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java)
+            .putExtra("settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun candidate(index: Int, existing: Boolean): ForgejoCandidate {
+            val key = "forgejo|https://forge.example|$index"
+            val asset = ReleaseApk(index.toLong(), "app.apk", 10, "a".repeat(64), sourceKey = key)
+            val source = DistributionSource(key, PROVIDER_FORGEJO, "https://forge.example", index.toLong(),
+                "sugi/app$index", index, history = listOf(StoreRelease(index.toLong(), "v1", "2026", false,
+                    listOf(asset), sourceKey = key)), inspected = mapOf(asset.identity() to
+                    ApkInfo("jp.example.app$index", "候補 $index", "1.0", index.toLong(), "AA")))
+            return ForgejoCandidate(source, source.inspected.getValue(asset.identity()),
+                if (existing) "xiaqui/app$index" else null)
+        }
+        val one = candidate(1, true)
+        val two = candidate(2, false)
+        val report = ForgejoDiscoveryReport(listOf(one, two), emptyList(), 2)
+        var approved = emptyList<ForgejoCandidate>()
+        lateinit var dialog: AlertDialog
+        lateinit var boxes: List<CheckBox>
+        lateinit var held: AlertDialog
+        try {
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                assertNull(forgejoApprovalDialog(activity, ForgejoDiscoveryReport(emptyList(), emptyList(), 0)) {})
+                dialog = requireNotNull(forgejoApprovalDialog(activity, report) { approved = it })
+                dialog.show()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                boxes = all(dialog.window!!.decorView).filterIsInstance<CheckBox>()
+                assertEquals(2, boxes.size)
+                assertTrue(boxes[0].text.contains("候補 1"))
+                assertTrue(boxes[0].text.contains("既存アプリへ配布元追加"))
+                assertTrue(boxes[1].text.contains("新規アプリ登録"))
+                boxes.forEach { box ->
+                    val visible = Rect()
+                    assertTrue(box.isShown)
+                    assertTrue(box.height > 0)
+                    assertTrue(box.getGlobalVisibleRect(visible))
+                    assertTrue(visible.width() > 0)
+                    assertTrue(visible.height() > 0)
+                }
+                val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                assertTrue(positive.isEnabled)
+                boxes.forEach { it.isChecked = false }
+                assertFalse(positive.isEnabled)
+                positive.performClick()
+                assertTrue(dialog.isShowing)
+                boxes[1].isChecked = true
+                assertTrue(positive.isEnabled)
+                positive.performClick()
+                assertEquals(listOf(two), approved)
+                assertFalse(dialog.isShowing)
+
+                held = requireNotNull(forgejoApprovalDialog(activity,
+                    ForgejoDiscoveryReport(listOf(one), emptyList(), 1)) { approved = it })
+                held.show()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                val heldBox = all(held.window!!.decorView).filterIsInstance<CheckBox>().single()
+                assertTrue(heldBox.isShown)
+                assertTrue(heldBox.height > 0)
+                held.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                assertFalse(held.isShowing)
+                assertEquals(listOf(two), approved)
+            }
+        } finally { inst.runOnMainSync { activity.finish() } }
+    }
+
     @Test fun sevenRowsAndDetails() {
         AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
         val cat = Catalog(context)
@@ -152,6 +228,52 @@ class PostPhaseTest {
         } finally {
             inst.runOnMainSync { activity.finish() }
             regs.forEach { cat.remove(it.repo) }
+        }
+    }
+
+    @Test fun downloadResultAndCurrentAssetAreShownWithoutAnOldSavedStatus() {
+        val preferences = AutoSettings(context).apply { startupEnabled = false; periodicEnabled = false }.prefs
+        AutoUpdates.run(context, AutoTrigger.MANUAL, approved = emptyMap())
+        val catalog = Catalog(context)
+        val shelf = SavedShelf(context)
+        val original = File(context.applicationInfo.sourceDir)
+        val installed = Installation.describe(context, original)
+        val newer = installed.copy(label = "保存状態テスト", code = installed.code + 1)
+        val repo = "ui/selected-download"
+        val old = ReleaseApk(624, "old.apk", original.length(), null)
+        val current = ReleaseApk(625, "latest.apk", original.length(), null)
+        val registration = catalog.register(null, repo, true)
+        val saved = shelf.save(original.copyTo(File.createTempFile("ui-old-", ".apk", context.cacheDir), true),
+            old.name, installed, "GitHub Release", repo, "old", old)
+        catalog.update(registration) { it.copy(history = listOf(StoreRelease(1, "最新タグ", "2026", false, listOf(current))),
+            inspected = mapOf(current.identity() to newer)) }
+        preferences.edit().putString("repo:$repo", "保存済み").commit()
+        val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                val views = all(activity.window.decorView)
+                assertTrue(views.filterIsInstance<TextView>().any { it.text.contains("一括ダウンロード：取得対象なし") })
+                views.single { it.isClickable && it.contentDescription?.startsWith("保存状態テスト ·") == true }.performClick()
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            var currentState = emptyList<String>()
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                inst.runOnMainSync {
+                    currentState = all(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+                }
+                if ("最新APKを取得" in currentState) break
+                Thread.sleep(40)
+            }
+            assertTrue(currentState.toString(), "未取得・有効な保存APKなし" in currentState)
+            assertTrue("最新APKを取得" in currentState)
+            assertFalse(currentState.any { it.contains("自動/一括取得：保存済み") })
+            assertTrue(saved.isFile)
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+            preferences.edit().remove("manual-summary").remove("repo:$repo").commit()
+            shelf.delete(saved)
+            catalog.remove(repo)
         }
     }
 
