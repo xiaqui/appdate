@@ -137,6 +137,7 @@ internal class SavedShelf(private val context: Context) {
             .put("label",info.label).put("automatic",automatic).put("pending",automatic)
             .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
             .put("sha256",sha).put("signer",info.signer).put("savedAt",System.currentTimeMillis())
+        asset?.acceptance?.let { r.put("acceptancePr", it.pullRequest).put("acceptanceSource", it.sourceSha) }
         writeBindings(r, bindings)
         ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit=false) { file ->
             if (!ledger.edit().putString(file.name,r.toString()).commit())
@@ -216,6 +217,7 @@ internal class SavedShelf(private val context: Context) {
             if (r?.has("repo") == true) append(" · " + catalog.canonical(r.optString("repo")) + " " + r.optString("tag"))
             append("\n保存 " + StoreTime.local(r?.optLong("savedAt",file.lastModified()) ?: file.lastModified()))
             if (r?.has("package") == true) append("\n" + r.optString("package") + " " + r.optString("versionName") + " (" + r.optLong("versionCode") + ")")
+            if (r?.has("acceptancePr") == true) append("\n検収版 · PR #" + r.optLong("acceptancePr") + " · source " + r.optString("acceptanceSource").take(12) + "…")
             if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち（保護）" else "・安全な旧世代のみ整理対象")
             if (r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
             if (!file.isFile) append("\n実体が見つかりません。履歴を保持しています。")

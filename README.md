@@ -2,6 +2,8 @@
 
 GitHub Releasesを配布元として、登録した複数のpublic/privateリポジトリのAPKを端末で確認・更新する試作です。Android 6〜10（API 23〜29）が主要対象で、基盤アプリとしてAndroid 14（API 34）までCI互換性を確認します。
 
+0.9.5検収版では、予約タグ `appdate-acceptance/v1/pr-<PR番号>/<完全source SHA>` のマージ前検収APKを通常更新から分離します。検収版は自動確認・一括取得・通常通知・配布元代替の対象にならず、アプリ詳細の「検収版」からだけ明示的に取得できます。APK 1件とSHA256SUMS 1件、完全source SHA、package・版・署名を照合します。同じAPKが正式昇格すると通常の同一版へ戻り、同一versionCodeの別実体は競合として停止します。送受信契約は [マージ前検収Releaseの受信契約](docs/ACCEPTANCE_RELEASE_CONTRACT.md) を参照してください。
+
 0.9.4検収版では、詳細から最新の保存済みAPKを開けます。一括ダウンロードの終了結果はアプリ一覧の集計領域に表示します。
 
 Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳細で「SHA256SUMS：添付時に照合」→「照合を必須にする」を選びます。既存PATを利用します。一覧がない旧Releaseは互換設定で利用でき、添付一覧を確認済みのReleaseは再起動後も照合対象です。必須設定では一覧のない旧版もインストールを保留し、保存済みAPKや履歴は保持します。詳細は [Forgejo 複数配布元対応](docs/WORK_FORGEJO_MULTI_SOURCE_JA.md) を参照してください。

@@ -1,0 +1,42 @@
+# WORK_PROGRESS
+
+## 2026-12-02 設計保存
+
+- 基準main: `8f02613`
+- branch: `work/acceptance-releases`
+- 対象: マージ前検収APKの識別・明示取得
+- Forge参照: PR #32 head `172f2404a9cbeaa88a58dd2791fd6c4a3958984f`
+
+完了した工程は、最新TASK・AGENTS・README、rin共通指示、Forge PR #32と`docs/ACCEPTANCE_SIGNING.md`、AppDateのprovider・通常候補選択・完全性検証・保存・UI経路の確認、および送受信契約の確定である。
+
+予約タグを `appdate-acceptance/v1/pr-<PR>/<40桁source SHA>` とし、同じ完全SHAのtarget、APK 1件、SHA256SUMS 1件、APK実体のpackage/版/署名を一組にする。予約prefixの不正分類は通常候補へ降格させない。検収Releaseは通常の自動処理から隔離し、詳細画面からだけ明示取得する。旧クライアント対策が確立するまで実Release公開は禁止する。
+
+次は分類モデルとprovider解析、永続化、通常選択からの除外、明示UI、導入済み検収・正式昇格・競合表示、回帰fixtureを実装する。続いてunit/lint、API23/24/29/34 CI、独立レビュー、固定署名preview配送を行う。実機検収と明示承認までマージしない。
+
+## 2026-12-02 主要実装保存
+
+- Draft PR: #15
+- 設計保存remote head: `56ceb4694fc509e01029f16ab9d4591c4d5e829b`
+
+予約タグの厳密解析、GitHub/Forgejo両providerの分類、分類と取消状態の永続化、通常候補・自動処理からの除外、SHA256SUMS必須ゲート、削除済み検収履歴の保持、アプリ詳細からの明示一覧・取得、保存履歴のPR/source表示、導入APK実体のSHA照合による「検収中」と正式昇格、同一code別実体の停止表示を実装した。0.9.5/code22へ更新し、CI対象branchとAPI23/24/29/34条件を追加した。
+
+分類・通常候補非干渉・取消保持・codecのunit testと、device matrixで動く分類回帰を追加した。次はCIでコンパイル/unit/lint/deviceを実測し、失敗を修正する。合格後に独立レビュー、最終headレビュー、固定署名preview配送を行う。
+
+## 2026-12-02 独立レビュー修正
+
+- 先行CI run `46834315525`: verify、API 23/24/29/34 success
+- 独立レビュー: P0なし、P1 5件、P2 1件
+
+通常版と検収版の同一SHA fallback混入、一覧を開くだけで全候補APKを取得する挙動、通常版とのpackage/署名照合不足、同一Release IDの分類変更、配布元解除後の導入済み検収表示欠落をP1として修正した。通信・認証失敗中の前回履歴を現在有効と見せない表示も追加した。
+
+検収一覧はRelease metadataだけで開き、対象詳細の明示操作で1件だけAPK情報とSHA256SUMSを確認する。取得前に通常版の一意なpackage/署名、対応OS、導入済み版との非降格を共通ゲートで照合する。分類変更済みIDは通常候補に戻さず安全停止し、解除済み配布元の履歴は取得不能のまま「検収中」判定にだけ使用する。修正headのCI・再レビュー後にpreviewを配送する。
+
+## 2026-12-02 最終検証
+
+- source head: `2b119fe38e6d781620320122570f8e564c4ae91b`
+- CI: run `46863717974`
+- verify: unit / lint / 固定署名本体APK / androidTest APK 成功
+- device: API 23 / 24 / 29 / 34 成功
+- 独立最終再レビュー: P0 / P1 / P2 なし
+
+再レビューで追加された、通常最新版が未解析・複数APKで比較不能な場合の安全停止、通常履歴が検収版だけになった場合の保持app identity、導入済み同codeのAPK実体digest照合も回帰へ含めた。次のdelivery-only commitはこのsource headの検証済みbundleとdevice結果を再利用し、再ビルドせず0.9.5/code22 previewを配送する。PR #15はDraft/openのままとし、実機検収と明示承認までマージしない。

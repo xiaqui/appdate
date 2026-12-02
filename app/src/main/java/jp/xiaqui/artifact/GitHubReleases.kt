@@ -14,7 +14,7 @@ import java.security.MessageDigest
 internal data class ReleaseItem(val id: Long, val tag: String)
 internal data class ReleaseApk(val id: Long, val name: String, val size: Long, val digest: String?, val updated: String = "",
     val sourceKey: String = "github", val downloadUrl: String = "", val releaseId: Long = 0,
-    val checksum: ChecksumAsset? = null)
+    val checksum: ChecksumAsset? = null, val acceptance: AcceptanceRef? = null)
 
 internal class AssetConnectionFailure(stage: String, cause: IOException) : IOException(
     "APK通信失敗（$stage・" + when (cause) {
@@ -145,15 +145,18 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         releaseRows(link) { row ->
             val id = row.getLong("id")
             val embedded = row.optJSONArray("assets")
-            val apks = if (embedded == null || embedded.length() >= 30) assets(link, id)
+            val classification = classifyAcceptance(row.getString("tag_name"), row.optString("target_commitish"))
+            val apks = (if (embedded == null || embedded.length() >= 30) assets(link, id)
                 else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link.name)
+                ).map { it.copy(acceptance = classification.ref) }
             retainedBytes += 128L + 4L * row.getString("tag_name").length +
                 apks.sumOf { 192L + 4L * (it.name.length + it.digest.orEmpty().length + it.updated.length +
                     (it.checksum?.url?.length ?: 0)) }
             if (retainedBytes > 512L * 1024) throw ImportFailure("履歴の端末保存上限を超えています。以前の取得情報を保持します。")
-            if (apks.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
+            if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
                 row.getString("published_at"), row.optBoolean("prerelease"), apks,
-                row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty()))
+                row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
+                acceptance = classification.ref, acceptanceError = acceptanceContractError(classification, apks)))
         }
     }.distinctBy { it.id }.sortedByDescending { it.published }
 
