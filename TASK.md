@@ -338,3 +338,28 @@ PR #12 → #13 → #14 をmainへ統合済み。検収済みAPKを再ビルド�
 
 **状態：TODO登録のみ。**
 
+## 独立TODO：複数配布元の保存APK・SHA256SUMS照合不整合（2026-12-02）
+
+**状態：原因未確定、調査待ち。PR #15 の主目的には混ぜない。Forgeの検収配送基盤整備を止めず、後続または別Workで並行調査可能。** 本項は自動実行対象ではなく、別途着手指示を受けて開始する。調査の結果、0.9.5固有の重大な退行と判明した場合はPR #15への修正または既に統合済みなら緊急の独立修正を提案する。
+
+### 実機観察
+- AppDate 0.9.4から0.9.5/code22（PR #15、検収配送head `9ff0ae3b491d9bd2b237684a52a7968151d3ddb3`）へ上書き。登録・既存設定・保存APK保持、起動時確認、通常表示を確認。自己更新時にインストーラが落ちたように見えたが0.9.5は導入済みであり、クラッシュの確証はない。Playプロテクトは試験時一時停止中だったが、原因とは確定していない。
+- Forge MobileはGitHubと会社Forgejoの両方を一つのアプリに登録（会社優先、GitHub予備）。ユーザーによればこの端末ではForgeのみ両配布元登録。導入0.6.0、会社最新0.6.2。SHA256SUMS設定は「添付時に照合」。
+- 20:58頃、Forge 0.6.2の保存済みAPKを確認（0.6.0も保持）。21:07頃、双方の更新確認成功、0.6.0→0.6.2が更新候補。続く一括取得は保存上限により保留1件。既に0.6.2が保存されているのに有効な保存済み候補として利用されなかった疑い。
+- 保存した0.6.2のAPK詳細から標準インストーラで開こうとすると「保存APKのSHA256SUMSを照合できません。該当Releaseから再取得してください。」と拒否。保存0.6.2のみ削除して再取得したところ、0.6.2への上書きインストール成功。再取得での回復は確認済みだが、削除前のAPK実体や台帳は未採取であり、不一致の具体的理由・発生時点は不明。
+- 「添付時に照合」は添付済みSHA256SUMSの検証を免除しない。既知の添付消失も拒否する。「照合必須」は初めから一覧を提供しないReleaseも拒否する。設定緩和や配布元の削除を解決策にしない。
+
+### 倫による静的差分レビュー（同日）
+比較：正式タグ `v0.9.4` 対 PR #15 head `9ff0ae3b491d9bd2b237684a52a7968151d3ddb3`。
+- SavedShelf.kt：通常保存候補検索、sameAsset、authorizedHash、verified/verifiedAcrossSources、容量管理、既存レコードのbindings読取は基本的に同一。追加は検収PR/source記録・表示。既存から複数配布元のproofを一つのAPKへ統合し、authorizedHashで全proofのpermitsと期待hashを要求する。いずれかのproofが無効になると保存済みAPKが再利用不能となり、再取得・容量保留に至り得る。
+- ReleaseIntegrity.kt：ReleaseBindingにnullableなacceptanceを追加（旧JSONに項目がなくてもnull）。permitsの通常経路で、CHECKSUM_ERRORを持つ配布元について拒否条件が「history.firstOrNull()?.id == binding.releaseId」から「history.any { release -> release.id == binding.releaseId }」へ広がった。古い通常Releaseも含め、別Releaseに由来するエラーが保存済みproofを巻き込む可能性があり、0.9.5固有の要確認差分。検収版にはcurrent/classification照合も追加。checksum metadata（ID・サイズ・URL・updated）の一致条件は従来から存在。
+- StoreService.kt：通常選択から検収分類を除外、同一SHA代替の分類を制限、検収の検証条件を追加。通常版の既存保存検索・必要proof生成と再取得経路は概ね従来どおり。Installation.ktの追加はinstalledDigestであり、通常インストーラへの受渡し自体に差分なし。
+- 判断：既存の複数配布元・保存proof管理に由来する可能性を第一に調査するが、permitsの拒否範囲変更やカタログ移行等による0.9.5退行も除外できない。静的比較のみで再現・根因確定はしていない。再取得成功と通常機能合格を踏まえ、現時点で配送基盤整備の停止条件とはしない。
+
+### 独立調査の仕様・完了条件
+1. 最新mainとPR #15状態を確認し、0.9.4/0.9.5の匿名fixtureを同じ条件で比較。単一配布元を対照に、GitHub旧版＋Forgejo新版、同一SHA両元・別SHA両元、優先元変更、通信/認証失敗と復旧、自己更新前後の保存台帳を再現。実機の削除済み旧証拠を得られたと仮定しない。
+2. SavedShelf.candidates/verified/authorizedHash/verifiedAcrossSources、ReleaseIntegrity.permits/needed/observe/offlineProof、StoreServiceのsaved/requiredProofs/fallbackとCatalogのsource ID移行・履歴保持を追跡。proofのsource/releaseId/assetId/name/checksum metadata/expected SHA、asset identity/digest、保存レコードと実体のどれが不整合かを特定する。別Release由来CHECKSUM_ERRORの過剰適用、同一実体の複数proof統合後の失効、旧JSON migration、metadata更新、取得時の古いsnapshot/並行更新も個別に検証する。
+3. 既に保存された実体が安全に照合できるなら再取得せず認識する。実体が正常でもproofが失効・欠落している場合、信頼できる現行ReleaseのSHA256SUMSを取得し、APK実体と再照合して検証情報のみ安全に復旧できるか検討。証拠不足や不一致は停止し、保存上限・再取得必要・照合拒否の理由を区別する。自動削除・認証緩和・不明proofの無条件許可は禁止。
+4. 既存のpackage/署名/OS/版/ハッシュ/認証origin/Wi-Fiと検収分類・取消・通常候補分離を維持。通常/検収のproof混入を防止する。再取得で回復しただけでは原因解消扱いにしない。秘密・PAT・会社URLはログや公開fixtureへ出さない。
+5. 根因と発生版を記録し、必要なら独立PRで最小修正。両版比較、移行、複数配布元、容量上限、添付時/必須設定、欠落/不一致/保存後改変、再起動・インストール入口の回帰、CI・独立レビュー・必要な検収APKを実施。完了済み試験は重複させず、実機検収・明示承認前にマージしない。根因が確定できない場合は未確定のまま記録し、次回の再現時に採取すべき匿名診断情報を提示する。
+
