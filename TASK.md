@@ -349,6 +349,13 @@ PR #12 → #13 → #14 をmainへ統合済み。検収済みAPKを再ビルド�
 - 保存した0.6.2のAPK詳細から標準インストーラで開こうとすると「保存APKのSHA256SUMSを照合できません。該当Releaseから再取得してください。」と拒否。保存0.6.2のみ削除して再取得したところ、0.6.2への上書きインストール成功。再取得での回復は確認済みだが、削除前のAPK実体や台帳は未採取であり、不一致の具体的理由・発生時点は不明。
 - 「添付時に照合」は添付済みSHA256SUMSの検証を免除しない。既知の添付消失も拒否する。「照合必須」は初めから一覧を提供しないReleaseも拒否する。設定緩和や配布元の削除を解決策にしない。
 
+### 追加切り分け：取得元と自動／手動の差（2026-12-02、ユーザー確認）
+
+- Forge Mobileはユーザーによれば会社Forgejoを恒久的なビルド・配送主系として運用しており、0.6.2/code12はGitHub側には存在しないはずとのこと。GitHub Releasesの実際の一覧も調査開始時に照合する。拒否された保存APKは画面上「Forgejo Release」と確認済み。再取得後に成功したAPKも会社Forgejo由来とユーザーが認識している。両方とも同一版であり、GitHubから誤取得したという仮説の優先度を下げる。ただし削除前後のAPKハッシュ・Release/Asset ID・proof実体の一致は未確認。
+- 最優先の比較は、同一会社Forgejo Release・同一APKを自動取得した場合と手動取得した場合の差。保存時のbindings、requiredProofs、integrity.remember/permits、pending/automatic、取得時のcatalog snapshot、再確認後のmetadata、0.9.4→0.9.5更新を比較し、どの時点で保存済み認識とインストール可否が失われるかを特定する。自動取得→再確認→保存上限保留→照合拒否→手動再取得成功という実機経路を優先再現する。
+- 次に同じForgejo APKを対象としたまま、GitHub旧版の登録あり／なし、GitHub側の確認成功／失敗、優先元・予備元のproof追加の有無を比較する。GitHub旧Release情報が会社Forgejo APKの検証状態に干渉するかを調べる。取得元の違いと複数配布元による状態管理の違いを混同しない。
+- 既存の独立TODO扱いと優先順位を維持し、根因確定前にPR #15へ修正を混ぜない。検証を緩めない。
+
 ### 倫による静的差分レビュー（同日）
 比較：正式タグ `v0.9.4` 対 PR #15 head `9ff0ae3b491d9bd2b237684a52a7968151d3ddb3`。
 - SavedShelf.kt：通常保存候補検索、sameAsset、authorizedHash、verified/verifiedAcrossSources、容量管理、既存レコードのbindings読取は基本的に同一。追加は検収PR/source記録・表示。既存から複数配布元のproofを一つのAPKへ統合し、authorizedHashで全proofのpermitsと期待hashを要求する。いずれかのproofが無効になると保存済みAPKが再利用不能となり、再取得・容量保留に至り得る。
