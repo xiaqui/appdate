@@ -1,10 +1,10 @@
 {
-  "version": "0.9.4",
-  "versionCode": 21,
-  "source": "44de8b0120af0a5de7e9f2b1151b94915a335b84",
-  "preview": "store-preview-44de8b0120af",
-  "size": 2288538,
-  "sha256": "13a4bd45efab4ba77a7322b08606e5f9a1441b213bcd6fa13076b02c04071a5c",
+  "version": "0.9.5",
+  "versionCode": 22,
+  "source": "9ff0ae3b491d9bd2b237684a52a7968151d3ddb3",
+  "preview": "store-preview-9ff0ae3b491d",
+  "size": 2308311,
+  "sha256": "20efd3c2525f19e4ae011ab584d0be78f9f89c347430993e15f1899d96fce675",
   "certificate": "dcfd2c8122274ec4148473c96b1853989c8d22e58e445d6ec4889ad5b34dffb2",
   "applicationId": "jp.xiaqui.artifact.store.preview"
 }
