@@ -100,17 +100,20 @@ internal class ForgejoProvider(
                 val assets = row.optJSONArray("assets") ?: JSONArray()
                 val attachments = (0 until assets.length()).map(assets::getJSONObject)
                 val releaseId = row.getLong("id")
+                val tag = row.getString("tag_name")
+                val target = row.optString("target_commitish")
+                val classification = classifyAcceptance(tag, target)
                 val apks = attachments.mapNotNull { asset ->
                     val name = asset.optString("name")
                     val size = asset.optLong("size")
                     val id = asset.getLong("id")
                     if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
                         ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
-                            asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id))
+                            asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
                 }
-                if (apks.isNotEmpty()) add(StoreRelease(row.getLong("id"), row.getString("tag_name"),
+                if (apks.isNotEmpty()) add(StoreRelease(row.getLong("id"), tag,
                     row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease"), apks,
-                    row.optString("target_commitish"), source.key))
+                    target, source.key, classification.ref, acceptanceContractError(classification, apks)))
             }
             if (rows.length() < 50) break
             if (page++ >= 200) throw ImportFailure("Forgejo Release履歴が上限を超えています。")
@@ -185,7 +188,7 @@ internal data class SourceResolution(val selected: SourceCandidate?, val conflic
 
 internal fun sourceCandidates(sources: List<DistributionSource>, previews: Boolean): List<SourceCandidate> =
     sources.filter { it.approved }.mapNotNull { source ->
-        val release = source.history.firstOrNull { previews || !it.preview } ?: return@mapNotNull null
+        val release = source.history.normalReleases().firstOrNull { previews || !it.preview } ?: return@mapNotNull null
         val asset = release.assets.singleOrNull() ?: return@mapNotNull null
         val info = source.inspected[asset.identity()] ?: return@mapNotNull null
         SourceCandidate(source, release, asset, info)
@@ -206,12 +209,12 @@ internal fun resolveSources(sources: List<DistributionSource>, previews: Boolean
     val approved = sources.filter { it.approved }
     val candidates = sourceCandidates(approved, previews)
     val incomplete = approved.filter { source ->
-        val release = source.history.firstOrNull { previews || !it.preview } ?: return@filter false
+        val release = source.history.normalReleases().firstOrNull { previews || !it.preview } ?: return@filter false
         val asset = release.assets.singleOrNull() ?: return@filter release.assets.isNotEmpty()
         source.inspected[asset.identity()] == null
     }
     val noApk = approved.count { source ->
-        val release = source.history.firstOrNull { previews || !it.preview }
+        val release = source.history.normalReleases().firstOrNull { previews || !it.preview }
         source.error.isEmpty() && (release == null || release.assets.isEmpty())
     }
     val failed = approved.count { it.error.isNotEmpty() }

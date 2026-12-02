@@ -1,7 +1,7 @@
 name: Personal Release Store
 on:
   push:
-    branches: ['work/startup-refresh-summary', 'fix/android7-wifi-diagnostics', 'work/forgejo-provider']
+    branches: ['work/startup-refresh-summary', 'fix/android7-wifi-diagnostics', 'work/forgejo-provider', 'work/acceptance-releases']
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -200,7 +200,7 @@ jobs:
             identity=$(jq -er .currentIdentity <<<"$spec")
             all_ok=true
             required_apis=(23 29 34)
-            if [[ "$GITHUB_REF_NAME" == fix/android7-wifi-diagnostics || "$GITHUB_REF_NAME" == work/forgejo-provider ]]; then
+            if [[ "$GITHUB_REF_NAME" == fix/android7-wifi-diagnostics || "$GITHUB_REF_NAME" == work/forgejo-provider || "$GITHUB_REF_NAME" == work/acceptance-releases ]]; then
               required_apis+=(24)
             fi
             for api in "${required_apis[@]}"; do
@@ -243,7 +243,7 @@ jobs:
       fail-fast: false
       matrix:
         # Routine CI covers Android 6, 10, and 14. Broader OS coverage is reserved for release checks.
-        api: ${{ fromJSON((inputs.full_matrix == true || contains(github.event.head_commit.message, '[full-matrix]')) && ((github.ref_name == 'fix/android7-wifi-diagnostics' || github.ref_name == 'work/forgejo-provider') && '[23,24,29,30,31,33,34,35]' || '[23,29,30,31,33,34,35]') || ((github.ref_name == 'fix/android7-wifi-diagnostics' || github.ref_name == 'work/forgejo-provider') && '[23,24,29,34]' || '[23,29,34]')) }}
+        api: ${{ fromJSON((inputs.full_matrix == true || contains(github.event.head_commit.message, '[full-matrix]')) && ((github.ref_name == 'fix/android7-wifi-diagnostics' || github.ref_name == 'work/forgejo-provider' || github.ref_name == 'work/acceptance-releases') && '[23,24,29,30,31,33,34,35]' || '[23,29,30,31,33,34,35]') || ((github.ref_name == 'fix/android7-wifi-diagnostics' || github.ref_name == 'work/forgejo-provider' || github.ref_name == 'work/acceptance-releases') && '[23,24,29,34]' || '[23,29,34]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -275,7 +275,7 @@ jobs:
 
   preview:
     needs: [verify, reuse, device]
-    if: always() && (needs.device.result == 'success' || needs.reuse.outputs.device_reused == 'true') && (needs.verify.result == 'success' || needs.reuse.result == 'success') && (github.ref == 'refs/heads/work/startup-refresh-summary' || github.ref == 'refs/heads/fix/android7-wifi-diagnostics' || github.ref == 'refs/heads/work/forgejo-provider') && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-preview]'))
+    if: always() && (needs.device.result == 'success' || needs.reuse.outputs.device_reused == 'true') && (needs.verify.result == 'success' || needs.reuse.result == 'success') && (github.ref == 'refs/heads/work/startup-refresh-summary' || github.ref == 'refs/heads/fix/android7-wifi-diagnostics' || github.ref == 'refs/heads/work/forgejo-provider' || github.ref == 'refs/heads/work/acceptance-releases') && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-preview]'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -307,6 +307,11 @@ jobs:
             test "$code" = 21
             title="Saved APK status and release checksum verification"
             details="Shows whether the current release APK is saved, adds a direct update action and batch download result, and verifies SHA256SUMS for managed release APKs. Enable required checksum verification in the source details for the new Forgejo delivery route. Install over 0.9.3 and retain registrations, PATs, history, saved APKs and source priorities."
+          elif [[ "$GITHUB_REF_NAME" == work/acceptance-releases ]]; then
+            test "$version" = 0.9.5
+            test "$code" = 22
+            title="explicit pre-merge acceptance APKs"
+            details="Separates reserved pre-merge acceptance Releases from normal updates and automatic downloads. Acceptance APKs are available only from the app detail screen and require exact PR/source classification plus SHA256SUMS. Install over 0.9.4 and retain registrations, PATs, history, saved APKs and source priorities."
           fi
           apk_source=$(jq -er .sourceSha delivery/manifest.json)
           export PREVIEW_SOURCE="$GITHUB_SHA"

@@ -1,0 +1,53 @@
+package jp.xiaqui.artifact
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AcceptanceReleaseTest {
+    private val sha = "a".repeat(40)
+    private val ref = AcceptanceRef(4, sha)
+    private val checksum = ChecksumAsset(3, 80, "", "2026")
+
+    private fun release(id: Long, acceptance: AcceptanceRef? = null, error: String = "", current: Boolean = true): StoreRelease {
+        val asset = ReleaseApk(id + 10, "app.apk", 10, "b".repeat(64), releaseId = id,
+            checksum = checksum, acceptance = acceptance)
+        return StoreRelease(id, if (acceptance == null) "v1" else "appdate-acceptance/v1/pr-4/$sha",
+            "2026", true, listOf(asset), sha, acceptance = acceptance, acceptanceError = error, current = current)
+    }
+
+    @Test fun reservedTagRequiresExactPrShaAndTarget() {
+        assertEquals(ref, classifyAcceptance("appdate-acceptance/v1/pr-4/$sha", sha).ref)
+        assertTrue(classifyAcceptance("appdate-acceptance/v1/pr-04/$sha", sha).error.isNotEmpty())
+        assertTrue(classifyAcceptance("appdate-acceptance/v1/pr-4/${"A".repeat(40)}", sha).error.isNotEmpty())
+        assertTrue(classifyAcceptance("appdate-acceptance/v1/pr-4/$sha", "b".repeat(40)).error.isNotEmpty())
+        assertNull(classifyAcceptance("store-preview-$sha", sha).ref)
+        assertTrue(classifyAcceptance("store-preview-$sha", sha).error.isEmpty())
+    }
+
+    @Test fun acceptanceAndMalformedReservedTagsNeverBecomeNormalCandidates() {
+        val normal = release(1)
+        val accepted = release(2, ref)
+        val malformed = release(3, error = "invalid")
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(accepted, malformed, normal), inspected = mapOf(
+                normal.assets.single().identity() to ApkInfo("p", "P", "1", 1, "AA"),
+                accepted.assets.single().identity() to ApkInfo("p", "P", "2", 2, "AA")))
+        assertEquals(normal.id, sourceCandidates(listOf(source), previews = true).single().release.id)
+        assertEquals(listOf(accepted, malformed), source.history.acceptanceReleases())
+    }
+
+    @Test fun removedAcceptanceIsRetainedAsCancelledHistory() {
+        val accepted = release(2, ref)
+        val merged = retainRemovedAcceptance(listOf(release(1)), listOf(accepted))
+        assertFalse(merged.single { it.id == accepted.id }.current)
+        assertEquals(1, merged.normalReleases().size)
+    }
+
+    @Test fun codecKeepsClassificationAndCancellationState() {
+        val accepted = release(2, ref, current = false)
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(accepted))
+        val restored = CatalogCodec.decode(CatalogCodec.encode(Registration("o/r", true, "r", sources = listOf(source))))
+        assertEquals(accepted, restored.sources.single().history.single())
+    }
+}

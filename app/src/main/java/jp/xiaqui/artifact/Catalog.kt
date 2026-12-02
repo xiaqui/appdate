@@ -8,7 +8,8 @@ import java.security.MessageDigest
 import java.util.UUID
 
 internal data class StoreRelease(val id: Long, val tag: String, val published: String,
-    val preview: Boolean, val assets: List<ReleaseApk>, val commit: String = "", val sourceKey: String = "github")
+    val preview: Boolean, val assets: List<ReleaseApk>, val commit: String = "", val sourceKey: String = "github",
+    val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true)
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }
@@ -36,7 +37,8 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val sources: List<DistributionSource> = emptyList(), val sourceChoice: SourceChoice? = null,
     val sourceNotice: String = "", val sourceSelectionCurrent: Boolean = true, val refreshBaseRevision: String? = null) {
     val link get() = ReleaseLink(repo, null, null, true)
-    val visible get() = history.filter { previews || !it.preview }
+    val visible get() = history.normalReleases().filter { previews || !it.preview }
+    val acceptances get() = history.acceptanceReleases()
 }
 internal fun ReleaseApk.legacyIdentity() = "$id:$size:${digest.orEmpty()}:$updated"
 internal fun ReleaseApk.identity() = "${sourceKey.ifBlank { "github" }}:${legacyIdentity()}"
@@ -76,9 +78,12 @@ private fun releaseJson(release: StoreRelease): JSONObject {
     val assets = JSONArray()
     release.assets.forEach { a -> assets.put(JSONObject().put("id", a.id).put("name", a.name)
         .put("size", a.size).put("digest", a.digest).put("updated", a.updated).put("sourceKey", a.sourceKey)
-        .put("downloadUrl", a.downloadUrl).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())) }
+        .put("downloadUrl", a.downloadUrl).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())
+        .put("acceptance", a.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })) }
     return JSONObject().put("id", release.id).put("tag", release.tag).put("published", release.published)
         .put("commit", release.commit).put("preview", release.preview).put("sourceKey", release.sourceKey).put("assets", assets)
+        .put("acceptance", release.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })
+        .put("acceptanceError", release.acceptanceError).put("current", release.current)
 }
 
 private fun release(j: JSONObject): StoreRelease {
@@ -87,7 +92,11 @@ private fun release(j: JSONObject): StoreRelease {
         j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
             a.getLong("size"), a.optString("digest").ifEmpty { null }, a.optString("updated"),
             a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId"),
-            a.optJSONObject("checksum")?.let(::checksumAsset)) }, j.optString("commit"), sourceKey)
+            a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
+                AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
+            }) }, j.optString("commit"), sourceKey, j.optJSONObject("acceptance")?.let {
+                AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
+            }, j.optString("acceptanceError"), j.optBoolean("current", true))
 }
 
 internal object CatalogCodec {

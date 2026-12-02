@@ -74,14 +74,18 @@ internal fun readChecksumBytes(input: InputStream, attachment: ChecksumAsset, al
 }
 
 internal data class ReleaseBinding(val source: String, val releaseId: Long, val assetId: Long,
-    val name: String, val list: ChecksumAsset?, val expected: String? = null) {
+    val name: String, val list: ChecksumAsset?, val expected: String? = null,
+    val acceptance: AcceptanceRef? = null) {
     val key get() = "$source|$releaseId|$assetId"
     fun json() = JSONObject().put("source", source).put("releaseId", releaseId).put("assetId", assetId)
         .put("name", name).put("list", list?.json()).put("expected", expected)
+        .put("acceptance", acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })
     companion object {
         fun read(json: JSONObject) = ReleaseBinding(json.getString("source"), json.getLong("releaseId"),
             json.getLong("assetId"), json.getString("name"), json.optJSONObject("list")?.let(::checksumAsset),
-            json.optString("expected").takeIf { it.isNotEmpty() })
+            json.optString("expected").takeIf { it.isNotEmpty() }, json.optJSONObject("acceptance")?.let {
+                AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
+            })
     }
 }
 
@@ -176,9 +180,11 @@ internal class ReleaseIntegrity(context: Context) {
         val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
             .filter { sameSource(sourceKey(it), binding.source) }
             .toList()
-        if (sources.any { CHECKSUM_ERROR in it.error && it.history.firstOrNull()?.id == binding.releaseId }) return false
+        if (sources.any { CHECKSUM_ERROR in it.error && it.history.any { release -> release.id == binding.releaseId } }) return false
         val current = sources.asSequence().flatMap { it.history.asSequence() }.filter { it.id == binding.releaseId }
+            .filter { binding.acceptance == null || it.current && it.acceptance == binding.acceptance }
             .flatMap { it.assets.asSequence() }.filter { it.id == binding.assetId }.toList()
+        if (binding.acceptance != null && current.isEmpty()) return false
         return current.all { it.name == binding.name && it.checksum == binding.list }
     }
 
@@ -204,7 +210,7 @@ internal class ReleaseIntegrity(context: Context) {
         val list = apk.checksum
         if (list == null && needed(source, apk.releaseId))
             throw ChecksumFailure("このReleaseには一覧が必要です。")
-        if (list == null) return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, null)
+        if (list == null) return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, null, acceptance = apk.acceptance)
         if (list.id <= 0 || apk.releaseId <= 0) throw ChecksumFailure("Release添付が重複・不正です。")
         val bytes = try { load(list) }
         catch (failure: Exception) {
@@ -214,6 +220,6 @@ internal class ReleaseIntegrity(context: Context) {
         val expected = try { parseExpectedChecksum(bytes, apk.name) }
         catch (failure: ImportFailure) { throw ChecksumFailure(storeError(failure)) }
         if (sha256File(staged) != expected) throw ChecksumFailure("保存したAPKのSHA-256が一覧と一致しません。")
-        return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, list, expected)
+        return ReleaseBinding(source, apk.releaseId, apk.id, apk.name, list, expected, apk.acceptance)
     }
 }
