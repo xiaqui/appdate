@@ -113,12 +113,28 @@ class AcceptanceReleaseTest {
         val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
             history = listOf(normal), inspected = mapOf(normal.assets.single().identity() to normalInfo))
         val acceptance = normalInfo.copy(version = "2", code = 2)
-        assertNull(acceptanceIdentityError(listOf(source), true, acceptance, normalInfo, 23))
-        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(pkg = "other"), normalInfo, 23))
-        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(signer = "BB"), normalInfo, 23))
-        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(code = 0), normalInfo, 23))
-        assertNotNull(acceptanceIdentityError(listOf(source), true,
+        val asset = release(2, ref).assets.single()
+        val identity = AppIdentity("p", "AA")
+        assertNull(acceptanceIdentityError(listOf(source), true, identity, asset, acceptance, normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
+            acceptance.copy(pkg = "other"), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
+            acceptance.copy(signer = "BB"), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
+            acceptance.copy(code = 0), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
             acceptance.copy(sdk = ApkSdk(24, 35)), normalInfo, 23))
+
+        val sameCode = normalInfo.copy(version = "same")
+        assertNull(acceptanceIdentityError(listOf(source), true, identity,
+            asset.copy(digest = normal.assets.single().digest), sameCode, normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, identity,
+            asset.copy(digest = "c".repeat(64)), sameCode, normalInfo, 23))
+        assertNull(acceptanceIdentityError(emptyList(), true, identity, asset, acceptance, normalInfo, 23))
+
+        val legacy = JSONObject(CatalogCodec.encode(Registration("o/r", true, "r", sources = listOf(source))))
+            .apply { remove("appIdentity") }
+        assertEquals(identity, CatalogCodec.decode(legacy.toString()).appIdentity)
     }
 
     @Test fun fallbackNeverCrossesNormalAndAcceptanceClassification() {

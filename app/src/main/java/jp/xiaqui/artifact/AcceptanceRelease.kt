@@ -68,18 +68,36 @@ internal fun acceptanceInstallState(installed: ApkInfo?, installedDigest: String
 }
 
 internal fun acceptanceIdentityError(sources: List<DistributionSource>, previews: Boolean,
-    info: ApkInfo, installed: ApkInfo?, api: Int): String? {
+    fallbackIdentity: AppIdentity?, asset: ReleaseApk, info: ApkInfo, installed: ApkInfo?, api: Int): String? {
     val identities = sources.filter { it.approved }.flatMap { source ->
         source.history.normalReleases().filter { previews || !it.preview }.flatMap { release ->
             release.assets.mapNotNull { source.inspected[it.identity()] }
         }
     }.map { it.pkg to it.signer }.filter { it.second.isNotBlank() }.distinct()
-    if (identities.size != 1) return "通常版のpackageNameと署名を一意に確認できません。"
-    if (identities.single() != (info.pkg to info.signer))
+    if (identities.size > 1) return "通常版のpackageNameと署名を一意に確認できません。"
+    val expectedIdentity = identities.singleOrNull()?.let { AppIdentity(it.first, it.second) } ?: fallbackIdentity
+        ?: return "通常版のpackageNameと署名を確認できません。"
+    if (fallbackIdentity != null && fallbackIdentity != expectedIdentity)
+        return "保持済みのアプリ同一性と通常版が一致しません。"
+    if (expectedIdentity != AppIdentity(info.pkg, info.signer))
         return "検収版のpackageNameまたは署名が登録済み通常版と一致しません。"
     if (!info.sdkChecked || !info.sdk.supports(api)) return "検収版はこのAndroid版に対応していません。"
     if (installed != null && (installed.signer != info.signer || info.code < installed.code))
         return "検収版の署名またはversionCodeが導入済みアプリと適合しません。"
+    val normal = sources.filter { it.approved }.mapNotNull { source ->
+        val release = source.history.normalReleases().firstOrNull { previews || !it.preview } ?: return@mapNotNull null
+        val normalAsset = release.assets.singleOrNull() ?: return@mapNotNull null
+        val normalInfo = source.inspected[normalAsset.identity()] ?: return@mapNotNull null
+        normalAsset to normalInfo
+    }
+    val highestCode = normal.maxOfOrNull { it.second.code }
+    if (highestCode != null && info.code < highestCode) return "検収版は通常最新版より古いため取得できません。"
+    if (highestCode != null && info.code == highestCode) {
+        val normalDigests = normal.filter { it.second.code == highestCode }.map { it.first.digest?.lowercase() }.distinct()
+        val acceptanceDigest = asset.digest?.lowercase()
+        if (acceptanceDigest == null || normalDigests.size != 1 || normalDigests.single() != acceptanceDigest)
+            return "同一versionCodeの通常版と検収版の実体を同一と確認できません。"
+    }
     return null
 }
 

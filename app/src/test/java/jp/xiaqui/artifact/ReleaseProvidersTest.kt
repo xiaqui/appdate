@@ -116,7 +116,7 @@ class ReleaseProvidersTest {
         val forge = source("forge-key", 0).copy(authKey = "connection-key")
         val registration = Registration("o/r", true, "rev", sources = listOf(forge),
             sourceChoice = SourceChoice(forge.key, 1, "a".repeat(64)), sourceNotice = "partial",
-            sourceSelectionCurrent = false)
+            sourceSelectionCurrent = false, appIdentity = knownAppIdentity(forge.inspected.values))
         val restored = CatalogCodec.decode(CatalogCodec.encode(registration))
         assertEquals(registration, restored)
         assertTrue(restored.sources.single().history.single().assets.single().identity().startsWith("forge-key:"))

@@ -13,6 +13,9 @@ internal data class StoreRelease(val id: Long, val tag: String, val published: S
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }
+internal data class AppIdentity(val pkg: String, val signer: String)
+internal fun knownAppIdentity(infos: Collection<ApkInfo>): AppIdentity? = infos
+    .map { AppIdentity(it.pkg, it.signer) }.filter { it.signer.isNotBlank() }.distinct().singleOrNull()
 internal data class DistributionSource(
     val key: String,
     val provider: String,
@@ -35,7 +38,8 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val fetched: Long = 0, val error: String = "", val history: List<StoreRelease> = emptyList(),
     val inspected: Map<String, ApkInfo> = emptyMap(), val checked: Long = 0, val githubId: Long = 0,
     val sources: List<DistributionSource> = emptyList(), val sourceChoice: SourceChoice? = null,
-    val sourceNotice: String = "", val sourceSelectionCurrent: Boolean = true, val refreshBaseRevision: String? = null) {
+    val sourceNotice: String = "", val sourceSelectionCurrent: Boolean = true, val refreshBaseRevision: String? = null,
+    val appIdentity: AppIdentity? = null) {
     val link get() = ReleaseLink(repo, null, null, true)
     val visible get() = history.normalReleases().filter { previews || !it.preview }
     val acceptances get() = history.acceptanceReleases()
@@ -129,24 +133,32 @@ internal object CatalogCodec {
             .put("history", histories).put("inspected", inspected).put("sources", sources)
             .put("sourceChoice", r.sourceChoice?.let { JSONObject().put("sourceKey", it.sourceKey)
                 .put("versionCode", it.versionCode).put("digest", it.digest) })
-            .put("sourceNotice", r.sourceNotice).put("sourceSelectionCurrent", r.sourceSelectionCurrent).put("refreshBaseRevision", r.refreshBaseRevision).toString()
+            .put("sourceNotice", r.sourceNotice).put("sourceSelectionCurrent", r.sourceSelectionCurrent)
+            .put("refreshBaseRevision", r.refreshBaseRevision).put("appIdentity", r.appIdentity?.let {
+                JSONObject().put("package", it.pkg).put("signer", it.signer)
+            }).toString()
     }
     fun decode(raw: String): Registration {
         val j = JSONObject(raw)
         val history = j.getJSONArray("history").mapRows(::release)
         val sourceRows = j.optJSONArray("sources")
         val registrationInspected = inspected(j.getJSONObject("inspected"), history, legacy = (sourceRows?.length() ?: 0) == 0)
+        val sources = sourceRows?.mapRows { s ->
+            val sourceHistory = s.optJSONArray("history")?.mapRows(::release).orEmpty()
+            DistributionSource(s.getString("key"), s.getString("provider"), s.getString("server"),
+                s.getLong("repositoryId"), s.getString("repository"), s.getInt("priority"), s.optString("authKey"), s.optBoolean("approved", true),
+                s.optLong("fetched"), s.optLong("checked"), s.optString("error"), sourceHistory,
+                inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB))
+        }.orEmpty()
+        val appIdentity = j.optJSONObject("appIdentity")?.let {
+            AppIdentity(it.getString("package"), it.getString("signer"))
+        } ?: knownAppIdentity(registrationInspected.values + sources.flatMap { it.inspected.values })
         return Registration(j.getString("repo"), j.getBoolean("previews"), j.getString("revision"),
             j.getLong("fetched"), j.getString("error"), history, registrationInspected, j.optLong("checked", 0), j.optLong("githubId", 0),
-            sourceRows?.mapRows { s ->
-                val sourceHistory = s.optJSONArray("history")?.mapRows(::release).orEmpty()
-                DistributionSource(s.getString("key"), s.getString("provider"), s.getString("server"),
-                    s.getLong("repositoryId"), s.getString("repository"), s.getInt("priority"), s.optString("authKey"), s.optBoolean("approved", true),
-                    s.optLong("fetched"), s.optLong("checked"), s.optString("error"), sourceHistory,
-                    inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB))
-            }.orEmpty(), j.optJSONObject("sourceChoice")?.let { choice -> SourceChoice(
+            sources, j.optJSONObject("sourceChoice")?.let { choice -> SourceChoice(
                 choice.getString("sourceKey"), choice.getLong("versionCode"), choice.getString("digest")) },
-            j.optString("sourceNotice"), j.optBoolean("sourceSelectionCurrent", true), j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() })
+            j.optString("sourceNotice"), j.optBoolean("sourceSelectionCurrent", true),
+            j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() }, appIdentity)
     }
 
     private fun inspected(json: JSONObject, history: List<StoreRelease>, legacy: Boolean): Map<String, ApkInfo> {
@@ -216,7 +228,8 @@ internal class Catalog(context: Context) {
                     (chosen == null || (chosen.info.code == saved.versionCode &&
                         chosen.asset.digest?.equals(saved.digest, true) != false))
             },
-            sourceNotice = resolved.notice, sourceSelectionCurrent = selected != null
+            sourceNotice = resolved.notice, sourceSelectionCurrent = selected != null,
+            appIdentity = current.appIdentity ?: knownAppIdentity(rows.flatMap { it.inspected.values })
         )
     }
 
@@ -250,7 +263,8 @@ internal class Catalog(context: Context) {
         if (prior != null) return@synchronized prior
         val baseline = Registration(key, previews, UUID.randomUUID().toString(),
             fetched = source.fetched, error = source.error, history = source.history,
-            inspected = source.inspected, checked = source.checked, sources = listOf(source))
+            inspected = source.inspected, checked = source.checked, sources = listOf(source),
+            appIdentity = knownAppIdentity(source.inspected.values))
         val created = aggregate(baseline, listOf(source), null)
         if (!prefs.edit().putString(key, CatalogCodec.encode(created)).commit())
             throw ImportFailure("Forgejoアプリ登録を保存できません。")
