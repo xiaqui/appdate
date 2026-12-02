@@ -51,6 +51,16 @@ class AcceptanceReleaseTest {
         assertEquals(1, merged.normalReleases().size)
     }
 
+    @Test fun reusedReleaseIdCannotChangeFromAcceptanceIntoNormal() {
+        val accepted = release(2, ref)
+        val changed = release(2)
+        val merged = retainRemovedAcceptance(listOf(changed), listOf(accepted))
+        assertTrue(merged.normalReleases().isEmpty())
+        assertFalse(merged.single().current)
+        assertEquals(ref, merged.single().acceptance)
+        assertTrue(merged.single().acceptanceError.isNotEmpty())
+    }
+
     @Test fun codecKeepsClassificationAndCancellationState() {
         val accepted = release(2, ref, current = false)
         val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
@@ -81,6 +91,8 @@ class AcceptanceReleaseTest {
         assertTrue(acceptanceCandidates(emptyList()).isEmpty())
         val candidate = acceptanceCandidates(listOf(source)).single()
         assertEquals(2, acceptanceCandidates(listOf(source, source.copy(key = "forge"))).size)
+        assertTrue(acceptanceCandidates(listOf(source.copy(approved = false))).isEmpty())
+        assertEquals(1, acceptanceCandidates(listOf(source.copy(approved = false)), approvedOnly = false).size)
 
         val installed = acceptedInfo.copy(label = "Installed")
         val digest = accepted.assets.single().digest
@@ -93,5 +105,35 @@ class AcceptanceReleaseTest {
             acceptanceInstallState(installed, digest, promoted.copy(digest = "c".repeat(64)), acceptedInfo, candidate))
         assertEquals(AcceptanceInstallState.NONE,
             acceptanceInstallState(installed.copy(code = 1), digest, null, null, candidate))
+    }
+
+    @Test fun acceptanceIdentityRequiresTheRegisteredNormalAppAndSafeVersion() {
+        val normal = release(1)
+        val normalInfo = ApkInfo("p", "P", "1", 1, "AA", ApkSdk(23, 35), true)
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(normal), inspected = mapOf(normal.assets.single().identity() to normalInfo))
+        val acceptance = normalInfo.copy(version = "2", code = 2)
+        assertNull(acceptanceIdentityError(listOf(source), true, acceptance, normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(pkg = "other"), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(signer = "BB"), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true, acceptance.copy(code = 0), normalInfo, 23))
+        assertNotNull(acceptanceIdentityError(listOf(source), true,
+            acceptance.copy(sdk = ApkSdk(24, 35)), normalInfo, 23))
+    }
+
+    @Test fun fallbackNeverCrossesNormalAndAcceptanceClassification() {
+        val digest = "d".repeat(64)
+        val normal = release(1).let { row -> row.copy(assets = row.assets.map { it.copy(digest = digest) }) }
+        val accepted = release(2, ref).let { row -> row.copy(assets = row.assets.map { it.copy(digest = digest) }) }
+        val normalSource = DistributionSource("normal", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(normal))
+        val acceptanceSource = normalSource.copy(key = "acceptance", priority = 1, history = listOf(accepted))
+        assertNull(fallbackAsset(listOf(normalSource, acceptanceSource), normalSource.key,
+            normal.assets.single(), digest))
+        assertNull(fallbackAsset(listOf(normalSource, acceptanceSource), acceptanceSource.key,
+            accepted.assets.single(), digest))
+        val sameAcceptance = acceptanceSource.copy(key = "acceptance-2", priority = 2)
+        assertEquals(sameAcceptance.key, fallbackAsset(listOf(acceptanceSource, sameAcceptance),
+            acceptanceSource.key, accepted.assets.single(), digest)?.first?.key)
     }
 }

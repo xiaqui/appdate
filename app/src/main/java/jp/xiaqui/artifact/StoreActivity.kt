@@ -410,12 +410,11 @@ class StoreActivity : Activity() {
                 }
             }
             val acceptanceRows = acceptanceCandidates(catalog.sources(r))
-            val activeAcceptances = acceptanceRows.count { it.release.current && it.release.acceptanceError.isEmpty() }
+            val activeAcceptances = acceptanceRows.count { it.source.error.isEmpty() &&
+                it.release.current && it.release.acceptanceError.isEmpty() }
             if (acceptanceRows.isNotEmpty() || catalog.sources(r).any { it.history.acceptanceReleases().isNotEmpty() }) {
                 button(if (activeAcceptances > 0) "検収版 $activeAcceptances 件" else "検収版の状態") {
-                    work("検収版を確認中…", { service.inspectAcceptances(r) }) {
-                        acceptanceMode = true; acceptanceSourceKey = null; releaseId = null; offset = 0; render()
-                    }
+                    acceptanceMode = true; acceptanceSourceKey = null; releaseId = null; offset = 0; render()
                 }
             }
             button("更新を確認 / 再試行") { refresh(listOf(r)) }
@@ -751,7 +750,7 @@ class StoreActivity : Activity() {
                 catalog.sources(r).firstOrNull { it.key == a.sourceKey }?.inspected?.get(a.identity())
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
             if (meta == null) button("APK情報を確認") { work("APKを解析中…", { service.inspect(r, a) }) }
-            if (h.acceptance == null || h.current && h.acceptanceError.isEmpty())
+            if (h.acceptance == null || meta != null && h.current && h.acceptanceError.isEmpty())
                 apkAction(r, h, a, acceptance = h.acceptance != null)
         }
     }
@@ -770,15 +769,18 @@ class StoreActivity : Activity() {
             val info = asset?.let { source.inspected[it.identity()] }
             val provider = if (source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
             val heading = if (ref == null) "分類不正の検収Release" else
-                "${info?.version ?: "版未確認"} · PR #${ref.pullRequest}${if (release.current) "" else " · 取消/削除済み"}"
+                "${info?.version ?: "版未確認"} · PR #${ref.pullRequest}" + (
+                    if (!source.approved) " · 配布元解除済み" else if (!release.current) " · 取消/削除済み" else "")
             label(heading, true)
             label("$provider · ${source.repository}\nsource ${ref?.sourceSha ?: release.commit.ifBlank { "未確認" }}")
             label(when {
-                release.acceptanceError.isNotEmpty() -> release.acceptanceError
+                release.acceptanceError.isNotEmpty() -> release.acceptanceError +
+                    if (source.error.isEmpty()) "" else "\n配布元の現在状態も確認できません：${source.error}"
+                source.error.isNotEmpty() -> "配布元の現在状態を確認できません。前回履歴を表示しています。\n${source.error}"
                 info == null -> "APK実体の署名・ハッシュは未確認です。"
                 else -> "${info.pkg} ${info.version} (${info.code})\nAPK実体の署名・SHA256SUMSを確認済み"
             })
-            if (release.current && ref != null && release.acceptanceError.isEmpty() && asset != null)
+            if (source.approved && release.current && ref != null && release.acceptanceError.isEmpty() && asset != null)
                 button("検収APKの詳細・取得") {
                     acceptanceSourceKey = source.key; releaseId = release.id; offset = 0; render()
                 }
@@ -786,7 +788,7 @@ class StoreActivity : Activity() {
     }
 
     private fun installedAcceptanceStatus(r: Registration): String? {
-        val candidates = acceptanceCandidates(catalog.sources(r)).filter { it.info != null }
+        val candidates = acceptanceCandidates(catalog.sources(r), approvedOnly = false).filter { it.info != null }
         for (candidate in candidates) {
             val info = candidate.info ?: continue
             val installed = Installation.installed(this, info.pkg) ?: continue
@@ -801,7 +803,12 @@ class StoreActivity : Activity() {
                 AcceptanceInstallState.ACCEPTANCE -> {
                     val ref = candidate.release.acceptance ?: continue
                     return "導入版 ${installed.version}（検収版） · PR #${ref.pullRequest} · 検収中" +
-                        if (candidate.release.current) "" else " · Release取消/削除済み"
+                        when {
+                            !candidate.source.approved -> " · 配布元解除済み"
+                            !candidate.release.current -> " · Release取消/削除済み"
+                            candidate.source.error.isNotEmpty() -> " · 現在状態未確認"
+                            else -> ""
+                        }
                 }
             }
         }

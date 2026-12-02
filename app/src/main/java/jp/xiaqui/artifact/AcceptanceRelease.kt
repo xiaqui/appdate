@@ -32,9 +32,18 @@ internal fun acceptanceContractError(classification: AcceptanceClassification, a
 }
 
 internal fun retainRemovedAcceptance(fresh: List<StoreRelease>, previous: List<StoreRelease>): List<StoreRelease> {
-    val active = fresh.map { it.sourceKey to it.id }.toSet()
-    val removed = previous.acceptanceReleases().filter { (it.sourceKey to it.id) !in active }.map { it.copy(current = false) }
-    return fresh + removed
+    val previousAcceptance = previous.acceptanceReleases().associateBy { it.sourceKey to it.id }
+    val guarded = fresh.map { release ->
+        val prior = previousAcceptance[release.sourceKey to release.id] ?: return@map release
+        val compatible = release.acceptance != null && release.acceptance == prior.acceptance ||
+            release.acceptance == null && prior.acceptance == null && release.acceptanceError.isNotEmpty()
+        if (compatible) release else prior.copy(current = false,
+            acceptanceError = "同じRelease IDの検収分類が変更されたため安全停止しました。")
+    }
+    val present = guarded.map { it.sourceKey to it.id }.toSet()
+    val removed = previous.acceptanceReleases().filter { (it.sourceKey to it.id) !in present }
+        .map { it.copy(current = false) }
+    return guarded + removed
 }
 
 internal data class AcceptanceCandidate(
@@ -58,8 +67,34 @@ internal fun acceptanceInstallState(installed: ApkInfo?, installedDigest: String
         else AcceptanceInstallState.ACCEPTANCE
 }
 
-internal fun acceptanceCandidates(sources: List<DistributionSource>): List<AcceptanceCandidate> =
-    sources.filter { it.approved }.flatMap { source ->
+internal fun acceptanceIdentityError(sources: List<DistributionSource>, previews: Boolean,
+    info: ApkInfo, installed: ApkInfo?, api: Int): String? {
+    val identities = sources.filter { it.approved }.flatMap { source ->
+        source.history.normalReleases().filter { previews || !it.preview }.flatMap { release ->
+            release.assets.mapNotNull { source.inspected[it.identity()] }
+        }
+    }.map { it.pkg to it.signer }.filter { it.second.isNotBlank() }.distinct()
+    if (identities.size != 1) return "通常版のpackageNameと署名を一意に確認できません。"
+    if (identities.single() != info.pkg to info.signer)
+        return "検収版のpackageNameまたは署名が登録済み通常版と一致しません。"
+    if (!info.sdkChecked || !info.sdk.supports(api)) return "検収版はこのAndroid版に対応していません。"
+    if (installed != null && (installed.signer != info.signer || info.code < installed.code))
+        return "検収版の署名またはversionCodeが導入済みアプリと適合しません。"
+    return null
+}
+
+internal fun fallbackAsset(sources: List<DistributionSource>, primaryKey: String,
+    requested: ReleaseApk, digest: String): Pair<DistributionSource, ReleaseApk>? =
+    sources.asSequence().filter { it.approved && it.key != primaryKey }.sortedBy { it.priority }
+        .flatMap { candidate -> candidate.history.asSequence()
+            .filter { release -> requested.acceptance == null && release.acceptance == null && release.acceptanceError.isEmpty() ||
+                requested.acceptance != null && release.current && release.acceptanceError.isEmpty() &&
+                    release.acceptance == requested.acceptance }
+            .flatMap { release -> release.assets.asSequence().map { candidate to it } } }
+        .firstOrNull { (_, other) -> other.digest?.equals(digest, true) == true }
+
+internal fun acceptanceCandidates(sources: List<DistributionSource>, approvedOnly: Boolean = true): List<AcceptanceCandidate> =
+    sources.filter { !approvedOnly || it.approved }.flatMap { source ->
         source.history.acceptanceReleases().mapNotNull { release ->
             val asset = release.assets.singleOrNull() ?: return@mapNotNull null
             AcceptanceCandidate(source, release, asset, source.inspected[asset.identity()])

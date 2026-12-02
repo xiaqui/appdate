@@ -88,12 +88,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             catch (first: Exception) {
                 if (first is InterruptedException || first is UpdateDeferred || first is ChecksumFailure) throw first
                 val expected = asset.digest?.takeIf { it.length == 64 }
-                val fallback = expected?.let { digest -> catalog.sources(r).asSequence()
-                    .filter { it.approved && it.key != primary.key }
-                    .sortedBy { it.priority }
-                    .flatMap { candidate -> candidate.history.asSequence().flatMap { release -> release.assets.asSequence().map { candidate to it } } }
-                    .firstOrNull { (_, other) -> other.digest?.equals(digest, true) == true }
-                }
+                val fallback = expected?.let { fallbackAsset(catalog.sources(r), primary.key, asset, it) }
                 if (fallback == null) throw first
                 staged.delete(); staged.createNewFile()
                 provider(fallback.first).download(fallback.first, fallback.second, staged, allowed)
@@ -279,6 +274,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
 
     fun inspect(r: Registration, a: ReleaseApk): ApkInfo = synchronized(transferLock) { fetch(r, a) { file, info, _ ->
+        validateAcceptance(r, a, info)
         if (r.sources.isEmpty()) catalog.update(r) { it.copy(inspected = it.inspected + (a.identity() to info)) }
         else {
             val current = catalog.get(r.repo) ?: r
@@ -290,43 +286,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         info
     } }
 
-    fun inspectAcceptances(r: Registration) = synchronized(transferLock) {
-        var current = catalog.get(r.repo) ?: throw ImportFailure("登録が変更されました。開き直してください。")
-        for (origin in catalog.sources(current).filter { it.approved }) {
-            var history = origin.history
-            val known = origin.inspected.toMutableMap()
-            for (release in history.acceptanceReleases().filter { it.current && it.acceptance != null }) {
-                val asset = release.assets.singleOrNull()
-                if (asset == null) {
-                    history = history.map { if (it.id == release.id) it.copy(acceptanceError = "検収ReleaseのAPKは1件である必要があります。") else it }
-                    continue
-                }
-                if (asset.checksum == null) {
-                    history = history.map { if (it.id == release.id) it.copy(acceptanceError = "検収版にSHA256SUMSがありません。") else it }
-                    continue
-                }
-                try {
-                    val shadow = current.copy(sources = catalog.sources(current).map {
-                        if (it.key == origin.key) origin.copy(history = history) else it
-                    })
-                    val parsed = fetch(shadow, asset) { file, info, _ -> info to sha256File(file) }
-                    val verified = asset.copy(digest = parsed.second)
-                    known.remove(asset.identity())
-                    known[verified.identity()] = parsed.first
-                    history = history.map { row -> if (row.id == release.id) row.copy(
-                        assets = listOf(verified), acceptanceError = "") else row }
-                } catch (e: Exception) {
-                    if (e is InterruptedException) throw e
-                    history = history.map { if (it.id == release.id) it.copy(acceptanceError = storeError(e)) else it }
-                }
-            }
-            if (r.sources.isEmpty()) {
-                catalog.update(current) { it.copy(history = history, inspected = it.inspected + known) }
-            } else {
-                current = catalog.replaceSourceState(current, origin.copy(history = history, inspected = known))
-            }
-            current = catalog.get(r.repo) ?: current
-        }
+    private fun validateAcceptance(r: Registration, a: ReleaseApk, info: ApkInfo) {
+        if (a.acceptance == null) return
+        val local = runCatching { installed(info.pkg) }.getOrNull()
+        acceptanceIdentityError(catalog.sources(r), r.previews, info, local, android.os.Build.VERSION.SDK_INT)
+            ?.let { throw ImportFailure(it) }
     }
 
     fun saved(r: Registration, a: ReleaseApk): File? {
@@ -337,9 +301,16 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
-        saved(r, a)?.let { shelf.pin(it); return@synchronized it }
+        saved(r, a)?.let {
+            val info = Installation.describe(context, it)
+            validateAcceptance(r, a, info)
+            shelf.pin(it)
+            return@synchronized it
+        }
         fetch(r, a, allowed) { staged, info, proofs ->
-            val expected = r.inspected[a.identity()]
+            validateAcceptance(r, a, info)
+            val expected = if (a.acceptance == null) r.inspected[a.identity()]
+                else source(r, a).inspected[a.identity()]
             if (expected != null && (expected.pkg != info.pkg || expected.code != info.code || expected.signer != info.signer))
                 throw ImportFailure("解析済みAPKと取得したpackageName・versionCode・署名が異なります。Release Assetを確認してください。")
             catalog.update(r) { it.copy(inspected = it.inspected + (a.identity() to info)) }
