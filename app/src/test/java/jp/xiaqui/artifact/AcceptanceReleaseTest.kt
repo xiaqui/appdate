@@ -36,6 +36,13 @@ class AcceptanceReleaseTest {
         assertEquals(listOf(accepted, malformed), source.history.acceptanceReleases())
     }
 
+    @Test fun reservedReleaseWithoutExactlyOneApkIsStillAnAcceptanceError() {
+        val classification = classifyAcceptance("appdate-acceptance/v1/pr-4/$sha", sha)
+        assertTrue(acceptanceContractError(classification, emptyList()).isNotEmpty())
+        assertTrue(acceptanceContractError(classification,
+            listOf(release(1, ref).assets.single(), release(2, ref).assets.single())).isNotEmpty())
+    }
+
     @Test fun removedAcceptanceIsRetainedAsCancelledHistory() {
         val accepted = release(2, ref)
         val merged = retainRemovedAcceptance(listOf(release(1)), listOf(accepted))

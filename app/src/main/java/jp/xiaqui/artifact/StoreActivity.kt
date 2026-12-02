@@ -69,6 +69,7 @@ class StoreActivity : Activity() {
     private var selected: String? = null
     private var releaseId: Long? = null
     private var acceptanceMode = false
+    private var acceptanceSourceKey: String? = null
     private val vault by lazy { StoredAuth(this) }
     private val batch by lazy { BatchResults(this) }
     private val batchPrefs by lazy { getSharedPreferences("batch-result", MODE_PRIVATE) }
@@ -102,6 +103,7 @@ class StoreActivity : Activity() {
         selected = state?.getString("repo")
         releaseId = state?.takeIf { it.containsKey("release") }?.getLong("release")
         acceptanceMode = state?.getBoolean("acceptance") ?: false
+        acceptanceSourceKey = state?.getString("acceptanceSource")
         offset = state?.getInt("offset") ?: 0
         shelf = state?.getBoolean("shelf") ?: intent.getBooleanExtra("shelf", false)
         settings = state?.getBoolean("settings") ?: intent.getBooleanExtra("settings", false)
@@ -112,6 +114,7 @@ class StoreActivity : Activity() {
         out.putString("repo", selected)
         releaseId?.let { out.putLong("release", it) }
         out.putBoolean("acceptance", acceptanceMode)
+        out.putString("acceptanceSource", acceptanceSourceKey)
         out.putBoolean("settings", settings)
         out.putBoolean("shelf", shelf)
     }
@@ -325,7 +328,10 @@ class StoreActivity : Activity() {
         if (shelf) { library(); return }
         val r = selected?.let(catalog::get)
         if (r != null) {
-            val release = (if (acceptanceMode) r.acceptances else r.visible).firstOrNull { it.id == releaseId }
+            val release = if (acceptanceMode) catalog.sources(r)
+                .firstOrNull { it.key == acceptanceSourceKey }?.history?.acceptanceReleases()
+                ?.firstOrNull { it.id == releaseId }
+            else r.visible.firstOrNull { it.id == releaseId }
             if (release != null) { assets(r, release); return }
             releaseId = null
             if (acceptanceMode) { acceptancePage(r); return }
@@ -408,7 +414,7 @@ class StoreActivity : Activity() {
             if (acceptanceRows.isNotEmpty() || catalog.sources(r).any { it.history.acceptanceReleases().isNotEmpty() }) {
                 button(if (activeAcceptances > 0) "検収版 $activeAcceptances 件" else "検収版の状態") {
                     work("検収版を確認中…", { service.inspectAcceptances(r) }) {
-                        acceptanceMode = true; releaseId = null; offset = 0; render()
+                        acceptanceMode = true; acceptanceSourceKey = null; releaseId = null; offset = 0; render()
                     }
                 }
             }
@@ -774,7 +780,7 @@ class StoreActivity : Activity() {
             })
             if (release.current && ref != null && release.acceptanceError.isEmpty() && asset != null)
                 button("検収APKの詳細・取得") {
-                    releaseId = release.id; offset = 0; render()
+                    acceptanceSourceKey = source.key; releaseId = release.id; offset = 0; render()
                 }
         }
     }
@@ -822,7 +828,7 @@ class StoreActivity : Activity() {
             settings -> { settings = false; render() }
             shelf -> { shelf = false; render() }
             releaseId != null -> { releaseId = null; render() }
-            acceptanceMode -> { acceptanceMode = false; render() }
+            acceptanceMode -> { acceptanceMode = false; acceptanceSourceKey = null; render() }
             selected != null -> { selected = null; render() }
             else -> super.onBackPressed()
         }

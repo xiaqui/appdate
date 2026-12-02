@@ -111,7 +111,7 @@ internal class ForgejoProvider(
                         ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
                             asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
                 }
-                if (apks.isNotEmpty()) add(StoreRelease(row.getLong("id"), tag,
+                if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(row.getLong("id"), tag,
                     row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease"), apks,
                     target, source.key, classification.ref, acceptanceContractError(classification, apks)))
             }

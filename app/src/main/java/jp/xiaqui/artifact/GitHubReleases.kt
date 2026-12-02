@@ -153,7 +153,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 apks.sumOf { 192L + 4L * (it.name.length + it.digest.orEmpty().length + it.updated.length +
                     (it.checksum?.url?.length ?: 0)) }
             if (retainedBytes > 512L * 1024) throw ImportFailure("履歴の端末保存上限を超えています。以前の取得情報を保持します。")
-            if (apks.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
+            if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
                 row.getString("published_at"), row.optBoolean("prerelease"), apks,
                 row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
                 acceptance = classification.ref, acceptanceError = acceptanceContractError(classification, apks)))
