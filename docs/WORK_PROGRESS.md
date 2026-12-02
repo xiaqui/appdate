@@ -30,3 +30,13 @@
 通常版と検収版の同一SHA fallback混入、一覧を開くだけで全候補APKを取得する挙動、通常版とのpackage/署名照合不足、同一Release IDの分類変更、配布元解除後の導入済み検収表示欠落をP1として修正した。通信・認証失敗中の前回履歴を現在有効と見せない表示も追加した。
 
 検収一覧はRelease metadataだけで開き、対象詳細の明示操作で1件だけAPK情報とSHA256SUMSを確認する。取得前に通常版の一意なpackage/署名、対応OS、導入済み版との非降格を共通ゲートで照合する。分類変更済みIDは通常候補に戻さず安全停止し、解除済み配布元の履歴は取得不能のまま「検収中」判定にだけ使用する。修正headのCI・再レビュー後にpreviewを配送する。
+
+## 2026-12-02 最終検証
+
+- source head: `2b119fe38e6d781620320122570f8e564c4ae91b`
+- CI: run `46863717974`
+- verify: unit / lint / 固定署名本体APK / androidTest APK 成功
+- device: API 23 / 24 / 29 / 34 成功
+- 独立最終再レビュー: P0 / P1 / P2 なし
+
+再レビューで追加された、通常最新版が未解析・複数APKで比較不能な場合の安全停止、通常履歴が検収版だけになった場合の保持app identity、導入済み同codeのAPK実体digest照合も回帰へ含めた。次のdelivery-only commitはこのsource headの検証済みbundleとdevice結果を再利用し、再ビルドせず0.9.5/code22 previewを配送する。PR #15はDraft/openのままとし、実機検収と明示承認までマージしない。
