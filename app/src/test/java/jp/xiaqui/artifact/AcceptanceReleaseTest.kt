@@ -1,5 +1,6 @@
 package jp.xiaqui.artifact
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -56,5 +57,19 @@ class AcceptanceReleaseTest {
             history = listOf(accepted))
         val restored = CatalogCodec.decode(CatalogCodec.encode(Registration("o/r", true, "r", sources = listOf(source))))
         assertEquals(accepted, restored.sources.single().history.single())
+    }
+
+    @Test fun codecMigratesOldReservedTagCacheBeforeNormalSelection() {
+        val accepted = release(2, ref)
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(accepted))
+        val json = JSONObject(CatalogCodec.encode(Registration("o/r", true, "r", sources = listOf(source))))
+        val release = json.getJSONArray("sources").getJSONObject(0).getJSONArray("history").getJSONObject(0)
+        release.remove("acceptance")
+        release.getJSONArray("assets").getJSONObject(0).remove("acceptance")
+        val restored = CatalogCodec.decode(json.toString()).sources.single().history.single()
+        assertEquals(ref, restored.acceptance)
+        assertEquals(ref, restored.assets.single().acceptance)
+        assertTrue(listOf(restored).normalReleases().isEmpty())
     }
 }

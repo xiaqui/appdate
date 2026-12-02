@@ -88,15 +88,24 @@ private fun releaseJson(release: StoreRelease): JSONObject {
 
 private fun release(j: JSONObject): StoreRelease {
     val sourceKey = j.optString("sourceKey", "github")
-    return StoreRelease(j.getLong("id"), j.getString("tag"), j.getString("published"), j.getBoolean("preview"),
-        j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
+    val tag = j.getString("tag")
+    val commit = j.optString("commit")
+    val storedAcceptance = j.optJSONObject("acceptance")?.let {
+        AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
+    }
+    val migratedClassification = if (storedAcceptance == null) classifyAcceptance(tag, commit)
+        else AcceptanceClassification(storedAcceptance)
+    val acceptance = storedAcceptance ?: migratedClassification.ref
+    val assets = j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
             a.getLong("size"), a.optString("digest").ifEmpty { null }, a.optString("updated"),
             a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId"),
             a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
                 AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
-            }) }, j.optString("commit"), sourceKey, j.optJSONObject("acceptance")?.let {
-                AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
-            }, j.optString("acceptanceError"), j.optBoolean("current", true))
+            } ?: acceptance) }
+    val storedError = j.optString("acceptanceError")
+    val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
+    return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),
+        assets, commit, sourceKey, acceptance, acceptanceError, j.optBoolean("current", true))
 }
 
 internal object CatalogCodec {
