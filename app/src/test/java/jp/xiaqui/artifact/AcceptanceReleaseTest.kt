@@ -72,4 +72,26 @@ class AcceptanceReleaseTest {
         assertEquals(ref, restored.assets.single().acceptance)
         assertTrue(listOf(restored).normalReleases().isEmpty())
     }
+
+    @Test fun candidateCountsAndInstalledLifecycleCoverTheFourUiStates() {
+        val accepted = release(2, ref)
+        val acceptedInfo = ApkInfo("p", "P", "2", 2, "AA")
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(accepted), inspected = mapOf(accepted.assets.single().identity() to acceptedInfo))
+        assertTrue(acceptanceCandidates(emptyList()).isEmpty())
+        val candidate = acceptanceCandidates(listOf(source)).single()
+        assertEquals(2, acceptanceCandidates(listOf(source, source.copy(key = "forge"))).size)
+
+        val installed = acceptedInfo.copy(label = "Installed")
+        val digest = accepted.assets.single().digest
+        assertEquals(AcceptanceInstallState.ACCEPTANCE,
+            acceptanceInstallState(installed, digest, null, null, candidate))
+        val promoted = ReleaseApk(40, "stable.apk", 10, digest, releaseId = 4)
+        assertEquals(AcceptanceInstallState.PROMOTED,
+            acceptanceInstallState(installed, digest, promoted, acceptedInfo, candidate))
+        assertEquals(AcceptanceInstallState.CONFLICT,
+            acceptanceInstallState(installed, digest, promoted.copy(digest = "c".repeat(64)), acceptedInfo, candidate))
+        assertEquals(AcceptanceInstallState.NONE,
+            acceptanceInstallState(installed.copy(code = 1), digest, null, null, candidate))
+    }
 }

@@ -44,6 +44,20 @@ internal data class AcceptanceCandidate(
     val info: ApkInfo?
 )
 
+internal enum class AcceptanceInstallState { NONE, ACCEPTANCE, PROMOTED, CONFLICT }
+
+internal fun acceptanceInstallState(installed: ApkInfo?, installedDigest: String?, normalAsset: ReleaseApk?,
+    normalInfo: ApkInfo?, candidate: AcceptanceCandidate): AcceptanceInstallState {
+    val acceptanceInfo = candidate.info ?: return AcceptanceInstallState.NONE
+    if (installed == null || installedDigest == null || installed.code != acceptanceInfo.code ||
+        installed.signer != acceptanceInfo.signer || !installedDigest.equals(candidate.asset.digest, true))
+        return AcceptanceInstallState.NONE
+    if (normalInfo?.code != installed.code) return AcceptanceInstallState.ACCEPTANCE
+    return if (normalAsset?.digest?.equals(installedDigest, true) == true) AcceptanceInstallState.PROMOTED
+        else if (!normalAsset?.digest.isNullOrBlank()) AcceptanceInstallState.CONFLICT
+        else AcceptanceInstallState.ACCEPTANCE
+}
+
 internal fun acceptanceCandidates(sources: List<DistributionSource>): List<AcceptanceCandidate> =
     sources.filter { it.approved }.flatMap { source ->
         source.history.acceptanceReleases().mapNotNull { release ->

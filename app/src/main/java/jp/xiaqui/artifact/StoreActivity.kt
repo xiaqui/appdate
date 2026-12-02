@@ -790,17 +790,20 @@ class StoreActivity : Activity() {
         for (candidate in candidates) {
             val info = candidate.info ?: continue
             val installed = Installation.installed(this, info.pkg) ?: continue
-            if (installed.code != info.code || installed.signer != info.signer) continue
             val installedDigest = Installation.installedDigest(this, info.pkg) ?: continue
-            if (!installedDigest.equals(candidate.asset.digest, true)) continue
             val normal = r.visible.firstOrNull()?.assets?.singleOrNull()
             val normalInfo = normal?.let { r.inspected[it.identity()] }
-            if (normalInfo?.code == installed.code && normal.digest?.equals(installedDigest, true) == true) return null
-            if (normalInfo?.code == installed.code && !normal.digest.isNullOrBlank())
-                return "同一versionCodeの通常版と検収版の実体が異なります。自動処理を停止しています。"
-            val ref = candidate.release.acceptance ?: continue
-            return "導入版 ${installed.version}（検収版） · PR #${ref.pullRequest} · 検収中" +
-                if (candidate.release.current) "" else " · Release取消/削除済み"
+            when (acceptanceInstallState(installed, installedDigest, normal, normalInfo, candidate)) {
+                AcceptanceInstallState.NONE -> continue
+                AcceptanceInstallState.PROMOTED -> return null
+                AcceptanceInstallState.CONFLICT ->
+                    return "同一versionCodeの通常版と検収版の実体が異なります。自動処理を停止しています。"
+                AcceptanceInstallState.ACCEPTANCE -> {
+                    val ref = candidate.release.acceptance ?: continue
+                    return "導入版 ${installed.version}（検収版） · PR #${ref.pullRequest} · 検収中" +
+                        if (candidate.release.current) "" else " · Release取消/削除済み"
+                }
+            }
         }
         return null
     }
