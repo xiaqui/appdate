@@ -295,8 +295,9 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     private fun validateAcceptance(r: Registration, a: ReleaseApk, info: ApkInfo) {
         if (a.acceptance == null) return
         val local = runCatching { installed(info.pkg) }.getOrNull()
+        val localDigest = local?.let { Installation.installedDigest(context, info.pkg) }
         acceptanceIdentityError(catalog.sources(r), r.previews, r.appIdentity, a, info, local,
-            android.os.Build.VERSION.SDK_INT)
+            localDigest, android.os.Build.VERSION.SDK_INT)
             ?.let { throw ImportFailure(it) }
     }
 

@@ -68,7 +68,8 @@ internal fun acceptanceInstallState(installed: ApkInfo?, installedDigest: String
 }
 
 internal fun acceptanceIdentityError(sources: List<DistributionSource>, previews: Boolean,
-    fallbackIdentity: AppIdentity?, asset: ReleaseApk, info: ApkInfo, installed: ApkInfo?, api: Int): String? {
+    fallbackIdentity: AppIdentity?, asset: ReleaseApk, info: ApkInfo, installed: ApkInfo?,
+    installedDigest: String?, api: Int): String? {
     val identities = sources.filter { it.approved }.flatMap { source ->
         source.history.normalReleases().filter { previews || !it.preview }.flatMap { release ->
             release.assets.mapNotNull { source.inspected[it.identity()] }
@@ -84,11 +85,17 @@ internal fun acceptanceIdentityError(sources: List<DistributionSource>, previews
     if (!info.sdkChecked || !info.sdk.supports(api)) return "検収版はこのAndroid版に対応していません。"
     if (installed != null && (installed.signer != info.signer || info.code < installed.code))
         return "検収版の署名またはversionCodeが導入済みアプリと適合しません。"
-    val normal = sources.filter { it.approved }.mapNotNull { source ->
-        val release = source.history.normalReleases().firstOrNull { previews || !it.preview } ?: return@mapNotNull null
-        val normalAsset = release.assets.singleOrNull() ?: return@mapNotNull null
-        val normalInfo = source.inspected[normalAsset.identity()] ?: return@mapNotNull null
-        normalAsset to normalInfo
+    if (installed?.code == info.code && (installedDigest == null || asset.digest == null ||
+            !installedDigest.equals(asset.digest, true)))
+        return "同一versionCodeの導入済みアプリと検収版の実体を同一と確認できません。"
+    val normal = mutableListOf<Pair<ReleaseApk, ApkInfo>>()
+    for (source in sources.filter { it.approved }) {
+        val release = source.history.normalReleases().firstOrNull { previews || !it.preview } ?: continue
+        val normalAsset = release.assets.singleOrNull()
+            ?: return "配布元の通常最新版を一意に確認できません。"
+        val normalInfo = source.inspected[normalAsset.identity()]
+            ?: return "配布元の通常最新版を解析できないため検収版を取得できません。"
+        normal += normalAsset to normalInfo
     }
     val highestCode = normal.maxOfOrNull { it.second.code }
     if (highestCode != null && info.code < highestCode) return "検収版は通常最新版より古いため取得できません。"

@@ -115,22 +115,28 @@ class AcceptanceReleaseTest {
         val acceptance = normalInfo.copy(version = "2", code = 2)
         val asset = release(2, ref).assets.single()
         val identity = AppIdentity("p", "AA")
-        assertNull(acceptanceIdentityError(listOf(source), true, identity, asset, acceptance, normalInfo, 23))
+        assertNull(acceptanceIdentityError(listOf(source), true, identity, asset, acceptance, normalInfo, null, 23))
         assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
-            acceptance.copy(pkg = "other"), normalInfo, 23))
+            acceptance.copy(pkg = "other"), normalInfo, null, 23))
         assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
-            acceptance.copy(signer = "BB"), normalInfo, 23))
+            acceptance.copy(signer = "BB"), normalInfo, null, 23))
         assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
-            acceptance.copy(code = 0), normalInfo, 23))
+            acceptance.copy(code = 0), normalInfo, null, 23))
         assertNotNull(acceptanceIdentityError(listOf(source), true, identity, asset,
-            acceptance.copy(sdk = ApkSdk(24, 35)), normalInfo, 23))
+            acceptance.copy(sdk = ApkSdk(24, 35)), normalInfo, null, 23))
 
         val sameCode = normalInfo.copy(version = "same")
         assertNull(acceptanceIdentityError(listOf(source), true, identity,
-            asset.copy(digest = normal.assets.single().digest), sameCode, normalInfo, 23))
+            asset.copy(digest = normal.assets.single().digest), sameCode, normalInfo,
+            normal.assets.single().digest, 23))
         assertNotNull(acceptanceIdentityError(listOf(source), true, identity,
-            asset.copy(digest = "c".repeat(64)), sameCode, normalInfo, 23))
-        assertNull(acceptanceIdentityError(emptyList(), true, identity, asset, acceptance, normalInfo, 23))
+            asset.copy(digest = "c".repeat(64)), sameCode, normalInfo, normal.assets.single().digest, 23))
+        assertNull(acceptanceIdentityError(emptyList(), true, identity, asset, acceptance, normalInfo, null, 23))
+        assertNotNull(acceptanceIdentityError(emptyList(), true, identity, asset, sameCode, normalInfo, null, 23))
+
+        val incomplete = source.copy(key = "incomplete", history = listOf(normal.copy(id = 9)), inspected = emptyMap())
+        assertNotNull(acceptanceIdentityError(listOf(source, incomplete), true, identity,
+            asset, acceptance, normalInfo, null, 23))
 
         val legacy = JSONObject(CatalogCodec.encode(Registration("o/r", true, "r", sources = listOf(source))))
             .apply { remove("appIdentity") }
