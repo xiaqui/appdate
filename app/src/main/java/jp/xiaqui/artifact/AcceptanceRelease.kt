@@ -75,7 +75,7 @@ internal fun acceptanceIdentityError(sources: List<DistributionSource>, previews
         }
     }.map { it.pkg to it.signer }.filter { it.second.isNotBlank() }.distinct()
     if (identities.size != 1) return "通常版のpackageNameと署名を一意に確認できません。"
-    if (identities.single() != info.pkg to info.signer)
+    if (identities.single() != (info.pkg to info.signer))
         return "検収版のpackageNameまたは署名が登録済み通常版と一致しません。"
     if (!info.sdkChecked || !info.sdk.supports(api)) return "検収版はこのAndroid版に対応していません。"
     if (installed != null && (installed.signer != info.signer || info.code < installed.code))
