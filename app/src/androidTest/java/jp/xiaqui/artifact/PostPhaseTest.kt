@@ -222,13 +222,44 @@ class PostPhaseTest {
                 decor.draw(android.graphics.Canvas(bitmap))
                 File(context.filesDir,"seven-rows.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
                 bitmap.recycle()
-                rows[1].performClick()
+                rows.single { it.contentDescription.startsWith("アプリ 2 · Android 要確認、") }.performClick()
                 assertTrue(all(decor).filterIsInstance<TextView>().any { it.text.contains("fixture details") })
             }
         } finally {
             inst.runOnMainSync { activity.finish() }
             regs.forEach { cat.remove(it.repo) }
         }
+    }
+
+    @Test fun sortsDisplayNamesBeforeSplittingPages() {
+        AutoSettings(context).apply { startupEnabled = false; periodicEnabled = false }
+        val catalog = Catalog(context)
+        val repos = (1..21).map { "sort-fixture/app" + it.toString().padStart(2, '0') }
+        try {
+            repos.forEachIndexed { index, repo ->
+                val registration = catalog.register(null, repo, true)
+                val apk = ReleaseApk(index.toLong() + 1, "app.apk", 10, null)
+                val name = "Fixture " + (21 - index).toString().padStart(2, '0')
+                catalog.update(registration) { it.copy(
+                    history = listOf(StoreRelease(1, "v1", "2026", false, listOf(apk))),
+                    inspected = mapOf(apk.identity() to ApkInfo("fixture.app", name, "1", 1, "signer"))
+                ) }
+            }
+            val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                inst.waitForIdleSync()
+                inst.runOnMainSync {
+                    fun titles() = all(activity.window.decorView).filter { it.isClickable }.mapNotNull {
+                        it.contentDescription?.toString()?.substringBefore('、')?.takeIf { name -> name.startsWith("Fixture ") }
+                    }
+                    assertEquals((1..20).map { "Fixture " + it.toString().padStart(2, '0') + " · Android 要確認" }, titles())
+                    all(activity.window.decorView).filterIsInstance<android.widget.Button>()
+                        .single { it.text == "次の20件" }.performClick()
+                    assertEquals(listOf("Fixture 21 · Android 要確認"), titles())
+                }
+            } finally { inst.runOnMainSync { activity.finish() } }
+            assertEquals(repos, catalog.names().filter { it in repos })
+        } finally { repos.forEach(catalog::remove) }
     }
 
     @Test fun downloadResultAndCurrentAssetAreShownWithoutAnOldSavedStatus() {

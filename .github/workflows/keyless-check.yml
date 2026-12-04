@@ -1,0 +1,67 @@
+name: AppDate keyless check
+# PR #17 verification only. Never invoke the old signing or publishing workflow.
+on:
+  push:
+    branches: ['work/appdate-096-source-unification']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Unit tests, lint and debug APK build (no formal key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          mkdir -p delivery
+          cp app/build/outputs/apk/debug/app-debug.apk delivery/ReleaseStore-preview.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk delivery/ReleaseStore-preview-androidTest.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs delivery/ReleaseStore-preview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging delivery/ReleaseStore-preview.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='jp.xiaqui.artifact.store.preview'" "$RUNNER_TEMP/badging"
+          grep -Fx "sdkVersion:'23'" "$RUNNER_TEMP/badging"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: keyless-test-apks
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 7
+  device:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [23, 29, 34]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: keyless-test-apks
+          path: delivery
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          script: bash .github/workflows/device-checks.sh --keyless

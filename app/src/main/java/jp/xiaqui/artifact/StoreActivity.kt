@@ -68,8 +68,6 @@ class StoreActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var selected: String? = null
     private var releaseId: Long? = null
-    private var acceptanceMode = false
-    private var acceptanceSourceKey: String? = null
     private val vault by lazy { StoredAuth(this) }
     private val batch by lazy { BatchResults(this) }
     private val batchPrefs by lazy { getSharedPreferences("batch-result", MODE_PRIVATE) }
@@ -102,8 +100,6 @@ class StoreActivity : Activity() {
         service = StoreService(this, catalog)
         selected = state?.getString("repo")
         releaseId = state?.takeIf { it.containsKey("release") }?.getLong("release")
-        acceptanceMode = state?.getBoolean("acceptance") ?: false
-        acceptanceSourceKey = state?.getString("acceptanceSource")
         offset = state?.getInt("offset") ?: 0
         shelf = state?.getBoolean("shelf") ?: intent.getBooleanExtra("shelf", false)
         settings = state?.getBoolean("settings") ?: intent.getBooleanExtra("settings", false)
@@ -113,8 +109,6 @@ class StoreActivity : Activity() {
         out.putInt("offset", offset)
         out.putString("repo", selected)
         releaseId?.let { out.putLong("release", it) }
-        out.putBoolean("acceptance", acceptanceMode)
-        out.putString("acceptanceSource", acceptanceSourceKey)
         out.putBoolean("settings", settings)
         out.putBoolean("shelf", shelf)
     }
@@ -216,7 +210,6 @@ class StoreActivity : Activity() {
     private fun row(r: Registration) = rowFor(r, Installation.absenceKnown(this), android.os.Build.VERSION.SDK_INT) { Installation.installed(this, it) }
     private fun addRow(r: Registration) {
         val info = row(r)
-        val acceptanceStatus = installedAcceptanceStatus(r)
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             minimumHeight = pad * 3
@@ -233,11 +226,10 @@ class StoreActivity : Activity() {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         })
         item.addView(TextView(this).apply {
-            text = if (acceptanceStatus != null) "${info.versions}　$acceptanceStatus"
-                else if (info.status == "未導入") info.versions else "${info.versions}　${info.status}"
+            text = if (info.status == "未導入") info.versions else "${info.versions}　${info.status}"
             textSize = 14f
         })
-        item.contentDescription = "${info.name}、${info.versions}、${acceptanceStatus ?: info.status}"
+        item.contentDescription = "${info.name}、${info.versions}、${info.status}"
         panel.addView(item)
     }
 
@@ -261,6 +253,7 @@ class StoreActivity : Activity() {
                         report.record(catalog.get(repo)?.let(::row))
                     }
                     report.complete()
+                    catalog.convergeSources()
                 } catch (e: Exception) {
                     report.fail(e)
                     throw e
@@ -326,20 +319,20 @@ class StoreActivity : Activity() {
             return
         }
         if (shelf) { library(); return }
-        val r = selected?.let(catalog::get)
+        val currentKey = selected?.let(catalog::canonical)
+        if (currentKey != selected) {
+            selected = currentKey
+            releaseId = null
+        }
+        val r = currentKey?.let(catalog::get)
         if (r != null) {
-            val release = if (acceptanceMode) catalog.sources(r)
-                .firstOrNull { it.key == acceptanceSourceKey }?.history?.acceptanceReleases()
-                ?.firstOrNull { it.id == releaseId }
-            else r.visible.firstOrNull { it.id == releaseId }
+            val release = r.visible.firstOrNull { it.id == releaseId }
             if (release != null) { assets(r, release); return }
             releaseId = null
-            if (acceptanceMode) { acceptancePage(r); return }
             page(r.repo)
             if (catalog.pendingAuth() != null) label("認証移行の完了待ち。登録を編集→保存で再試行してください。旧認証は保持しています。")
             label(if (r.previews) "最新の対象：正式版＋プレリリース" else "最新の対象：正式版のみ")
             label(latestSummary(r))
-            installedAcceptanceStatus(r)?.let { label(it, true) }
             if (r.sources.isNotEmpty()) {
                 label("承認済み配布元", true)
                 val ordered = catalog.sources(r).sortedBy { it.priority }
@@ -409,14 +402,6 @@ class StoreActivity : Activity() {
                     if (update) apkAction(r, latest, asset, true)
                 }
             }
-            val acceptanceRows = acceptanceCandidates(catalog.sources(r))
-            val activeAcceptances = acceptanceRows.count { it.source.error.isEmpty() &&
-                it.release.current && it.release.acceptanceError.isEmpty() }
-            if (acceptanceRows.isNotEmpty() || catalog.sources(r).any { it.history.acceptanceReleases().isNotEmpty() }) {
-                button(if (activeAcceptances > 0) "検収版 $activeAcceptances 件" else "検収版の状態") {
-                    acceptanceMode = true; acceptanceSourceKey = null; releaseId = null; offset = 0; render()
-                }
-            }
             button("更新を確認 / 再試行") { refresh(listOf(r)) }
             button("個別PATの設定・再認証") { auth(r) }
             button("登録を編集") { edit(r) }
@@ -479,7 +464,7 @@ class StoreActivity : Activity() {
             visibility = if (downloadSummary.isEmpty()) View.GONE else View.VISIBLE
             panel.addView(this)
         }
-        itemsPage(registrations) { repo -> catalog.get(repo)?.let(::addRow) }
+        itemsPage(displayOrder(registrations.mapNotNull(catalog::get)), ::addRow)
     }
 
     private fun renderPreservingScroll() {
@@ -538,7 +523,14 @@ class StoreActivity : Activity() {
                     } else {
                         val name = repoName(field.text.toString())
                         dialog.dismiss()
-                        work("登録を保存中…", { RepoMigration(this, catalog, vault).register(name, previews) }) { updated ->
+                        work("登録を保存・初回確認中…", {
+                            synchronized(updateCheckLock) {
+                                val added = RepoMigration(this, catalog, vault).register(name, previews)
+                                service.refresh(added)
+                                catalog.convergeSources()
+                                added
+                            }
+                        }) { updated ->
                             selected = updated.repo; releaseId = null; render()
                         }
                     }
@@ -644,19 +636,22 @@ class StoreActivity : Activity() {
         if (report.candidates.isEmpty()) { render(); notice(report.summary); return }
         forgejoApprovalDialog(this, report) { selectedCandidates ->
                 work("配布元を登録・初回確認中…", {
-                    val approval = service.approveForgejo(selectedCandidates)
-                    approval.approved.distinctBy { it.repo }.forEach {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        service.refresh(catalog.get(it.repo) ?: it)
+                    synchronized(updateCheckLock) {
+                        val approval = service.approveForgejo(selectedCandidates)
+                        approval.approved.distinctBy { it.repo }.forEach {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            catalog.get(it.repo)?.let(service::refresh)
+                        }
+                        catalog.convergeSources()
+                        approval
                     }
-                    approval
                 }) { approval -> settings = false; selected = null; render(); notice(approval.summary) }
         }!!.show()
     }
 
     private fun importCommon(returnHome: Boolean = false) {
         work("repoを登録・更新確認中…", {
-            synchronized(importLock) {
+            synchronized(updateCheckLock) {
                 val token = vault.commonToken() ?: throw ImportFailure("共通PATを登録してください。手動登録も利用できます。")
                 catalog.requireIdle()
                 val report = importRepos(token, GitHubRepos()::page, GitHubApkReleases()::page,
@@ -673,6 +668,7 @@ class StoreActivity : Activity() {
                         result != null && result.checked > 0L && result.error.isEmpty()
                     }
                 }
+                catalog.convergeSources()
                 if (!imports.edit().putString("summary", report.summary + "\n" + completion.refresh.summary).commit())
                     throw ImportFailure("更新確認結果を保存できません。登録済みrepoと確認結果は保持しています。")
                 completion
@@ -684,10 +680,15 @@ class StoreActivity : Activity() {
             render()
         }
     }
-    companion object { private val importLock = Any() }
 
     private fun refresh(rows: List<Registration>) = work("更新を確認中…", {
-        for (r in rows) { if (Thread.currentThread().isInterrupted) throw InterruptedException(); service.refresh(r) }
+        synchronized(updateCheckLock) {
+            for (r in rows) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                if (catalog.get(r.repo)?.revision == r.revision) service.refresh(r)
+            }
+            catalog.convergeSources()
+        }
     })
     private fun checksumOption(source: String) {
         val required = service.integrity.required(source)
@@ -706,8 +707,7 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false,
-        acceptance: Boolean = false) {
+    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false) {
         val state = TextView(this).apply { text = "保存状態を照合中…" }
         val action = Button(this).apply { isAllCaps = false; isEnabled = false; text = "APKを確認中…" }
         panel.addView(state)
@@ -719,7 +719,6 @@ class StoreActivity : Activity() {
                 state.text = if (saved == null) "未取得・有効な保存APKなし"
                     else if (service.shelf.pending(saved)) "保存済み・インストール待ち" else "保存済み"
                 action.text = if (saved != null) "保存済みAPKを開く"
-                    else if (acceptance) "取得して検収"
                     else if (latest) "最新APKを取得" else "保存してインストール確認へ"
                 action.isEnabled = true
                 action.setOnClickListener {
@@ -737,83 +736,19 @@ class StoreActivity : Activity() {
     private fun assets(r: Registration, h: StoreRelease) {
         page(h.tag)
         label(r.repo + " · " + StoreTime.published(h.published))
-        h.acceptance?.let { label("検収版 · PR #${it.pullRequest} · source ${it.sourceSha}", true) }
-        if (!h.current) label("この検収Releaseは現在の配布元から削除・取消されています。取得済み履歴だけを表示します。", true)
-        if (h.acceptanceError.isNotEmpty()) label(h.acceptanceError, true)
         label("Release対象コミット " + h.commit.ifBlank { "未提供" })
         label("ABIの適合は未判定。分割APKの一括導入は対象外です。")
         itemsPage(h.assets) { a ->
             label(a.name, true)
             label("Asset ID ${a.id} · SHA-256 ${a.digest ?: "未提供"}")
             label("同一版はversionCodeの比較です。バイナリの一致はSHA-256で確認してください。")
-            val meta = if (h.acceptance == null) r.inspected[a.identity()] else
-                catalog.sources(r).firstOrNull { it.key == a.sourceKey }?.inspected?.get(a.identity())
+            val meta = r.inspected[a.identity()]
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
             if (meta == null) button("APK情報を確認") { work("APKを解析中…", { service.inspect(r, a) }) }
-            if (h.acceptance == null || meta != null && h.current && h.acceptanceError.isEmpty())
-                apkAction(r, h, a, acceptance = h.acceptance != null)
+            apkAction(r, h, a)
         }
     }
 
-    private fun acceptancePage(r: Registration) {
-        page("検収版一覧")
-        label(r.repo)
-        val releases = catalog.sources(r).flatMap { source -> source.history.acceptanceReleases().map { source to it } }
-            .distinctBy { it.first.key to it.second.id }
-            .sortedWith(compareByDescending<Pair<DistributionSource,StoreRelease>> { it.second.current }
-                .thenByDescending { it.second.published })
-        if (releases.isEmpty()) label("検収版はありません。")
-        itemsPage(releases) { (source, release) ->
-            val ref = release.acceptance
-            val asset = release.assets.singleOrNull()
-            val info = asset?.let { source.inspected[it.identity()] }
-            val provider = if (source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
-            val heading = if (ref == null) "分類不正の検収Release" else
-                "${info?.version ?: "版未確認"} · PR #${ref.pullRequest}" + (
-                    if (!source.approved) " · 配布元解除済み" else if (!release.current) " · 取消/削除済み" else "")
-            label(heading, true)
-            label("$provider · ${source.repository}\nsource ${ref?.sourceSha ?: release.commit.ifBlank { "未確認" }}")
-            label(when {
-                release.acceptanceError.isNotEmpty() -> release.acceptanceError +
-                    if (source.error.isEmpty()) "" else "\n配布元の現在状態も確認できません：${source.error}"
-                source.error.isNotEmpty() -> "配布元の現在状態を確認できません。前回履歴を表示しています。\n${source.error}"
-                info == null -> "APK実体の署名・ハッシュは未確認です。"
-                else -> "${info.pkg} ${info.version} (${info.code})\nAPK実体の署名・SHA256SUMSを確認済み"
-            })
-            if (source.approved && release.current && ref != null && release.acceptanceError.isEmpty() && asset != null)
-                button("検収APKの詳細・取得") {
-                    acceptanceSourceKey = source.key; releaseId = release.id; offset = 0; render()
-                }
-        }
-    }
-
-    private fun installedAcceptanceStatus(r: Registration): String? {
-        val candidates = acceptanceCandidates(catalog.sources(r), approvedOnly = false).filter { it.info != null }
-        for (candidate in candidates) {
-            val info = candidate.info ?: continue
-            val installed = Installation.installed(this, info.pkg) ?: continue
-            val installedDigest = Installation.installedDigest(this, info.pkg) ?: continue
-            val normal = r.visible.firstOrNull()?.assets?.singleOrNull()
-            val normalInfo = normal?.let { r.inspected[it.identity()] }
-            when (acceptanceInstallState(installed, installedDigest, normal, normalInfo, candidate)) {
-                AcceptanceInstallState.NONE -> continue
-                AcceptanceInstallState.PROMOTED -> return null
-                AcceptanceInstallState.CONFLICT ->
-                    return "同一versionCodeの通常版と検収版の実体が異なります。自動処理を停止しています。"
-                AcceptanceInstallState.ACCEPTANCE -> {
-                    val ref = candidate.release.acceptance ?: continue
-                    return "導入版 ${installed.version}（検収版） · PR #${ref.pullRequest} · 検収中" +
-                        when {
-                            !candidate.source.approved -> " · 配布元解除済み"
-                            !candidate.release.current -> " · Release取消/削除済み"
-                            candidate.source.error.isNotEmpty() -> " · 現在状態未確認"
-                            else -> ""
-                        }
-                }
-            }
-        }
-        return null
-    }
     private fun open(file: File) = startActivity(Intent(this, SavedActivity::class.java).putExtra("saved", file.name))
     private fun library() {
         page("保存したAPK")
@@ -838,7 +773,6 @@ class StoreActivity : Activity() {
             settings -> { settings = false; render() }
             shelf -> { shelf = false; render() }
             releaseId != null -> { releaseId = null; render() }
-            acceptanceMode -> { acceptanceMode = false; acceptanceSourceKey = null; render() }
             selected != null -> { selected = null; render() }
             else -> super.onBackPressed()
         }

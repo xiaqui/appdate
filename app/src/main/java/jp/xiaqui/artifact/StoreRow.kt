@@ -1,11 +1,31 @@
 package jp.xiaqui.artifact
 
+import java.text.Collator
+import java.util.Locale
+
 internal data class StoreRow(val name: String, val versions: String, val status: String, val outcome: String)
+
+private fun appName(repo: String, metadata: List<ApkInfo>) =
+    metadata.map { it.label }.distinct().singleOrNull() ?: repo
+
+internal fun displayOrder(registrations: List<Registration>): List<Registration> {
+    val collator = Collator.getInstance(Locale.JAPANESE).apply {
+        strength = Collator.SECONDARY
+        decomposition = Collator.CANONICAL_DECOMPOSITION
+    }
+    return registrations.map { r ->
+        val metadata = r.visible.firstOrNull()?.assets.orEmpty().mapNotNull { r.inspected[it.identity()] }
+        r to appName(r.repo, metadata)
+    }.sortedWith { a, b ->
+        val order = collator.compare(a.second, b.second)
+        if (order == 0) a.first.repo.compareTo(b.first.repo) else order
+    }.map { it.first }
+}
 
 internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, installed: (String) -> ApkInfo?): StoreRow {
     val assets = r.visible.firstOrNull()?.assets.orEmpty()
     val metadata = assets.mapNotNull { r.inspected[it.identity()] }
-    val name = metadata.map { it.label }.distinct().singleOrNull() ?: r.repo
+    val name = appName(r.repo, metadata)
     val currentSelection = r.sources.isEmpty() || r.sourceSelectionCurrent
     val displayed = metadata.singleOrNull()?.takeIf { assets.size == 1 }
     val selected = displayed?.takeIf { currentSelection }

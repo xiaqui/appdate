@@ -278,6 +278,7 @@ internal object AutoUpdates {
                 else -> "完了"
             })
             batchRun?.complete()
+            catalog.convergeSources()
             reconcile(context)
             }
         } catch(e: Exception) {

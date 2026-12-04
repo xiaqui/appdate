@@ -60,11 +60,6 @@ internal object Installation {
         catch (_: PackageManager.NameNotFoundException) { null }
     }
 
-    fun installedDigest(context: Context, pkg: String): String? = try {
-        val path = context.packageManager.getApplicationInfo(pkg, 0).sourceDir
-        File(path).takeIf { it.isFile }?.let(::sha256File)
-    } catch (_: Exception) { null }
-
     fun absenceKnown(context: Context): Boolean = packageAbsenceKnown(
         Build.VERSION.SDK_INT,
         Build.VERSION.SDK_INT < 30 || context.checkSelfPermission(android.Manifest.permission.QUERY_ALL_PACKAGES) == PackageManager.PERMISSION_GRANTED

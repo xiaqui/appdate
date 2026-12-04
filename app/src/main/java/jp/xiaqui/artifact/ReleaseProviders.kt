@@ -194,6 +194,19 @@ internal fun sourceCandidates(sources: List<DistributionSource>, previews: Boole
         SourceCandidate(source, release, asset, info)
     }
 
+/** Every approved source with a current APK participates, including sources still awaiting inspection. */
+internal fun currentSourceIdentity(sources: List<DistributionSource>, previews: Boolean): AppIdentity? {
+    val approved = sources.filter { it.approved }
+    if (approved.any { it.error.isNotEmpty() || (it.history.isEmpty() && it.checked == 0L) }) return null
+    val withApks = approved.filter { source ->
+        source.history.normalReleases().firstOrNull { previews || !it.preview }?.assets?.isNotEmpty() == true
+    }
+    val candidates = sourceCandidates(withApks, previews)
+    if (candidates.size != withApks.size) return null
+    return candidates.map { AppIdentity(it.info.pkg, it.info.signer) }.distinct().singleOrNull()
+        ?.takeIf { it.pkg.isNotBlank() && it.signer.isNotBlank() }
+}
+
 internal fun sourceConflictCandidates(sources: List<DistributionSource>, previews: Boolean): List<SourceCandidate> {
     val candidates = sourceCandidates(sources, previews)
     val identities = candidates.map { it.info.pkg to it.info.signer }.distinct()

@@ -86,6 +86,29 @@ class ReleaseProvidersTest {
         assertTrue(resolved.conflict.contains("照合できません"))
     }
 
+    @Test fun identityUsesOnlyCurrentApprovedApksAndRespectsPreviewVisibility() {
+        val identity = AppIdentity(app.pkg, app.signer)
+        val release = source("gh", 1, code = 4)
+        val preview = source("gh", 2, code = 5, signer = "debug")
+        val github = release.copy(history = listOf(preview.history.single().copy(preview = true)) + release.history,
+            inspected = preview.inspected + release.inspected)
+        val forge = source("forge", 0, code = 8)
+        assertEquals(identity, currentSourceIdentity(listOf(github, forge), false))
+        assertNull(currentSourceIdentity(listOf(github, forge), true))
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(inspected = emptyMap())), false))
+        val row = forge.history.single()
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(history = listOf(row.copy(assets = row.assets + row.assets)))), false))
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(error = "offline")), false))
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(history = emptyList())), false))
+        assertEquals(identity, currentSourceIdentity(listOf(github, forge.copy(history = emptyList(), checked = 1)), false))
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(inspected = forge.inspected.mapValues {
+            it.value.copy(pkg = "different")
+        })), false))
+        assertNull(currentSourceIdentity(listOf(github, forge.copy(inspected = forge.inspected.mapValues {
+            it.value.copy(signer = "")
+        })), false))
+    }
+
     @Test fun partialFailureAndNoApkAreReportedWithoutDiscardingSafeCandidate() {
         val failed = source("forge", 0, code = 1, error = "offline")
         val known = source("gh", 1, code = 2)

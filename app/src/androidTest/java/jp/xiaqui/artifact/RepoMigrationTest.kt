@@ -110,6 +110,99 @@ class RepoMigrationTest {
         assertTrue(updated.visible.isEmpty())
         reset()
     }
+    @Test fun approvedRowsConvergeOnNormalCheckAndOldGithubAssetRemainsAvailable() {
+        reset()
+        val c = Catalog(context)
+        val shelf = SavedShelf(context)
+        shelf.dir.mkdirs()
+        val file = File(shelf.dir, "source-merge-fixture.apk").apply { writeText("unit") }
+        val ledger = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
+        try {
+            val app = ApkInfo("merge.fixture", "App", "2", 2, "formal")
+            val companyKey = sourceIdentity(PROVIDER_FORGEJO, "https://forge.example", 9).key
+            val localAsset = ReleaseApk(3, "fixture.apk", 4, null, updated = "test", sourceKey = companyKey)
+            val localRelease = StoreRelease(2, "v2", "UTC", false, listOf(localAsset), sourceKey = companyKey)
+            val company = DistributionSource(companyKey, PROVIDER_FORGEJO, "https://forge.example", 9,
+                "another/owner", 100, authKey = "fixture-connection", history = listOf(localRelease),
+                inspected = mapOf(localAsset.identity() to app))
+            val beforeMerge = c.addSource(null, company, app)
+            val github = c.register(null, old, true, 42)
+            val asset = localAsset.copy(sourceKey = "github")
+            val gitRelease = localRelease.copy(assets = listOf(asset), sourceKey = "github")
+            val debug = asset.copy(id = 1, updated = "older")
+            c.update(github) { it.copy(fetched = 1, checked = 1,
+                history = listOf(gitRelease, gitRelease.copy(id = 1, tag = "old", assets = listOf(debug))),
+                inspected = mapOf(asset.identity() to app.copy(code = 1), debug.identity() to app.copy(signer = "debug"),
+                    "github:77:4::gone" to app.copy(signer = "debug"))) }
+            val savedRecord = org.json.JSONObject().put("repo", old).put("asset", asset.identity())
+                .put("sha256", sha256File(file)).put("pending", true).toString()
+            ledger.edit().putString(file.name, savedRecord).commit()
+            val mismatch = c.updatePreviews(c.get(old)!!, false)
+            c.convergeSources()
+            assertEquals(2, c.names().size)
+            assertEquals(beforeMerge, c.get(beforeMerge.repo))
+            c.updatePreviews(mismatch, true)
+            c.convergeSources()
+            val clean = Catalog(context)
+            val united = requireNotNull(clean.get(old))
+            assertEquals(listOf(old), clean.names())
+            assertEquals(old, clean.canonical(beforeMerge.repo))
+            assertEquals(42L, united.githubId)
+            assertEquals(listOf(PROVIDER_GITHUB, PROVIDER_FORGEJO), united.sources.map { it.provider })
+            assertEquals(listOf(100, 100), united.sources.map { it.priority })
+            assertEquals(company, united.sources.last())
+            assertEquals(companyKey, united.visible.first().sourceKey)
+            val gh = united.sources.first()
+            val converted = gh.history.first().assets.single()
+            assertEquals(3, gh.inspected.size)
+            assertEquals(file, shelf.candidate(old, converted))
+            assertNull(shelf.candidate(old, converted.copy(sourceKey = companyKey)))
+            assertNull(shelf.candidate(old, converted.copy(sourceKey = "github|https://github.com|41")))
+            assertNull(shelf.candidate(old, converted.copy(updated = "different")))
+            assertEquals(savedRecord, ledger.getString(file.name, null))
+            clean.update(beforeMerge) { it.copy(error = "stale") }
+            assertNull(clean.get(beforeMerge.repo))
+            assertEquals(united.repo, clean.addSource(null, company, app).repo)
+            assertEquals(listOf(old), clean.names())
+        } finally {
+            ledger.edit().remove(file.name).commit()
+            file.delete()
+            reset()
+        }
+    }
+
+    @Test fun newlyApprovedSourceUsesMatchingPreviewSettingAndKeepsNewerRefresh() {
+        reset()
+        try {
+            val catalog = Catalog(context)
+            val info = ApkInfo("merge.fixture", "Fixture", "1", 1, "signer")
+            val github = catalog.register(null, old, false, 42)
+            val asset = ReleaseApk(1, "app.apk", 4, null)
+            val formal = StoreRelease(1, "v1", "2026", false, listOf(asset))
+            catalog.update(github) { it.copy(history = listOf(formal), checked = 1,
+                inspected = mapOf(asset.identity() to info)) }
+            val server = "https://forge.example"
+            val key = sourceIdentity(PROVIDER_FORGEJO, server, 7).key
+            val stable = asset.copy(sourceKey = key)
+            val preview = stable.copy(id = 2)
+            val stableRelease = formal.copy(assets = listOf(stable), sourceKey = key)
+            val previewRelease = stableRelease.copy(id = 2, tag = "preview", preview = true, assets = listOf(preview))
+            val discovered = DistributionSource(key, PROVIDER_FORGEJO, server, 7, "fixture/company", 0,
+                checked = 10, history = listOf(previewRelease, stableRelease),
+                inspected = mapOf(preview.identity() to info.copy(code = 2)))
+            val separate = catalog.addSource(catalog.get(old), discovered, info)
+            assertNotEquals(old, separate.repo)
+            assertFalse(separate.previews)
+            val refreshed = discovered.copy(checked = 20, inspected = discovered.inspected + (stable.identity() to info))
+            catalog.replaceSourceState(separate, refreshed)
+            val reapproved = catalog.addSource(catalog.get(separate.repo), discovered.copy(authKey = "new-ref"), info)
+            assertEquals(refreshed.copy(authKey = "new-ref"), reapproved.sources.single())
+            catalog.convergeSources()
+            assertEquals(listOf(old), catalog.names())
+            assertEquals(old, catalog.canonical(separate.repo))
+        } finally { reset() }
+    }
+
     @Test fun unreadableOldKeyDoesNotDeleteCiphertextOrRegistration() {
         reset(); val c=Catalog(context); val r=populated(c); val v=StoredAuth(context)
         v.use(old,"fixture")
