@@ -14,7 +14,7 @@ Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳�
 
 ## 初回設定
 
-1. [検収用プレリリース](https://github.com/xiaqui/appdate/releases)で、目的の `store-preview-<SHA>` にある **ReleaseStore-preview.apk** をログイン済みブラウザから開きます。ストア版のIDは `jp.xiaqui.artifact.store.preview`。旧Installer版と並行導入でき、旧版の保存データは旧版から開けます。
+1. [通常Release](https://github.com/xiaqui/appdate/releases)で目的の版の **ReleaseStore-<version>.apk** を開きます。ストア版のIDは `jp.xiaqui.artifact.store.preview`。旧Installer版とは別アプリです。既存AppDateはデータを消さず上書きしてください。
 2. 起動して「リポジトリを登録」に `owner/repo` またはGitHub URLを貼り付けます。「最新の対象にプレリリースも含める」は登録ごとに変更できます。
 3. メニューの「設定」でContents読み取り権限の共通PATを登録します。GitHub側で許可した複数repo・新規repoに適用されます。公開repoは匿名を優先し、アクセス拒否・制限時に共通PATを使用します。「個別PATの設定・再認証」はそのrepoだけの例外です。個別PAT解除は共通PATへ戻り、共通PAT解除は個別設定を保持します。どちらもAndroid Keystoreの鍵で暗号化し、バックアップ対象外に保存。鍵喪失時は該当設定を再入力してください。0.4.1のメモリにだけあったPATは初回登録が必要です。
 
@@ -44,7 +44,7 @@ Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳�
 
 ## 配送・署名
 
-GitHub Actionsで単体テスト、lint、API 23/29/34試験、APKの署名・minSdkを検査し、SHA単位の検収用プレリリースへ添付して再取得・バイト照合します。verifyが署名済み本体APKと計装APKを一度だけ生成し、source SHA、ソースidentity、applicationId、版、証明書、SHA-256をmanifestに記録します。deviceはGradleで本体を再ビルドせず、そのAPK自体で初回導入・旧版上書き・データ保持を検証します。CIだけの変更では、成功済みrunのbundleを同一ソース・署名・hash検証後に再利用できます。さらに同じsource runでAPI 23/29/34が実際に成功し、deviceスクリプト・baseline・matrix・runner設定・bundle検査が同一の場合だけ、そのdevice結果も再利用してエミュレータ再実行を省略します。明示的なforce/full matrix、条件変更、不一致・期限切れ・取得不能では再実行または安全側に停止します。Actions Artifactは7日間のCI内受け渡し用で、Releaseをキャッシュ代わりに増やしません。同じタグのAssetを別バイナリで上書きしません。
+GitHub Actionsの通常検証は正式鍵なしで単体テスト・lint・debug APK・計装APKを生成し、API 23/29/34の端末試験を行います。品質審査後の正式配送は別の信頼済みmain workflowで、指定SHAを鍵なしでrelease buildし、別jobで既存鍵を用いて署名します。正式署名済みAPKは通常Releaseで配布し、実機上書き検収を行います。
 
 配送は既存の固定鍵・alias `xiaqui` を必須とし、0.4.1の証明書SHA-256とも照合します。Secrets未設定や指紋不一致なら配送は失敗します。同一IDでも以前の一時debug鍵ビルドとは署名が異なります。
 
@@ -71,7 +71,7 @@ Release・更新確認・保存日時は表示時に端末のタイムゾーン�
 
 ## 正式Release
 
-実機検収済みのAPKを再ビルドせず昇格します。対象の版・元SHA・サイズ・APKと証明書の指紋は `.github/release/accepted.json` を参照してください。mainの **Promote accepted APK** でpublishを明示するか、配送設定更新のマージコミットに `[publish-stable]` を指定します。PRでは読み取り検証のみ行います。既存の公開Assetを差し替えず、ドラフトから再取得してビルド済みAPKとの一致を確認してから正式公開します。
+倫が品質審査に合格したPRの完全headを main の `.github/release/request.json` に指定すると、信頼済みworkflowが既存正式鍵で署名し、通常Release（従来の `v<versionName>`、`ReleaseStore-<versionName>.apk` と `SHA256SUMS`）を公開します。旧版とのapplicationId・署名・版の互換を確認し、既存Releaseを上書きしません。AppDate通常更新で実機検収後に社長が承認し、倫が製品PRをマージします。マージ後の再build・再署名・再公開・昇格は不要です。
 
 ## 自動更新確認・通知（0.8.3検収版）
 

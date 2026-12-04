@@ -10,6 +10,6 @@ Android 6（API 23）以降のAPI境界を確認し、ファイル処理や取�
 
 ## APKのバージョンと配送（必須）
 
-検収用previewを含め、**内容の異なるAPKを新しく配送する場合は、同じapplicationIdの既存配送APKよりversionCodeを必ず増加**させ、利用者が識別できるようversionNameも更新する。コミットSHAやReleaseタグが異なるだけでは更新版にならない。単なる再ビルドもAPKバイト列が異なるなら別成果物として扱う。旧版と同じversionCodeの別APKを配送しない。既存の署名とapplicationIdは維持する。正式版への昇格は検収済みAPKを**再ビルドせず同一バイナリ**で行うため、版を変更しない。
+正式鍵なしの実装・自動試験・独立レビューを行い、Draft PRで倫へ返す。倫の品質審査合格後は main の `.github/release/request.json`（pr・head・host=github・issuedの4項目）だけを発行し、既存正式鍵で署名した通常Releaseへ自動配送する。製品PRのGradle・スクリプトに正式鍵を渡さない。旧preview・昇格方式は退役済み。実機検収と社長「まじおk」の後に倫が製品PRをマージする。マージ後の再配送・昇格は不要。
 
-Release workflowは、配布前にAPK実体のapplicationId/versionCode/versionNameと既存Release APKを照合し、異なるバイナリなのに同一または低いversionCodeなら**失敗させて公開しない**。比較・取得に失敗した場合も安全側に停止する。版を上げる際はGradle設定・workflowのメタデータ検査・APK名・Releaseタイトルを一緒に更新する。過去の公開Assetを上書きして帳尻を合わせない。
+新しいAPKは既存版よりversionCodeを増加。applicationId、正式署名、minSdk23、端末データ互換を維持し、既存Releaseやタグを上書きしない。最新通常APKの実体と署名・版を確認し、審査時に既存配送版も確認する。新たな履歴台帳や必須設定を追加しない。配送先は当面GitHubのみ。既存署名Secrets（KEYSTORE_* または STORE_PREVIEW_* の一式）を維持する。

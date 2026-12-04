@@ -1,0 +1,180 @@
+name: Reviewed AppDate release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/release/request.json']
+  pull_request:
+    paths: ['tools/**', '.github/workflows/release-android-apk.yml']
+permissions:
+  contents: read
+env:
+  APPDATE_SIGNER_SHA256: dcfd2c8122274ec4148473c96b1853989c8d22e58e445d6ec4889ad5b34dffb2
+# A request is issued by Rin after review. Mode/version/product merges do not ship.
+concurrency:
+  group: appdate-github-delivery
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Reuse GitHub publication fixtures (no real key or external API)
+        run: |
+          python3 -m unittest discover -s tools
+          bash -n tools/delivery_sign.sh
+      - id: version
+        run: python3 tools/delivery_version.py "$(git rev-parse HEAD)"
+      - name: Build and sign the release variant with a disposable key
+        shell: bash
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          gradle :app:assembleRelease --no-daemon
+          keytool -genkeypair -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -keypass dummy123 -alias dummy -dname CN=Dummy -keyalg RSA -keysize 2048 -validity 1 -storetype JKS
+          export KEYSTORE_BASE64="$(base64 -w0 "$RUNNER_TEMP/dummy.jks")"
+          export ANDROID_KEYSTORE_PASSWORD=dummy123 ANDROID_KEY_PASSWORD=dummy123 ANDROID_KEY_ALIAS=dummy
+          export APPROVED_SIGNER_SHA256="$(keytool -exportcert -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -alias dummy | sha256sum | cut -d' ' -f1)"
+          bash tools/delivery_sign.sh app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/dummy.apk"
+          rm -f "$RUNNER_TEMP/dummy.jks" "$RUNNER_TEMP/dummy.apk"
+  select:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      allowed: ${{ steps.request.outputs.allowed }}
+      head: ${{ steps.request.outputs.head }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      version_name: ${{ steps.version.outputs.version_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: request
+        run: python3 tools/delivery_control.py select github
+      - id: version
+        if: steps.request.outputs.allowed == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.request.outputs.head }}
+        run: python3 tools/delivery_version.py "$SOURCE_SHA"
+      - name: Check only the target release and tag
+        if: steps.request.outputs.allowed == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.request.outputs.head }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          RELEASE_TOKEN: ${{ github.token }}
+        run: python3 tools/delivery_release.py check github
+      - name: Check update compatibility with latest normal AppDate APK
+        if: steps.request.outputs.allowed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)
+          jq -e '.isDraft == false and .isPrerelease == false and ([.assets[] | select(.name | endswith(".apk"))] | length) == 1' <<<"$prior" >/dev/null
+          tag=$(jq -er .tagName <<<"$prior")
+          mkdir -p "$RUNNER_TEMP/previous"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$RUNNER_TEMP/previous"
+          mapfile -t apks < <(find "$RUNNER_TEMP/previous" -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/apksigner" verify --verbose --print-certs --min-sdk-version 23 "${apks[0]}" > "$RUNNER_TEMP/prior-cert"
+          grep -Fx "Number of signers: 1" "$RUNNER_TEMP/prior-cert"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $APPDATE_SIGNER_SHA256" "$RUNNER_TEMP/prior-cert"
+          "$bt/aapt" dump badging "${apks[0]}" > "$RUNNER_TEMP/prior-badging"
+          grep -F "package: name='jp.xiaqui.artifact.store.preview'" "$RUNNER_TEMP/prior-badging"
+          prior_code=$(sed -n "s/^package: .*versionCode='\([0-9][0-9]*\)'.*/\1/p" "$RUNNER_TEMP/prior-badging")
+          [[ "$prior_code" =~ ^[0-9]+$ ]]
+          test "$VERSION_CODE" -gt "$prior_code"
+  build:
+    needs: select
+    if: needs.select.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Build reviewed release source without signing credentials
+        env:
+          SOURCE_SHA: ${{ needs.select.outputs.head }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          gradle :app:assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-release
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  deliver:
+    needs: [select, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      SOURCE_SHA: ${{ needs.select.outputs.head }}
+      VERSION_CODE: ${{ needs.select.outputs.version_code }}
+      VERSION_NAME: ${{ needs.select.outputs.version_name }}
+    steps:
+      # This fresh job executes only trusted main tooling. The build hands over one APK.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-release
+          path: ${{ runner.temp }}/handoff
+      - name: Recheck target before signing
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: python3 tools/delivery_release.py check github
+      - name: Sign APK using existing key
+        id: sign
+        env:
+          APPROVED_SIGNER_SHA256: ${{ env.APPDATE_SIGNER_SHA256 }}
+          KEYSTORE_BASE64: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEYSTORE_BASE64' || 'STORE_PREVIEW_KEYSTORE_BASE64'] }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEYSTORE_PASSWORD' || 'STORE_PREVIEW_STORE_PASSWORD'] }}
+          ANDROID_KEY_ALIAS: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEY_ALIAS' || 'STORE_PREVIEW_KEY_ALIAS'] }}
+          ANDROID_KEY_PASSWORD: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEY_PASSWORD' || 'STORE_PREVIEW_KEY_PASSWORD'] }}
+        run: bash tools/delivery_sign.sh "$RUNNER_TEMP/handoff/app-release-unsigned.apk" "$RUNNER_TEMP/signed.apk"
+      - name: Publish normal release with APK last
+        env:
+          EXPECTED_SIGNER_SHA256: ${{ steps.sign.outputs.signer }}
+          RELEASE_TOKEN: ${{ github.token }}
+        run: python3 tools/delivery_release.py publish github --apk "$RUNNER_TEMP/signed.apk"
