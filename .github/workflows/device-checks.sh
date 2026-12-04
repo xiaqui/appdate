@@ -15,8 +15,8 @@ import_instrument() {
   adb shell am instrument -w -e class "$import_test_class#$method" -e restartCheck true "$runner" | tee "$RUNNER_TEMP/import-inst.log"
   grep -Fq 'OK (1 test)' "$RUNNER_TEMP/import-inst.log"
 }
-# Install the exact signed product APK produced by verify.  Device jobs must not
-# rebuild or replace it with app-debug.apk.
+# Install the exact APK pair produced by verify (debug-signed in keyless mode).
+# Device jobs must not rebuild the application.
 adb install -r delivery/ReleaseStore-preview.apk
 adb install -r delivery/ReleaseStore-preview-androidTest.apk
 adb shell am instrument -w "$runner" | tee "$RUNNER_TEMP/all-inst.log"
@@ -41,6 +41,10 @@ adb shell settings put system font_scale 1.3
 instrument sevenRowsAndDetails
 adb exec-out run-as "$pkg" cat files/seven-rows.png > seven-rows.png
 test -s seven-rows.png
+
+# The fixed-key published baseline cannot be upgraded with a debug key.
+# All instrumentation, restart and small-screen checks above also run in keyless mode.
+if [[ "${1:-}" == --keyless ]]; then exit 0; fi
 
 # On the same virtual device, exercise the actual fixed-key update over the 0.4.2 Release.
 adb uninstall "$pkg"

@@ -57,3 +57,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 正式鍵なしのローカル検証。Kotlin 2.0.21 / Android SDK 35で本体・JVM・Android計装テストのソースをコンパイル。JUnit 4.13.2で全93件成功。インメモリのAndroid設定を使ったJVM代替実行で、統合後の旧保存APK検索、設定継承と古い承認結果の排除を含む既存・追加回帰2件成功。AAPT2のリソース処理、候補版メタデータ、D8のAPI 23向け本体コード変換を確認。
 - Gradle 8.9ではAndroid Gradle Plugin 8.7.3の解決時点で停止したため、Gradleの `testDebugUnitTest` / `lintDebug` / `assembleDebug` / `assembleDebugAndroidTest` は未完了。デバイス接続なしのためAPI 23を含む計装の実行と実機上書きは未確認。配布済みの旧版と同じ署名による上書きの検証は後続の実機検収。
 - mainとの差分はTASK許可内の20ファイル。Gradleの変更は候補版2行、workflowに変更なし。正式鍵・旧CI・配送・マージは実施せず、既存 [Draft PR #17](https://github.com/xiaqui/appdate/pull/17) で返す。PR #16の保存済みForgejo APK照合の根因調査は別TODO。
+
+### 2026-12-04 倫による鍵なしCI追加（社長承認）
+
+- PR #17の製品head `3e3259c73371bd773048fa0e76b808c369c2cc2e` から継続。ローカルGradleの依存取得失敗を解消するため、既存GitHub ActionsのJDK17/Gradle8.9/端末試験を利用する。追加許可差分は試験用 `.github/workflows/keyless-check.yml` と既存 `device-checks.sh` の鍵なしモード、および本記録のみ。旧android.yml/stable.yml、製品、正式鍵、配送設定は変更しない。
+- PR #17のbranch push限定・contents read・Secrets参照なし。unit/lint/debug本体・計装APKを一度buildし、同一runのテスト専用ArtifactをAPI23/29/34で共用する。既存の全計装・再起動・小画面試験を実行。正式署名済み旧0.4.2との上書き試験だけは鍵なしモードから除外し、実機検収と区別する。旧CI・正式署名・Release・mergeは禁止。
+- CI結果は未確定。GitHub上の該当runとheadを照合してから合否を判定する。
