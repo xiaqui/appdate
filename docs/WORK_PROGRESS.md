@@ -48,3 +48,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 独立最終再レビュー: P0 / P1 / P2 なし
 
 再レビューで追加された、通常最新版が未解析・複数APKで比較不能な場合の安全停止、通常履歴が検収版だけになった場合の保持app identity、導入済み同codeのAPK実体digest照合も回帰へ含めた。次のdelivery-only commitはこのsource headの検証済みbundleとdevice結果を再利用し、再ビルドせず0.9.5/code22 previewを配送する。PR #15はDraft/openのままとし、実機検収と明示承認までマージしない。
+
+### 2026-12-04 PR #17 再開・最終確認
+
+- 基点main `55d310030fec91fde01aabd68f5d357d517f10c6`。保存済み `ccecad616c8917f53ddc125cb5bbce3f4979f3b9` から再開し、独立レビュー対応を `2ac6e4ea26cba503ffdad960d8f750473dec9674` に保存。最新公開版は [v0.9.5](https://github.com/xiaqui/appdate/releases/tag/v0.9.5)。候補は0.9.6/code23、applicationId `jp.xiaqui.artifact.store.preview`、minSdk 23、targetSdk 35。
+- A〜Dの保存済み実装を保持。検収専用の一覧・取得・昇格表示と導入APKの専用ハッシュ取得を退役し、旧予約タグの除外、取消・旧JSONと保存台帳の読み取り、通常APKの実体digest検査は維持。現在APKの同一性による配布元統合と旧GitHub保存識別子互換を保持し、トップ一覧は表示名で整列してから20件ずつ表示する。
+- 独立レビューのP2対応。確認済みの一致先からプレリリース設定を引き継ぎ、承認までに更新された配布履歴を古い候補で置き換えない。統合時の版限定選択は通常時と同じ失効条件を使用。同順位で先に並ぶ元が確認失敗した場合も必要なSHA256SUMSの証拠を要求する。旧保存識別子は同じGitHub配布元に限定。詳細の行タップは内容で選び、21件が2ページに分かれる回帰を追加した。別担当による修正後の再レビューでも未解決P0/P1/P2なし。
+- 正式鍵なしのローカル検証。Kotlin 2.0.21 / Android SDK 35で本体・JVM・Android計装テストのソースをコンパイル。JUnit 4.13.2で全93件成功。インメモリのAndroid設定を使ったJVM代替実行で、統合後の旧保存APK検索、設定継承と古い承認結果の排除を含む既存・追加回帰2件成功。AAPT2のリソース処理、候補版メタデータ、D8のAPI 23向け本体コード変換を確認。
+- Gradle 8.9ではAndroid Gradle Plugin 8.7.3の解決時点で停止したため、Gradleの `testDebugUnitTest` / `lintDebug` / `assembleDebug` / `assembleDebugAndroidTest` は未完了。デバイス接続なしのためAPI 23を含む計装の実行と実機上書きは未確認。配布済みの旧版と同じ署名による上書きの検証は後続の実機検収。
+- mainとの差分はTASK許可内の20ファイル。Gradleの変更は候補版2行、workflowに変更なし。正式鍵・旧CI・配送・マージは実施せず、既存 [Draft PR #17](https://github.com/xiaqui/appdate/pull/17) で返す。PR #16の保存済みForgejo APK照合の根因調査は別TODO。
