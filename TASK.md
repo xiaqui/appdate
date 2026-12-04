@@ -1,6 +1,15 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：0.9.6 配布元統合・簡素化・一覧順の改善（2026-12-04、社長承認・倫設計確定）
+## 現在の状態：0.9.6 製品品質審査合格・倫の正式配送工程（2026-12-04）
+
+社長の「いいよ 続けて」「ハマらないように気をつけて続けて」により、製品実装後の配送基盤をXIKINGの実証済み構成から最小導入し、合格済みPR #17の通常Release配送まで進める。現在のWork実行対象はなし。下の製品実装指示を再実行しない。
+
+- [PR #17](https://github.com/xiaqui/appdate/pull/17) の品質合格head `3d9e16e719069e5903bbf1b54d74bbda7a56f19d`、[鍵なしCI 47300582389](https://github.com/xiaqui/appdate/actions/runs/47300582389) 成功。製品・版0.9.6/code23を変更しない。製品PRは社長の実機検収・「まじおk」までDraft/未マージ。
+- 配送基盤だけを最新mainから別PRで導入する。従来のGitHub署名Secrets・既存署名指紋・applicationId・minSdk23/targetSdk35・通常Releaseの版名形式を維持。XIKINGの信頼済みmain起動、指定SHAの鍵なしrelease build、別jobでの正式署名、通常Release公開を流用する。AppDateは公開repoのためGitHubだけ。旧正式鍵付きテストworkflowと昇格workflowを退役。基盤PRは製品PRと分けて検証・統合し、新しい指示があるまで配送を発火させない。
+- 既存通常Releaseの最新APKを1件だけ取得し、実体のpackage・署名・版を確認して新候補が増加していることを照合する。旧0.9.5/code22の署名指紋を固定維持。正式鍵なしの署名隔離テストにダミー鍵を利用可。新規Secrets・Environment・変数・台帳・履歴監査・会社経路・手動承認項目は追加しない。旧Release・タグ・端末データは保持。
+- 基盤検証・統合後、合格済みhead宛てに `.github/release/request.json` を発行。通常ReleaseにSHA256SUMSとAPKを公開し、実機の上書き・登録・PAT・保存APK・重複統合は社長が確認する。マージ後の再ビルド・再署名・昇格なし。PR #16は別件。
+
+## 完了済みの製品実装記録（再実行禁止）：0.9.6 配布元統合・簡素化・一覧順の改善（2026-12-04、社長承認・倫設計確定）
 
 repo: xiaqui/appdate
 
