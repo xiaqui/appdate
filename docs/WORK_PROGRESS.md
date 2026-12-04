@@ -63,3 +63,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - PR #17の製品head `3e3259c73371bd773048fa0e76b808c369c2cc2e` から継続。ローカルGradleの依存取得失敗を解消するため、既存GitHub ActionsのJDK17/Gradle8.9/端末試験を利用する。追加許可差分は試験用 `.github/workflows/keyless-check.yml` と既存 `device-checks.sh` の鍵なしモード、および本記録のみ。旧android.yml/stable.yml、製品、正式鍵、配送設定は変更しない。
 - PR #17のbranch push限定・contents read・Secrets参照なし。unit/lint/debug本体・計装APKを一度buildし、同一runのテスト専用ArtifactをAPI23/29/34で共用する。既存の全計装・再起動・小画面試験を実行。正式署名済み旧0.4.2との上書き試験だけは鍵なしモードから除外し、実機検収と区別する。旧CI・正式署名・Release・mergeは禁止。
 - CI結果は未確定。GitHub上の該当runとheadを照合してから合否を判定する。
+
+### 2026-12-04 鍵なしCI初回結果・UI回帰試験の期待値修正
+
+- [run 47299266364](https://github.com/xiaqui/appdate/actions/runs/47299266364)、head `074e8db955748054cc024fa1fd53440461476e9d`。verify成功（Gradle unit/lint/本体・計装APK組立、Android Debug署名、0.9.6/code23、applicationId/minSdk23確認）。API23/29/34はすべて56件中2件失敗。
+- 3 APIで同じ2件：`PostPhaseTest.sortsDisplayNamesBeforeSplittingPages` は表示名順自体が一致しているが、期待値が既存の「 · Android 要確認」表示を欠いていた。`sevenRowsAndDetails` は同じ接尾表示を考慮せず対象行を特定できなかった。UIの既存表示は正しい。両試験の期待値と対象行を実際の既存タイトルに揃え、順序・20件/21件・詳細表示の検証を保持する。製品コード・workflowは変更しない。
+- 修正後の鍵なしCIを再実行する。再試験の合格までは品質・配送承認保留。旧CI、正式鍵、Release、mergeは未実施。

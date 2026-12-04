@@ -222,7 +222,7 @@ class PostPhaseTest {
                 decor.draw(android.graphics.Canvas(bitmap))
                 File(context.filesDir,"seven-rows.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
                 bitmap.recycle()
-                rows.single { it.contentDescription.startsWith("アプリ 2、") }.performClick()
+                rows.single { it.contentDescription.startsWith("アプリ 2 · Android 要確認、") }.performClick()
                 assertTrue(all(decor).filterIsInstance<TextView>().any { it.text.contains("fixture details") })
             }
         } finally {
@@ -252,10 +252,10 @@ class PostPhaseTest {
                     fun titles() = all(activity.window.decorView).filter { it.isClickable }.mapNotNull {
                         it.contentDescription?.toString()?.substringBefore('、')?.takeIf { name -> name.startsWith("Fixture ") }
                     }
-                    assertEquals((1..20).map { "Fixture " + it.toString().padStart(2, '0') }, titles())
+                    assertEquals((1..20).map { "Fixture " + it.toString().padStart(2, '0') + " · Android 要確認" }, titles())
                     all(activity.window.decorView).filterIsInstance<android.widget.Button>()
                         .single { it.text == "次の20件" }.performClick()
-                    assertEquals(listOf("Fixture 21"), titles())
+                    assertEquals(listOf("Fixture 21 · Android 要確認"), titles())
                 }
             } finally { inst.runOnMainSync { activity.finish() } }
             assertEquals(repos, catalog.names().filter { it in repos })
