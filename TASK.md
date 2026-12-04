@@ -1,6 +1,16 @@
 # TASK — AppDate 統合の次工程
 
-## 現在の状態：0.9.6 製品品質審査合格・倫の正式配送工程（2026-12-04）
+## 現在の状態：0.9.6 実機検収・配送・マージ完了（2026-12-04）
+
+現在のWork実行対象はなし。下の記録を再実行しない。
+
+- 製品 [PR #17](https://github.com/xiaqui/appdate/pull/17)：品質審査済みhead `3d9e16e719069e5903bbf1b54d74bbda7a56f19d`、鍵なしCI [47300582389](https://github.com/xiaqui/appdate/actions/runs/47300582389) 合格。
+- 配送基盤 [PR #18](https://github.com/xiaqui/appdate/pull/18)：GitHub通常Releaseへの最小構成を先行統合。新しい署名設定なし。署名付き自動テスト・旧昇格経路を退役。
+- [v0.9.6](https://github.com/xiaqui/appdate/releases/tag/v0.9.6)（code23）を [配送run 47312752308](https://github.com/xiaqui/appdate/actions/runs/47312752308) で公開。既存正式署名を維持。APK SHA-256 `7a151a733ba3ebdbe18743d0c9ce2a9bfbcc45a87ace3a2006584d9768f3f3c9`。
+- 社長の実機報告：旧署名履歴による保留解消、既存重複の自動統合、保存履歴維持、表示順OK、通常動作異常なし。「まじおk」で承認。
+- 製品merge `42b4c838e248f155fd5145da36337bd29ba19d22`。公開済みAPKと配送指示は変更しない。merge後の再ビルド・再署名・再公開・昇格なし。PR #16は別件として保持。
+
+## 完了済みの配送基盤導入記録（再実行禁止）
 
 社長の「いいよ 続けて」「ハマらないように気をつけて続けて」により、製品実装後の配送基盤をXIKINGの実証済み構成から最小導入し、合格済みPR #17の通常Release配送まで進める。現在のWork実行対象はなし。下の製品実装指示を再実行しない。
 
