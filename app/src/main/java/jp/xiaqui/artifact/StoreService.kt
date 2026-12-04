@@ -56,9 +56,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     private fun failedSourceProofs(r: Registration, origin: DistributionSource, asset: ReleaseApk): List<ReleaseBinding> {
         val digest = asset.digest ?: return emptyList()
         if (r.sources.isEmpty() || r.visible.firstOrNull()?.assets?.contains(asset) != true) return emptyList()
-        return catalog.sources(r).mapNotNull { candidate ->
+        val ranked = catalog.sources(r).sortedBy { it.priority }
+        val preferred = ranked.takeWhile { it.key != origin.key }.map { it.key }.toSet()
+        return ranked.mapNotNull { candidate ->
             if (!candidate.approved || candidate.key == origin.key || candidate.error.isEmpty() ||
-                candidate.priority >= origin.priority && candidate.key != r.sourceChoice?.sourceKey) return@mapNotNull null
+                candidate.key !in preferred && candidate.key != r.sourceChoice?.sourceKey) return@mapNotNull null
             val expected = candidate.history.normalReleases().firstOrNull { r.previews || !it.preview }?.assets?.singleOrNull()
                 ?: return@mapNotNull null
             val prior = binding(candidate, expected)

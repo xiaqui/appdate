@@ -26,7 +26,6 @@ internal class SavedShelf(private val context: Context) {
 
     private fun candidates(repo: String, asset: ReleaseApk, binding: ReleaseBinding? = null): List<File> {
         val oldKey = asset.legacyIdentity()
-        val legacyGitHub = asset.sourceKey == "github" || asset.sourceKey.startsWith("github|")
         val convertedGitHub = asset.sourceKey.startsWith("github|https://github.com|") && catalog.get(repo)?.let { registration ->
             catalog.sources(registration).any { it.provider == PROVIDER_GITHUB && it.key == asset.sourceKey && it.repository == repo }
         } == true
@@ -34,6 +33,7 @@ internal class SavedShelf(private val context: Context) {
             val r = record(file) ?: return@filter false
             val origin = r.optString("repo")
             val key = r.optString("asset")
+            val legacyGitHub = '/' in origin && (asset.sourceKey == "github" || convertedGitHub)
             file.isFile && ((catalog.canonical(origin) == repo &&
                 (key == asset.identity() || legacyGitHub && key == oldKey ||
                     convertedGitHub && '/' in origin && key == "github:$oldKey")) ||

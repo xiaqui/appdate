@@ -15,6 +15,37 @@ class ReleaseIntegrityFlowTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val filename = "Forge-Mobile-v0.7.0.apk"
 
+    @Test fun fallbackStillRequiresProofFromEarlierSourceWithEqualPriority() {
+        val catalog = Catalog(context)
+        val repo = "checksum-fixture/equal-priority"
+        val apks = File(context.applicationInfo.sourceDir)
+        val info = Installation.describe(context, apks)
+        fun source(provider: String, server: String, id: Long, error: String): DistributionSource {
+            val key = sourceIdentity(provider, server, id).key
+            val asset = ReleaseApk(id, "app.apk", apks.length(), sha256File(apks), sourceKey = key, releaseId = id)
+            return DistributionSource(key, provider, server, id, repo, 0, error = error,
+                history = listOf(StoreRelease(id, "v1", "2026", false, listOf(asset), sourceKey = key)),
+                inspected = mapOf(asset.identity() to info))
+        }
+        val first = source(PROVIDER_GITHUB, "https://github.com", 821, "HTTP 503")
+        val fallback = source(PROVIDER_FORGEJO, "https://forge.example", 822, "")
+        val service = StoreService(context, catalog)
+        val key = service.integrity.sourceKey(first)
+        val row = catalog.register(null, repo, true, 821)
+        try {
+            val release = fallback.history.single()
+            val asset = release.assets.single()
+            catalog.update(row) { it.copy(sources = listOf(first, fallback), history = listOf(release),
+                inspected = fallback.inspected) }
+            service.integrity.setRequired(key, true)
+            val current = requireNotNull(catalog.get(repo))
+            assertThrows(ChecksumFailure::class.java) { service.saved(current, asset) }
+        } finally {
+            service.integrity.setRequired(key, false)
+            catalog.remove(repo)
+        }
+    }
+
     @Test fun forgejoChecksumProofSurvivesRestartAndBlocksAlteredSavedBytes() {
         val apk = File(context.applicationInfo.sourceDir)
         val info = Installation.describe(context, apk)

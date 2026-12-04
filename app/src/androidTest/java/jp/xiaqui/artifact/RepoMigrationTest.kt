@@ -171,6 +171,38 @@ class RepoMigrationTest {
         }
     }
 
+    @Test fun newlyApprovedSourceUsesMatchingPreviewSettingAndKeepsNewerRefresh() {
+        reset()
+        try {
+            val catalog = Catalog(context)
+            val info = ApkInfo("merge.fixture", "Fixture", "1", 1, "signer")
+            val github = catalog.register(null, old, false, 42)
+            val asset = ReleaseApk(1, "app.apk", 4, null)
+            val formal = StoreRelease(1, "v1", "2026", false, listOf(asset))
+            catalog.update(github) { it.copy(history = listOf(formal), checked = 1,
+                inspected = mapOf(asset.identity() to info)) }
+            val server = "https://forge.example"
+            val key = sourceIdentity(PROVIDER_FORGEJO, server, 7).key
+            val stable = asset.copy(sourceKey = key)
+            val preview = stable.copy(id = 2)
+            val stableRelease = formal.copy(assets = listOf(stable), sourceKey = key)
+            val previewRelease = stableRelease.copy(id = 2, tag = "preview", preview = true, assets = listOf(preview))
+            val discovered = DistributionSource(key, PROVIDER_FORGEJO, server, 7, "fixture/company", 0,
+                checked = 10, history = listOf(previewRelease, stableRelease),
+                inspected = mapOf(preview.identity() to info.copy(code = 2)))
+            val separate = catalog.addSource(catalog.get(old), discovered, info)
+            assertNotEquals(old, separate.repo)
+            assertFalse(separate.previews)
+            val refreshed = discovered.copy(checked = 20, inspected = discovered.inspected + (stable.identity() to info))
+            catalog.replaceSourceState(separate, refreshed)
+            val reapproved = catalog.addSource(catalog.get(separate.repo), discovered.copy(authKey = "new-ref"), info)
+            assertEquals(refreshed.copy(authKey = "new-ref"), reapproved.sources.single())
+            catalog.convergeSources()
+            assertEquals(listOf(old), catalog.names())
+            assertEquals(old, catalog.canonical(separate.repo))
+        } finally { reset() }
+    }
+
     @Test fun unreadableOldKeyDoesNotDeleteCiphertextOrRegistration() {
         reset(); val c=Catalog(context); val r=populated(c); val v=StoredAuth(context)
         v.use(old,"fixture")

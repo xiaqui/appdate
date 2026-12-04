@@ -208,6 +208,14 @@ internal class Catalog(context: Context) {
     fun findSource(key: String): Registration? = names().mapNotNull(::get)
         .firstOrNull { registration -> sources(registration).any { it.key == key } }
 
+    private fun retainChoice(choice: SourceChoice, rows: List<DistributionSource>, candidates: List<SourceCandidate>): Boolean {
+        val chosen = candidates.firstOrNull { it.source.key == choice.sourceKey }
+        return rows.any { it.approved && it.key == choice.sourceKey } &&
+            candidates.none { it.info.code > choice.versionCode } &&
+            (chosen == null || (chosen.info.code == choice.versionCode &&
+                chosen.asset.digest?.equals(choice.digest, true) != false))
+    }
+
     private fun aggregate(current: Registration, rows: List<DistributionSource>, choice: SourceChoice?): Registration {
         val resolved = resolveSources(rows, current.previews, choice)
         val selected = resolved.selected
@@ -224,14 +232,7 @@ internal class Catalog(context: Context) {
             inspected = selected?.source?.inspected ?: current.inspected,
             fetched = rows.maxOfOrNull { it.fetched } ?: current.fetched,
             checked = rows.maxOfOrNull { it.checked } ?: current.checked,
-            error = error, sourceChoice = choice?.takeIf { saved ->
-                val candidates = sourceCandidates(rows, current.previews)
-                val chosen = candidates.firstOrNull { it.source.key == saved.sourceKey }
-                rows.any { it.approved && it.key == saved.sourceKey } &&
-                    candidates.none { it.info.code > saved.versionCode } &&
-                    (chosen == null || (chosen.info.code == saved.versionCode &&
-                        chosen.asset.digest?.equals(saved.digest, true) != false))
-            },
+            error = error, sourceChoice = choice?.takeIf { retainChoice(it, rows, sourceCandidates(rows, current.previews)) },
             sourceNotice = resolved.notice, sourceSelectionCurrent = selected != null,
             appIdentity = current.appIdentity ?: knownAppIdentity(rows.flatMap { it.inspected.values })
         )
@@ -251,7 +252,8 @@ internal class Catalog(context: Context) {
         if (existing != null && get(existing.repo)?.revision != existing.revision)
             throw ImportFailure("統合先が変更されました。候補を再取得してください。")
         val owner = findSource(source.key)
-        val target = owner ?: findApp(app.pkg, app.signer)?.takeIf {
+        val matching = if (owner == null) findApp(app.pkg, app.signer) else null
+        val target = owner ?: matching?.takeIf {
             currentSourceIdentity(listOf(source), it.previews) == identity
         }
         if (target != null) {
@@ -260,7 +262,11 @@ internal class Catalog(context: Context) {
             if (prior != null && currentSourceIdentity(rows.filter { it.key != source.key }, target.previews)
                     ?.let { it != identity } == true)
                 throw ImportFailure("確認したAPKが既存登録と一致しないため、配布元の設定を保持しました。")
-            val replacement = prior?.let { withHistory(source.copy(priority = it.priority), it) } ?: source
+            val replacement = when {
+                prior == null -> source
+                prior.checked > source.checked -> prior.copy(authKey = source.authKey, approved = source.approved)
+                else -> withHistory(source.copy(priority = prior.priority), prior)
+            }
             val updatedRows = if (prior == null) rows + replacement else rows.map { if (it.key == source.key) replacement else it }
             val updated = aggregate(target, updatedRows, target.sourceChoice)
             if (!prefs.edit().putString(target.repo, CatalogCodec.encode(updated)).commit())
@@ -272,7 +278,7 @@ internal class Catalog(context: Context) {
         val preferred = appKey(app.pkg + "\u0000" + app.signer)
         val key = if (canonical(preferred) == preferred && get(preferred) == null) preferred else appKey(source.key)
         if (canonical(key) != key || get(key) != null) throw ImportFailure("既存の配布元登録を保持しました。更新確認をやり直してください。")
-        val baseline = Registration(key, previews, UUID.randomUUID().toString(),
+        val baseline = Registration(key, matching?.previews ?: previews, UUID.randomUUID().toString(),
             fetched = source.fetched, error = source.error, history = source.history,
             inspected = source.inspected, checked = source.checked, sources = listOf(source),
             appIdentity = identity)
@@ -308,10 +314,9 @@ internal class Catalog(context: Context) {
             }
             if (conflict) continue
             val ordered = rows.values.sortedBy { it.priority }
+            val candidates = sourceCandidates(ordered, github.previews)
             val choices = listOfNotNull(github.sourceChoice, company.sourceChoice).distinct().filter { choice ->
-                val candidates = sourceCandidates(ordered, github.previews)
-                candidates.none { it.info.code > choice.versionCode } && candidates.any { it.source.key == choice.sourceKey &&
-                    it.info.code == choice.versionCode && it.asset.digest.equals(choice.digest, true) }
+                retainChoice(choice, ordered, candidates)
             }
             if (choices.size > 1) continue
             val united = aggregate(github, ordered, choices.singleOrNull()).copy(appIdentity = identity)
