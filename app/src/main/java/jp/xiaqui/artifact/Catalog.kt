@@ -42,7 +42,6 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val appIdentity: AppIdentity? = null) {
     val link get() = ReleaseLink(repo, null, null, true)
     val visible get() = history.normalReleases().filter { previews || !it.preview }
-    val acceptances get() = history.acceptanceReleases()
 }
 internal fun ReleaseApk.legacyIdentity() = "$id:$size:${digest.orEmpty()}:$updated"
 internal fun ReleaseApk.identity() = "${sourceKey.ifBlank { "github" }}:${legacyIdentity()}"
@@ -186,10 +185,12 @@ internal class Catalog(context: Context) {
         val key = sourceIdentity(PROVIDER_GITHUB, "https://github.com", r.githubId).key
         val history = r.history.map { release -> release.copy(sourceKey = key,
             assets = release.assets.map { it.copy(sourceKey = key) }) }
-        val inspected = mutableMapOf<String, ApkInfo>()
-        r.history.flatMap { it.assets }.forEach { old ->
-            val info = r.inspected[old.identity()] ?: r.inspected[old.legacyIdentity()]
-            if (info != null) inspected[old.copy(sourceKey = key).identity()] = info
+        val inspected = r.inspected.mapKeys { (identity, _) ->
+            when {
+                identity.startsWith("github:") -> "$key:${identity.removePrefix("github:")}"
+                identity.substringBefore(':').toLongOrNull() != null -> "$key:$identity"
+                else -> identity
+            }
         }
         return DistributionSource(key, PROVIDER_GITHUB, "https://github.com", r.githubId, r.repo, 100,
             fetched = r.fetched, checked = r.checked, error = r.error, history = history, inspected = inspected)
@@ -197,8 +198,11 @@ internal class Catalog(context: Context) {
 
     fun sources(r: Registration): List<DistributionSource> = if (r.sources.isNotEmpty()) r.sources else listOf(legacySource(r))
 
-    fun findApp(pkg: String, signer: String): Registration? = names().mapNotNull(::get).firstOrNull { registration ->
-        sources(registration).flatMap { it.inspected.values }.any { it.pkg == pkg && it.signer.isNotBlank() && it.signer == signer }
+    fun findApp(pkg: String, signer: String): Registration? = synchronized(lock) {
+        val identity = AppIdentity(pkg, signer)
+        val matches = names().mapNotNull(::get).filter { currentSourceIdentity(sources(it), it.previews) == identity }
+        if (matches.size > 1) throw ImportFailure("同じアプリの登録が複数あり、統合先を特定できません。")
+        matches.singleOrNull()
     }
 
     fun findSource(key: String): Registration? = names().mapNotNull(::get)
@@ -233,42 +237,92 @@ internal class Catalog(context: Context) {
         )
     }
 
+    private fun withHistory(latest: DistributionSource, prior: DistributionSource): DistributionSource {
+        val history = retainRemovedAcceptance(latest.history, prior.history)
+        val present = history.map { it.id }.toSet()
+        return latest.copy(history = history + prior.history.filter { it.id !in present }.map { it.copy(current = false) },
+            inspected = prior.inspected + latest.inspected)
+    }
+
     fun addSource(existing: Registration?, source: DistributionSource, app: ApkInfo, previews: Boolean = true): Registration = synchronized(lock) {
         requireIdle()
-        if (app.signer.isBlank()) throw ImportFailure("APKの署名を確認できない配布元は統合できません。")
-        val target = existing ?: findApp(app.pkg, app.signer)
+        val identity = AppIdentity(app.pkg, app.signer)
+        if (identity.pkg.isBlank() || identity.signer.isBlank()) throw ImportFailure("APKの同一性を確認できません。")
+        if (existing != null && get(existing.repo)?.revision != existing.revision)
+            throw ImportFailure("統合先が変更されました。候補を再取得してください。")
+        val owner = findSource(source.key)
+        val target = owner ?: findApp(app.pkg, app.signer)?.takeIf {
+            currentSourceIdentity(listOf(source), it.previews) == identity
+        }
         if (target != null) {
-            val current = get(target.repo) ?: throw ImportFailure("統合先が変更されました。候補を再取得してください。")
-            val rows = sources(current)
-            val knownApps = rows.flatMap { it.inspected.values }
-            if (knownApps.none { it.pkg == app.pkg && it.signer.isNotBlank() && it.signer == app.signer })
-                throw ImportFailure("統合先のアプリ同一性が変わりました。候補を再取得してください。")
-            if (rows.flatMap { it.inspected.values }.any { it.pkg == app.pkg && it.signer.isNotBlank() && it.signer != app.signer })
-                throw ImportFailure("同じpackageNameの署名が一致しないため統合を保留しました。")
+            val rows = sources(target)
             val prior = rows.firstOrNull { it.key == source.key }
-            val replacement = prior?.let { source.copy(priority = it.priority, approved = it.approved) } ?: source
+            if (prior != null && currentSourceIdentity(rows.filter { it.key != source.key }, target.previews)
+                    ?.let { it != identity } == true)
+                throw ImportFailure("確認したAPKが既存登録と一致しないため、配布元の設定を保持しました。")
+            val replacement = prior?.let { withHistory(source.copy(priority = it.priority), it) } ?: source
             val updatedRows = if (prior == null) rows + replacement else rows.map { if (it.key == source.key) replacement else it }
-            val baseline = rows.filter { it.approved }.minByOrNull { it.priority }
-            val baselineState = current.copy(
-                history = current.history.ifEmpty { baseline?.history.orEmpty() },
-                inspected = current.inspected.ifEmpty { baseline?.inspected.orEmpty() })
-            val updated = aggregate(baselineState, updatedRows, null)
-            if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())
+            val updated = aggregate(target, updatedRows, target.sourceChoice)
+            if (!prefs.edit().putString(target.repo, CatalogCodec.encode(updated)).commit())
                 throw ImportFailure("配布元を保存できません。既存登録は保持しています。")
             return@synchronized updated
         }
-        val key = "app-" + MessageDigest.getInstance("SHA-256")
-            .digest((app.pkg + "\u0000" + app.signer).toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-        val prior = get(key)
-        if (prior != null) return@synchronized prior
+        fun appKey(identity: String) = "app-" + MessageDigest.getInstance("SHA-256")
+            .digest(identity.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        val preferred = appKey(app.pkg + "\u0000" + app.signer)
+        val key = if (canonical(preferred) == preferred && get(preferred) == null) preferred else appKey(source.key)
+        if (canonical(key) != key || get(key) != null) throw ImportFailure("既存の配布元登録を保持しました。更新確認をやり直してください。")
         val baseline = Registration(key, previews, UUID.randomUUID().toString(),
             fetched = source.fetched, error = source.error, history = source.history,
             inspected = source.inspected, checked = source.checked, sources = listOf(source),
-            appIdentity = knownAppIdentity(source.inspected.values))
+            appIdentity = identity)
         val created = aggregate(baseline, listOf(source), null)
         if (!prefs.edit().putString(key, CatalogCodec.encode(created)).commit())
             throw ImportFailure("Forgejoアプリ登録を保存できません。")
         created
+    }
+
+    /** Run between checks. Each pair, its aliases and its old key change in one store-v1 commit. */
+    fun convergeSources() = synchronized(lock) {
+        if (pendingAuth() != null) return@synchronized
+        val groups = names().mapNotNull(::get).groupBy { currentSourceIdentity(sources(it), it.previews) }
+        for ((identity, matches) in groups) {
+            if (identity == null || matches.size != 2) continue
+            val github = matches.singleOrNull { '/' in it.repo && sources(it).any { s -> s.approved && s.provider == PROVIDER_GITHUB } } ?: continue
+            val company = matches.singleOrNull { it.repo.startsWith("app-") && '/' !in it.repo &&
+                sources(it).any { s -> s.approved && s.provider == PROVIDER_FORGEJO } } ?: continue
+            if (github.previews != company.previews) continue
+            val rows = sources(github).associateByTo(linkedMapOf()) { it.key }
+            var conflict = false
+            for (source in sources(company)) {
+                val prior = rows[source.key]
+                if (prior == null) rows[source.key] = source
+                else if (prior.authKey != source.authKey || prior.approved != source.approved ||
+                    prior.provider != source.provider || prior.server != source.server || prior.repositoryId != source.repositoryId) {
+                    conflict = true
+                    break
+                } else {
+                    val newer = if (source.checked > prior.checked) withHistory(source, prior) else withHistory(prior, source)
+                    rows[source.key] = newer.copy(priority = prior.priority)
+                }
+            }
+            if (conflict) continue
+            val ordered = rows.values.sortedBy { it.priority }
+            val choices = listOfNotNull(github.sourceChoice, company.sourceChoice).distinct().filter { choice ->
+                val candidates = sourceCandidates(ordered, github.previews)
+                candidates.none { it.info.code > choice.versionCode } && candidates.any { it.source.key == choice.sourceKey &&
+                    it.info.code == choice.versionCode && it.asset.digest.equals(choice.digest, true) }
+            }
+            if (choices.size > 1) continue
+            val united = aggregate(github, ordered, choices.singleOrNull()).copy(appIdentity = identity)
+            val aliases = JSONObject(prefs.getString("@aliases", "{}")!!)
+            aliases.keys().asSequence().toList().filter { aliases.getString(it) == company.repo }
+                .forEach { aliases.put(it, github.repo) }
+            aliases.put(company.repo, github.repo)
+            if (!prefs.edit().putString(github.repo, CatalogCodec.encode(united)).remove(company.repo)
+                    .putString("@aliases", aliases.toString()).commit())
+                throw ImportFailure("配布元の統合を保存できません。")
+        }
     }
 
     fun replaceSourceState(r: Registration, source: DistributionSource): Registration = synchronized(lock) {

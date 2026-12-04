@@ -24,25 +24,38 @@ internal class SavedShelf(private val context: Context) {
         }
     }
 
-    private fun candidates(repo: String, asset: ReleaseApk, binding: ReleaseBinding? = null) = dir.listFiles().orEmpty().filter { file ->
-        val r = record(file)
-        val key = r?.optString("asset")
-        // Before multi-source support the ledger key had no source namespace, but did include updated.
-        // Keep accepting it so repo rename history and already-downloaded APKs survive lazy migration.
+    private fun candidates(repo: String, asset: ReleaseApk, binding: ReleaseBinding? = null): List<File> {
         val oldKey = asset.legacyIdentity()
         val legacyGitHub = asset.sourceKey == "github" || asset.sourceKey.startsWith("github|")
-        file.isFile && r != null && ((catalog.canonical(r.optString("repo")) == repo &&
-            (key == asset.identity() || legacyGitHub && key == oldKey)) || binding != null && bindings(r).any { sameAsset(it, binding) })
+        val convertedGitHub = asset.sourceKey.startsWith("github|https://github.com|") && catalog.get(repo)?.let { registration ->
+            catalog.sources(registration).any { it.provider == PROVIDER_GITHUB && it.key == asset.sourceKey && it.repository == repo }
+        } == true
+        return dir.listFiles().orEmpty().filter { file ->
+            val r = record(file) ?: return@filter false
+            val origin = r.optString("repo")
+            val key = r.optString("asset")
+            file.isFile && ((catalog.canonical(origin) == repo &&
+                (key == asset.identity() || legacyGitHub && key == oldKey ||
+                    convertedGitHub && '/' in origin && key == "github:$oldKey")) ||
+                binding != null && bindings(r).any { sameAsset(it, binding) })
+        }
     }
 
     fun candidate(repo: String, asset: ReleaseApk) = candidates(repo, asset).firstOrNull()
 
     private fun sameAsset(a: ReleaseBinding, b: ReleaseBinding) = integrity.sameSource(a.source,b.source) &&
-        a.releaseId == b.releaseId && a.assetId == b.assetId && a.name == b.name && a.list == b.list
+        a.releaseId == b.releaseId && a.assetId == b.assetId && a.name == b.name && a.list == b.list &&
+        a.acceptance == b.acceptance
 
     private fun bindings(record: JSONObject): List<ReleaseBinding> {
         val values = record.optJSONArray("bindings") ?: return emptyList()
         return (0 until values.length()).map { ReleaseBinding.read(values.getJSONObject(it)) }
+    }
+
+    private fun normalOrigin(record: JSONObject): Boolean {
+        val proofs = bindings(record)
+        if (proofs.isNotEmpty()) return proofs.any { it.acceptance == null }
+        return !record.has("acceptancePr") && !record.optString("tag").startsWith(ACCEPTANCE_TAG_PREFIX)
     }
 
     private fun legacyNeedsProof(record: JSONObject): Boolean {
@@ -107,7 +120,7 @@ internal class SavedShelf(private val context: Context) {
         if (digest.isNullOrBlank()) return@synchronized null
         dir.listFiles().orEmpty().firstOrNull { file ->
             val r = record(file) ?: return@firstOrNull false
-            file.isFile && r.optString("package") == info.pkg && r.optString("signer") == info.signer &&
+            file.isFile && normalOrigin(r) && r.optString("package") == info.pkg && r.optString("signer") == info.signer &&
                 r.optLong("versionCode") == info.code && r.optString("sha256").equals(digest, true) &&
                 runCatching { authorizedHash(file, r).equals(digest, true) }.getOrDefault(false)
         }
@@ -137,7 +150,6 @@ internal class SavedShelf(private val context: Context) {
             .put("label",info.label).put("automatic",automatic).put("pending",automatic)
             .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
             .put("sha256",sha).put("signer",info.signer).put("savedAt",System.currentTimeMillis())
-        asset?.acceptance?.let { r.put("acceptancePr", it.pullRequest).put("acceptanceSource", it.sourceSha) }
         writeBindings(r, bindings)
         ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit=false) { file ->
             if (!ledger.edit().putString(file.name,r.toString()).commit())
@@ -217,7 +229,6 @@ internal class SavedShelf(private val context: Context) {
             if (r?.has("repo") == true) append(" · " + catalog.canonical(r.optString("repo")) + " " + r.optString("tag"))
             append("\n保存 " + StoreTime.local(r?.optLong("savedAt",file.lastModified()) ?: file.lastModified()))
             if (r?.has("package") == true) append("\n" + r.optString("package") + " " + r.optString("versionName") + " (" + r.optLong("versionCode") + ")")
-            if (r?.has("acceptancePr") == true) append("\n検収版 · PR #" + r.optLong("acceptancePr") + " · source " + r.optString("acceptanceSource").take(12) + "…")
             if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち（保護）" else "・安全な旧世代のみ整理対象")
             if (r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
             if (!file.isFile) append("\n実体が見つかりません。履歴を保持しています。")

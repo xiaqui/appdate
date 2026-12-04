@@ -68,6 +68,25 @@ class StoreTest {
         val legacy = org.json.JSONObject(CatalogCodec.encode(r)).apply { remove("checked") }
         assertEquals(0L,CatalogCodec.decode(legacy.toString()).checked)
     }
+    @Test fun displaySortUsesBareJapaneseNamesBeforePagingAndBreaksTiesByKey() {
+        val asset = ReleaseApk(1, "app.apk", 2, null)
+        val release = StoreRelease(1, "tag", "2026", false, listOf(asset))
+        fun row(key: String, label: String, min: Int = 23) =
+            Registration(key, true, "rev", history = listOf(release),
+                inspected = mapOf(asset.identity() to apk.copy(label = label, sdk = ApkSdk(min, 35))))
+        val first = row("z/first", "あ")
+        val fillers = (1..21).map { row("b/$it", "か%02d".format(java.util.Locale.ROOT, it)) }
+        val last = row("a/last", "わ")
+        val display = displayOrder(listOf(last) + fillers.reversed() + first)
+        assertEquals(first.repo, display.first().repo)
+        assertEquals(fillers[18], display.take(20).last())
+        assertEquals(last, display.last())
+        val tied = listOf(row("z/pkg", "CafÉ", 23), row("a/pkg", "cafe\u0301", 33))
+        assertEquals(listOf("a/pkg", "z/pkg"), displayOrder(tied).map { it.repo })
+        val unknown = Registration("b/fallback", true, "rev")
+        assertEquals(unknown, displayOrder(listOf(row("a/known", "Zebra"), unknown)).first())
+    }
+
     @Test fun versionCodeAndSignerDetermineStatus() {
         assertEquals("更新候補", compareInstalled(apk, apk.copy(version="v100",code=1),true))
         assertEquals("同一版", compareInstalled(apk,apk,true))
