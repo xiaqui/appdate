@@ -37,7 +37,7 @@ internal class SavedShelf(private val context: Context) {
             file.isFile && ((catalog.canonical(origin) == repo &&
                 (key == asset.identity() || legacyGitHub && key == oldKey ||
                     convertedGitHub && '/' in origin && key == "github:$oldKey")) ||
-                binding != null && bindings(r).any { sameAsset(it, binding) })
+                binding != null && bindings(r).any { sameAsset(it, binding) }) && normalOrigin(r)
         }
     }
 
@@ -120,8 +120,8 @@ internal class SavedShelf(private val context: Context) {
         if (digest.isNullOrBlank()) return@synchronized null
         dir.listFiles().orEmpty().firstOrNull { file ->
             val r = record(file) ?: return@firstOrNull false
-            file.isFile && normalOrigin(r) && r.optString("package") == info.pkg && r.optString("signer") == info.signer &&
-                r.optLong("versionCode") == info.code && r.optString("sha256").equals(digest, true) &&
+            file.isFile && r.optString("package") == info.pkg && r.optString("signer") == info.signer &&
+                r.optLong("versionCode") == info.code && r.optString("sha256").equals(digest, true) && normalOrigin(r) &&
                 runCatching { authorizedHash(file, r).equals(digest, true) }.getOrDefault(false)
         }
     }

@@ -523,7 +523,14 @@ class StoreActivity : Activity() {
                     } else {
                         val name = repoName(field.text.toString())
                         dialog.dismiss()
-                        work("登録を保存中…", { RepoMigration(this, catalog, vault).register(name, previews) }) { updated ->
+                        work("登録を保存・初回確認中…", {
+                            synchronized(updateCheckLock) {
+                                val added = RepoMigration(this, catalog, vault).register(name, previews)
+                                service.refresh(added)
+                                catalog.convergeSources()
+                                added
+                            }
+                        }) { updated ->
                             selected = updated.repo; releaseId = null; render()
                         }
                     }
@@ -678,7 +685,7 @@ class StoreActivity : Activity() {
         synchronized(updateCheckLock) {
             for (r in rows) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                service.refresh(r)
+                if (catalog.get(r.repo)?.revision == r.revision) service.refresh(r)
             }
             catalog.convergeSources()
         }
