@@ -61,13 +61,13 @@ class RepoImportTest {
             it.getRequestProperty("Authorization") == "Bearer fixture" && !it.instanceFollowRedirects })
     }
 
-    @Test fun repoAndReleaseRequestsShareCooldownOnlyForTheSameCredential() {
+    @Test fun primaryCooldownIsScopedToTheCredentialAcrossEndpoints() {
         var now = 0L
         val limits = GitHubRateLimits { now }
         var requests = 0
         val list = GitHubRepos(limits) { url ->
             requests++
-            Reply(url, 429, "", mapOf("Retry-After" to "2"))
+            Reply(url, 403, "", mapOf("X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to "2"))
         }
         val releases = GitHubApkReleases(limits) { url ->
             requests++
@@ -81,6 +81,24 @@ class RepoImportTest {
         now = 2_000
         assertFalse(releases.page("first", repo, 1).found)
         assertEquals(3, requests)
+    }
+
+    @Test fun secondaryCooldownBlocksOtherCredentialsUntilRetryAfter() {
+        var now = 0L
+        val limits = GitHubRateLimits { now }
+        var requests = 0
+        val list = GitHubRepos(limits) { url ->
+            requests++
+            Reply(url, 429, "", mapOf("Retry-After" to "2"))
+        }
+        val releases = GitHubApkReleases(limits) { url -> requests++; Reply(url, 200, "[]") }
+        val repo = RemoteRepo(1, "owner/repo")
+        assertThrows(GitHubRateLimitFailure::class.java) { list.page("first", 1) }
+        assertThrows(GitHubRateLimitFailure::class.java) { releases.page("second", repo, 1) }
+        assertEquals(1, requests)
+        now = 2_000
+        assertFalse(releases.page("second", repo, 1).found)
+        assertEquals(2, requests)
     }
 
     @Test fun releaseFailureIsDeferredWhileOtherReposContinueAndExistingIsNeverFiltered() {
