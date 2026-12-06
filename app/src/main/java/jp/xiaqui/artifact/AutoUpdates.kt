@@ -244,7 +244,7 @@ internal object AutoUpdates {
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
                 if(!manual) {
                     val inspectApks=automaticInspectionAllowed(settings.downloadEnabled,networkState(context))
-                    service.refresh(initial, inspectApks, checked = checked) {
+                    service.refresh(initial, inspectApks, checked = checked, startup = trigger == AutoTrigger.STARTUP) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                         if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                         requireApkNetwork(context, "APK解析")

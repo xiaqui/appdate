@@ -14,7 +14,7 @@ import java.security.MessageDigest
 internal data class ReleaseItem(val id: Long, val tag: String, val embeddedAssets: List<ReleaseApk>? = null)
 internal data class ReleaseApk(val id: Long, val name: String, val size: Long, val digest: String?, val updated: String = "",
     val sourceKey: String = "github", val downloadUrl: String = "", val releaseId: Long = 0,
-    val checksum: ChecksumAsset? = null, val acceptance: AcceptanceRef? = null, val checksumDownloadUrl: String = "", val checksumDownloadDigest: String? = null)
+    val checksum: ChecksumAsset? = null, val acceptance: AcceptanceRef? = null, val checksumDownloadUrl: String = "", val checksumDownloadDigest: String? = null, val needsReleaseCheck: Boolean = false)
 
 internal class AssetConnectionFailure(stage: String, cause: IOException) : IOException(
     "APK通信失敗（$stage・" + when (cause) {
@@ -317,6 +317,23 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         ReleaseApk(id, name, row.getLong("size"), digest, row.optString("updated_at"),
             downloadUrl = downloadUrl, releaseId = releaseId, checksum = list?.copy(url = ""),
             checksumDownloadUrl = checksumUrl, checksumDownloadDigest = checksumDigest)
+    }
+
+    fun enrich(link: ReleaseLink, cached: ReleaseApk): ReleaseApk {
+        val row = JSONObject(json(link, "${link.apiBase}/${cached.releaseId}"))
+        val tag = row.getString("tag_name")
+        if (row.getLong("id") != cached.releaseId || row.optBoolean("draft") || tag != link.tag)
+            throw ImportFailure("保存済みReleaseが変更されました。更新確認してください。")
+        val rows = row.optJSONArray("assets")
+        val confirmed = if (rows != null && rows.length() < 30)
+            apkRows((0 until rows.length()).map(rows::getJSONObject), cached.releaseId, link, tag)
+        else assets(link, cached.releaseId)
+        val asset = confirmed.singleOrNull { it.id == cached.id && it.name == cached.name &&
+            it.size == cached.size && it.updated == cached.updated &&
+            (it.digest == null || cached.digest == null || it.digest.equals(cached.digest, true)) &&
+            it.checksum?.copy(url = "") == cached.checksum?.copy(url = "") }
+            ?: throw ImportFailure("保存済みAssetが変更されました。更新確認してください。")
+        return asset.copy(sourceKey = cached.sourceKey, acceptance = cached.acceptance, digest = asset.digest ?: cached.digest)
     }
 
     fun assets(link: ReleaseLink, releaseId: Long? = null): List<ReleaseApk> {

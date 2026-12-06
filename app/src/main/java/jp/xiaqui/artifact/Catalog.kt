@@ -29,7 +29,8 @@ internal data class DistributionSource(
     val checked: Long = 0,
     val error: String = "",
     val history: List<StoreRelease> = emptyList(),
-    val inspected: Map<String, ApkInfo> = emptyMap()
+    val inspected: Map<String, ApkInfo> = emptyMap(),
+    val freshnessContext: String = ""
 )
 
 internal data class SourceChoice(val sourceKey: String, val versionCode: Long, val digest: String)
@@ -39,7 +40,7 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val inspected: Map<String, ApkInfo> = emptyMap(), val checked: Long = 0, val githubId: Long = 0,
     val sources: List<DistributionSource> = emptyList(), val sourceChoice: SourceChoice? = null,
     val sourceNotice: String = "", val sourceSelectionCurrent: Boolean = true, val refreshBaseRevision: String? = null,
-    val appIdentity: AppIdentity? = null) {
+    val appIdentity: AppIdentity? = null, val freshnessContext: String = "") {
     val link get() = ReleaseLink(repo, null, null, true)
     val visible get() = history.normalReleases().filter { previews || !it.preview }
 }
@@ -81,7 +82,7 @@ private fun releaseJson(release: StoreRelease): JSONObject {
     val assets = JSONArray()
     release.assets.forEach { a -> assets.put(JSONObject().put("id", a.id).put("name", a.name)
         .put("size", a.size).put("digest", a.digest).put("updated", a.updated).put("sourceKey", a.sourceKey)
-        .put("downloadUrl", a.downloadUrl).put("checksumDownloadUrl", a.checksumDownloadUrl)
+        .put("needsReleaseCheck", a.needsReleaseCheck).put("downloadUrl", a.downloadUrl).put("checksumDownloadUrl", a.checksumDownloadUrl)
         .put("checksumDownloadDigest", a.checksumDownloadDigest).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())
         .put("acceptance", a.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })) }
     return JSONObject().put("id", release.id).put("tag", release.tag).put("published", release.published)
@@ -102,10 +103,11 @@ private fun release(j: JSONObject): StoreRelease {
     val acceptance = storedAcceptance ?: migratedClassification.ref
     val assets = j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
             a.getLong("size"), a.optString("digest").ifEmpty { null }, a.optString("updated"),
-            a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId"),
+            a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId", j.getLong("id")),
             a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
                 AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
-            } ?: acceptance, a.optString("checksumDownloadUrl"), a.optString("checksumDownloadDigest").ifBlank { null }) }
+            } ?: acceptance, a.optString("checksumDownloadUrl"), a.optString("checksumDownloadDigest").ifBlank { null },
+            a.optBoolean("needsReleaseCheck", !a.has("checksumDownloadUrl"))) }
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),
@@ -124,12 +126,12 @@ internal object CatalogCodec {
             val sourceInspected = JSONObject(); source.inspected.forEach { (key, info) -> sourceInspected.put(key, info.json()) }
             sources.put(JSONObject().put("key", source.key).put("provider", source.provider).put("server", source.server)
                 .put("repositoryId", source.repositoryId).put("repository", source.repository).put("priority", source.priority)
-                .put("authKey", source.authKey)
+                .put("authKey", source.authKey).put("freshnessContext", source.freshnessContext)
                 .put("approved", source.approved).put("fetched", source.fetched).put("checked", source.checked)
                 .put("error", source.error).put("history", sourceHistory).put("inspected", sourceInspected))
         }
         return JSONObject().put("repo", r.repo).put("previews", r.previews).put("revision", r.revision)
-            .put("githubId", r.githubId).put("checked", r.checked).put("fetched", r.fetched).put("error", r.error)
+            .put("freshnessContext", r.freshnessContext).put("githubId", r.githubId).put("checked", r.checked).put("fetched", r.fetched).put("error", r.error)
             .put("history", histories).put("inspected", inspected).put("sources", sources)
             .put("sourceChoice", r.sourceChoice?.let { JSONObject().put("sourceKey", it.sourceKey)
                 .put("versionCode", it.versionCode).put("digest", it.digest) })
@@ -148,7 +150,7 @@ internal object CatalogCodec {
             DistributionSource(s.getString("key"), s.getString("provider"), s.getString("server"),
                 s.getLong("repositoryId"), s.getString("repository"), s.getInt("priority"), s.optString("authKey"), s.optBoolean("approved", true),
                 s.optLong("fetched"), s.optLong("checked"), s.optString("error"), sourceHistory,
-                inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB))
+                inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB), s.optString("freshnessContext"))
         }.orEmpty()
         val appIdentity = j.optJSONObject("appIdentity")?.let {
             AppIdentity(it.getString("package"), it.getString("signer"))
@@ -158,7 +160,7 @@ internal object CatalogCodec {
             sources, j.optJSONObject("sourceChoice")?.let { choice -> SourceChoice(
                 choice.getString("sourceKey"), choice.getLong("versionCode"), choice.getString("digest")) },
             j.optString("sourceNotice"), j.optBoolean("sourceSelectionCurrent", true),
-            j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() }, appIdentity)
+            j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() }, appIdentity, j.optString("freshnessContext"))
     }
 
     private fun inspected(json: JSONObject, history: List<StoreRelease>, legacy: Boolean): Map<String, ApkInfo> {
@@ -338,7 +340,7 @@ internal class Catalog(context: Context) {
         if (latest.copy(priority = prior.priority, approved = prior.approved) != prior) return@synchronized current
         val rows = sources(current).map { existing -> if (existing.key == source.key) existing.copy(
             fetched = source.fetched, checked = source.checked, error = source.error,
-            history = source.history, inspected = source.inspected) else existing }
+            history = source.history, inspected = source.inspected, freshnessContext = source.freshnessContext) else existing }
         val updated = aggregate(current, rows, current.sourceChoice).copy(
             refreshBaseRevision = current.refreshBaseRevision ?: current.revision)
         if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())
