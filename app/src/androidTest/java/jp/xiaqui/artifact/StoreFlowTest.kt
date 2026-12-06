@@ -18,6 +18,7 @@ class StoreFlowTest {
         val vault = StoredAuth(context)
         val apk = File(context.applicationInfo.sourceDir)
         var digest = sha256File(apk)
+        var attachment = ""
         var metadata = 0
         var transfers = 0
         val api = GitHubReleases(vault) { url -> object : HttpURLConnection(url) {
@@ -25,7 +26,7 @@ class StoreFlowTest {
             override fun getInputStream(): java.io.InputStream {
                 if (url.path.endsWith("/assets/2")) { transfers++; return apk.inputStream() }
                 metadata++
-                return """[{"id":1,"tag_name":"v1","published_at":"2026","assets":[{"name":"demo.apk","size":${apk.length()},"id":2,"digest":"sha256:$digest"}]}]""".byteInputStream()
+                return """[{"id":1,"tag_name":"v1","published_at":"2026","assets":[{"name":"demo.apk","size":${apk.length()},"id":2,"digest":"sha256:$digest"}$attachment]}]""".byteInputStream()
             }
             override fun disconnect() {}
             override fun usingProxy() = false
@@ -48,11 +49,18 @@ class StoreFlowTest {
             service.refresh(current(), inspectApks = false, startup = true)
             assertEquals(info, current().sources.single().inspected.values.single())
             assertTrue(current().sourceSelectionCurrent)
+            val verified = current()
+            attachment = """,{"id":3,"name":"SHA256SUMS","size":80}"""
+            service.refresh(verified, inspectApks = false)
+            assertTrue(current().sources.single().inspected.isEmpty())
+            assertFalse(current().sourceSelectionCurrent)
+            catalog.update(current()) { verified.copy(revision = it.revision) }
+            attachment = ""
             digest = "a".repeat(64)
             service.refresh(current(), inspectApks = false)
             assertTrue(current().sources.single().inspected.isEmpty())
             assertFalse(current().sourceSelectionCurrent)
-            assertEquals(5, metadata)
+            assertEquals(6, metadata)
             assertEquals(1, transfers)
         } finally { vault.forget(repo); catalog.remove(repo) }
     }

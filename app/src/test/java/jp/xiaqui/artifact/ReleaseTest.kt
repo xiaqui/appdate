@@ -306,10 +306,12 @@ class ReleaseTest {
     }
 
     @Test fun repeatedMetadataReadsUseFreshResponses() {
-        val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory), Reply(200, "[]")) { "fixture" }
+        val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "old")),
+            Reply(200, "[]", headers = mapOf("ETag" to "new")), Reply(304)) { "fixture" }
         assertEquals(1, api.history(publicLink).size)
         assertTrue(api.history(publicLink).isEmpty())
-        assertEquals(2, requests.size)
+        assertThrows(ImportFailure::class.java) { api.history(publicLink) }
+        assertEquals(3, requests.size)
         assertTrue(requests.all { it.getRequestProperty("If-None-Match") == null })
     }
 
