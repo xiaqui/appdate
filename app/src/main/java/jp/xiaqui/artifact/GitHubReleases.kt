@@ -328,6 +328,9 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         val confirmed = if (rows != null && rows.length() < 30)
             apkRows((0 until rows.length()).map(rows::getJSONObject), cached.releaseId, link, tag)
         else assets(link, cached.releaseId)
+        val classification = classifyAcceptance(tag, row.optString("target_commitish"))
+        if (classification.ref != cached.acceptance || acceptanceContractError(classification, confirmed).isNotEmpty())
+            throw ImportFailure("保存済みReleaseの分類が変更されました。更新確認してください。")
         val asset = confirmed.singleOrNull { it.id == cached.id && it.name == cached.name &&
             it.size == cached.size && it.updated == cached.updated &&
             (it.digest == null || cached.digest == null || it.digest.equals(cached.digest, true)) &&

@@ -9,15 +9,18 @@ internal data class RepoIdentity(val id: Long, val name: String)
 
 /** Metadata redirects never leave the GitHub API or accept query credentials. */
 internal class RepoIdentityApi(private val auth: ReleaseAuth,
+    private val limits: GitHubRateLimits = GitHubRateLimits(),
     private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
     fun resolve(name: String, knownId: Long = 0, credentialRepo: String = name): RepoIdentity {
         var url = URL(if (knownId > 0) "https://api.github.com/repositories/$knownId" else "https://api.github.com/repos/${repoName(name)}")
         val individual = auth.tokenFor(credentialRepo)
-        var token = individual
-        var retried = false
+        var token = individual ?: auth.commonToken()
         var redirects = 0
         while (true) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val scope = token?.let(::githubCredentialScope).orEmpty()
+            val mode = when { token == null -> "匿名"; individual != null -> "個別PAT"; else -> "共通PAT" }
+            limits.requireAvailable(scope, "repo同一性確認", mode)
             val c = connect(url)
             try {
                 c.instanceFollowRedirects = false
@@ -41,10 +44,10 @@ internal class RepoIdentityApi(private val auth: ReleaseAuth,
                         url = next
                     }
                     else -> {
-                        if (token == null && !retried && code in listOf(401, 403, 404, 429)) {
-                            retried = true
-                            token = auth.commonToken()
-                            if (token != null) continue
+                        limits.checkResponse(scope, "repo同一性確認", mode, code, c)
+                        if (individual == null && token != null && code in listOf(401, 403, 404)) {
+                            token = null
+                            continue
                         }
                         throw ImportFailure("HTTP $code（repo同一性確認）。旧登録を保持しました。repo名・PAT対象とMetadata読み取り権限・組織承認を確認し、通信/API制限の解消後に登録編集から再試行してください。404だけでは不存在と権限不足を区別できません。")
                     }
