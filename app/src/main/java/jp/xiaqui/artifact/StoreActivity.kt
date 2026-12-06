@@ -667,8 +667,9 @@ class StoreActivity : Activity() {
             .setNegativeButton("戻る", null).setPositiveButton("APKを確認", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val raw = field.text.toString(); dialog.dismiss()
+                val raw = field.text.toString()
                 confirmApkNetwork("今回だけForgejoの登録候補APKを取得して解析しますか？") { override ->
+                    dialog.dismiss()
                     work("Forgejo repo・APKを確認中…", {
                         val token = vault.tokenForSource(connection.key) ?: throw ImportFailure("Forgejo PATを再入力してください。")
                         service.discoverForgejoRepo(connection, token, raw) { requireApkNetwork(this, "APK解析", override) }
