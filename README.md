@@ -16,7 +16,7 @@ Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳�
 
 1. [通常Release](https://github.com/xiaqui/appdate/releases)で目的の版の **ReleaseStore-<version>.apk** を開きます。ストア版のIDは `jp.xiaqui.artifact.store.preview`。旧Installer版とは別アプリです。既存AppDateはデータを消さず上書きしてください。
 2. 起動して「リポジトリを登録」に `owner/repo` またはGitHub URLを貼り付けます。「最新の対象にプレリリースも含める」は登録ごとに変更できます。
-3. メニューの「設定」でContents読み取り権限の共通PATを登録します。GitHub側で許可した複数repo・新規repoに適用されます。公開repoは匿名を優先し、アクセス拒否・制限時に共通PATを使用します。「個別PATの設定・再認証」はそのrepoだけの例外です。個別PAT解除は共通PATへ戻り、共通PAT解除は個別設定を保持します。どちらもAndroid Keystoreの鍵で暗号化し、バックアップ対象外に保存。鍵喪失時は該当設定を再入力してください。0.4.1のメモリにだけあったPATは初回登録が必要です。
+3. メニューの「設定」でContents読み取り権限の共通PATを登録します。GitHub側で許可した複数repo・新規repoに適用されます。Release情報は個別PAT、共通PAT、匿名の優先順で取得します。共通PATの認証・権限拒否時は匿名で一度確認します。「個別PATの設定・再認証」はそのrepoだけの例外です。個別PAT解除は共通PATへ戻り、共通PAT解除は個別設定を保持します。どちらもAndroid Keystoreの鍵で暗号化し、バックアップ対象外に保存。鍵喪失時は該当設定を再入力してください。0.4.1のメモリにだけあったPATは初回登録が必要です。
 
 ## 更新と過去版
 

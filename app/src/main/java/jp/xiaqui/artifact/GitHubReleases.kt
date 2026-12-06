@@ -43,16 +43,17 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
         }
     }
     private val blocked = mutableMapOf<Pair<String, Boolean>, Limit>()
-    private val commonRepos = linkedMapOf<String, String>()
-
-    @Synchronized fun commonScope(repo: String) = commonRepos[repo.lowercase(java.util.Locale.ROOT)]
-
-    @Synchronized fun rememberCommon(repo: String, scope: String?) {
-        val key = repo.lowercase(java.util.Locale.ROOT)
-        commonRepos.remove(key)
-        if (scope == null) return
-        if (commonRepos.size >= 128) commonRepos.remove(commonRepos.keys.first())
-        commonRepos[key] = scope
+    // Only complete authenticated JSON representations are retained, in process memory.
+    data class Representation(val etag: String, val body: ByteArray)
+    private val responses = linkedMapOf<Pair<String, String>, Representation>()
+    @Synchronized fun response(scope: String, endpoint: String) = responses[scope to endpoint]
+    @Synchronized fun record(scope: String, endpoint: String, etag: String?, body: ByteArray) {
+        val key = scope to endpoint
+        responses.remove(key)
+        if (etag.isNullOrBlank() || etag.length > 256 || body.size > 512 * 1024) return
+        while (responses.size >= 16 || responses.values.sumOf { it.body.size } + body.size > 1024 * 1024)
+            responses.remove(responses.keys.first())
+        responses[key] = Representation(etag, body)
     }
     companion object { val app = GitHubRateLimits() }
 
@@ -128,20 +129,6 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         var hop = 0
         val individual = if (direct) null else auth.tokenFor(link.repository)
         var common = if (direct || individual != null) null else auth.commonToken()
-            ?.takeIf { githubCredentialScope(it) == rateLimits.commonScope(link.repository) }
-        var triedAnonymous = false
-        var triedCommon = common != null
-        var rememberCommonOnSuccess = common != null
-
-        fun tryCommon(rememberOnSuccess: Boolean): Boolean {
-            if (individual != null || triedCommon) return false
-            triedCommon = true
-            common = auth.commonToken() ?: return false
-            triedAnonymous = true
-            rememberCommonOnSuccess = rememberOnSuccess
-            return true
-        }
-
         while (hop <= 5) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             allowed()
@@ -162,14 +149,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 else -> "認証付き・共通PAT"
             }
             val scope = if (api) token?.let(::githubCredentialScope).orEmpty() else ""
-            if (api) {
-                try {
-                    rateLimits.requireAvailable(scope, stage, mode)
-                } catch (limit: GitHubRateLimitFailure) {
-                    if (token == null && limit.primary && tryCommon(rememberOnSuccess = false)) continue
-                    throw limit
-                }
-            }
+            if (api) rateLimits.requireAvailable(scope, stage, mode)
+            val cached = if (api && !binary && token != null) rateLimits.response(scope, endpoint) else null
             val connection = if (binary) assetNetworkOperation("$stage・接続") { connect(url) } else connect(url)
             try {
                 connection.instanceFollowRedirects = false
@@ -177,6 +158,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 connection.readTimeout = if (binary) 30000 else 15000
                 connection.useCaches = false
                 if (api) {
+                    cached?.let { connection.setRequestProperty("If-None-Match", it.etag) }
                     token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
@@ -184,11 +166,21 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 if (binary) assetNetworkOperation("$stage・接続") { connection.connect() }
                 val status = if (binary) assetNetworkOperation("$stage・HTTP応答") { connection.responseCode }
                     else connection.responseCode
-                if (api && common != null && rememberCommonOnSuccess && status in 200..399)
-                    rateLimits.rememberCommon(link.repository, scope)
                 when (status) {
+                    304 -> {
+                        if (cached == null) throw ImportFailure("対応するRelease応答がないため再利用できません。")
+                        return cached.body.inputStream().use(consume)
+                    }
                     200 -> {
-                        if (!binary) return connection.inputStream.use(consume)
+                        if (!binary) {
+                            if (token == null) return connection.inputStream.use(consume)
+                            val buffer = ByteArrayOutputStream()
+                            connection.inputStream.use { transfer(it, buffer, 4L * 1024 * 1024) }
+                            val body = buffer.toByteArray()
+                            val result = body.inputStream().use(consume)
+                            rateLimits.record(scope, endpoint, connection.getHeaderField("ETag"), body)
+                            return result
+                        }
                         val input = assetNetworkOperation("$stage・本文") { connection.inputStream }
                         val stream = object : java.io.FilterInputStream(input) {
                             override fun read(b: ByteArray, off: Int, len: Int): Int {
@@ -214,23 +206,11 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                             throw ImportFailure("安全なHTTPS転送先を取得できません。")
                     }
                     else -> {
-                        if (api) {
-                            try {
-                                rateLimits.checkResponse(scope, stage, mode, status, connection)
-                            } catch (limit: GitHubRateLimitFailure) {
-                                if (token == null && limit.primary && tryCommon(rememberOnSuccess = false)) continue
-                                throw limit
-                            }
-                        }
+                        if (api) rateLimits.checkResponse(scope, stage, mode, status, connection)
                         if (direct && hop == 0 && status in listOf(401, 403, 404, 410)) throw DirectAssetUnavailable()
-                        if (api && individual == null && status in listOf(401, 403, 404)) {
-                            if (common == null && tryCommon(rememberOnSuccess = true)) continue
-                            if (common != null && !triedAnonymous) {
-                                rateLimits.rememberCommon(link.repository, null)
-                                common = null
-                                triedAnonymous = true
-                                continue
-                            }
+                        if (api && common != null && !binary && status in listOf(401, 403, 404)) {
+                            common = null
+                            continue
                         }
                         val reason = when {
                             hop > 0 -> "転送先で取得できませんでした。リンクを再取得してください。"

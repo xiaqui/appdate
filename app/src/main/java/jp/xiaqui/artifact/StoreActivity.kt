@@ -317,7 +317,7 @@ class StoreActivity : Activity() {
     private fun render() {
         if (settings) {
             page("認証設定")
-            label("共通PATは権限のある全repoで利用します。公開Releaseは原則匿名です。新しいprivate repoはGitHub側でトークンの対象に追加し、必要なら組織の承認を確認してください。期限切れ・失効時は新しいPATを登録してください。")
+            label("共通PATは権限のある全repoで利用します。Release情報は個別PAT、共通PAT、匿名の順に認証を選びます。公開APK本体は匿名で直接取得します。新しいprivate repoはGitHub側でトークンの対象に追加し、必要なら組織の承認を確認してください。期限切れ・失効時は新しいPATを登録してください。")
             button("共通PATの登録・変更・解除") { auth(null) }
             label("共通PAT保存後、APIが列挙した未登録repoのRelease履歴を確認し、APK配布履歴があるrepoだけを自動追加します。再取得は追加専用です。既存登録は削除しません。APIに出ないrepoは手動登録してください。")
             button("repoを再取得") { importCommon() }
