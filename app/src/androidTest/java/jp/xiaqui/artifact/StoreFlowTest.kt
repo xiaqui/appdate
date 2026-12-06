@@ -14,7 +14,7 @@ class StoreFlowTest {
     @Test fun metadataRefreshRetainsOnlyMatchingInspectedContentAcrossAuthChanges() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = Catalog(context)
-        val repo = "fixtures/retention"
+        val repo = "fixtures/retention-${System.nanoTime()}"
         val vault = StoredAuth(context)
         val apk = File(context.applicationInfo.sourceDir)
         var digest = sha256File(apk)

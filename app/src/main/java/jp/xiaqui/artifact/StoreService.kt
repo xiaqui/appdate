@@ -152,10 +152,10 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         val old = previous.flatMap { it.assets }.associateBy { it.identity() }
         val retained = history.flatMap { it.assets }.filter { asset ->
             val prior = old[asset.identity()]
-            val contentConfirmed = asset.digest?.matches(Regex("[0-9a-fA-F]{64}")) == true &&
+            val reusable = sameContext || asset.digest?.matches(Regex("[0-9a-fA-F]{64}")) == true &&
                 asset.releaseId > 0 && asset.id > 0 &&
                 (asset.checksum?.let { it.id > 0 } ?: !integrity.needed(source, asset.releaseId))
-            (sameContext || contentConfirmed) && prior != null && prior.acceptance == asset.acceptance && prior.name == asset.name && prior.releaseId == asset.releaseId &&
+            reusable && prior != null && prior.acceptance == asset.acceptance && prior.name == asset.name && prior.releaseId == asset.releaseId &&
                 prior.checksum == asset.checksum && prior.checksumDownloadDigest == asset.checksumDownloadDigest
         }.map { it.identity() }.toSet()
         return inspected.filterKeys(retained::contains).toMutableMap()
