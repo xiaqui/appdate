@@ -66,13 +66,19 @@ internal fun completeRepoImport(
     refresh: (String) -> Boolean
 ) = ImportCompletion(refreshAddedRepos(report.addedRepos, refresh), returnHome)
 
-internal class GitHubRepos(private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
+internal class GitHubRepos(private val limits: GitHubRateLimits = GitHubRateLimits(),
+    private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
     fun page(token: String, page: Int): RepoPage {
+        val stage = "repo列挙"
+        val mode = "認証付き・共通PAT"
+        val scope = githubCredentialScope(token)
+        limits.requireAvailable(scope, stage, mode)
         val url = URL("https://api.github.com/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&sort=full_name&direction=asc&per_page=100&page=$page")
         val connection = connect(url)
         try {
             prepare(connection, token)
             val status = connection.responseCode
+            limits.checkResponse(scope, stage, mode, status, connection)
             if (status != 200) throw apiFailure(status, "repo列挙・共通PAT", connection)
             val rows = readArray(connection)
             val repos = (0 until rows.length()).map {

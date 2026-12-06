@@ -191,7 +191,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
-    fun discoverForgejo(connection: SourceConnection, token: String): ForgejoDiscoveryReport {
+    fun discoverForgejo(connection: SourceConnection, token: String, allowed: () -> Unit): ForgejoDiscoveryReport {
         if (connection.provider != PROVIDER_FORGEJO) throw ImportFailure("Forgejo接続先を確認してください。")
         val discovery = ForgejoDiscovery(connection.server, connection.owner, token)
         val repos = mutableListOf<RemoteRepo>()
@@ -208,7 +208,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         for (repo in repos.distinctBy { it.id }) {
             if (Thread.currentThread().isInterrupted || vault.tokenForSource(connection.key) != token) throw InterruptedException()
             try {
-                candidateFor(connection, repo)?.let(candidates::add)
+                candidateFor(connection, repo, allowed)?.let(candidates::add)
             } catch (e: Exception) {
                 if (e is InterruptedException) throw e
                 held += "${repo.name}: ${storeError(e)}"
@@ -217,11 +217,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return ForgejoDiscoveryReport(candidates, held, repos.distinctBy { it.id }.size)
     }
 
-    fun discoverForgejoRepo(connection: SourceConnection, token: String, raw: String): ForgejoDiscoveryReport {
+    fun discoverForgejoRepo(connection: SourceConnection, token: String, raw: String, allowed: () -> Unit): ForgejoDiscoveryReport {
         if (vault.tokenForSource(connection.key) != token) throw InterruptedException()
         val repo = ForgejoDiscovery(connection.server, connection.owner, token).repository(raw)
         return try {
-            val candidate = candidateFor(connection, repo)
+            val candidate = candidateFor(connection, repo, allowed)
             ForgejoDiscoveryReport(candidate?.let(::listOf).orEmpty(), emptyList(), 1)
         } catch (e: Exception) {
             if (e is InterruptedException) throw e
@@ -229,7 +229,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
-    private fun candidateFor(connection: SourceConnection, repo: RemoteRepo): ForgejoCandidate? {
+    private fun candidateFor(connection: SourceConnection, repo: RemoteRepo, allowed: () -> Unit): ForgejoCandidate? {
         val identity = sourceIdentity(PROVIDER_FORGEJO, connection.server, repo.id)
         var source = DistributionSource(identity.key, PROVIDER_FORGEJO, connection.server, repo.id, repo.name,
             priority = 0, authKey = connection.key)
@@ -242,7 +242,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             ?: throw ImportFailure(if (release.assets.isEmpty()) "APK配布履歴なし" else "最新Releaseに複数APK")
         source = source.copy(history = history)
         val shadow = Registration("candidate", true, "candidate", sources = listOf(source))
-        val parsed = fetch(shadow, asset) { file, info, _ -> info to sha256File(file) }
+        val parsed = fetch(shadow, asset, allowed) { file, info, _ -> info to sha256File(file) }
         val info = parsed.first
         if (info.signer.isBlank()) throw ImportFailure("APK署名を確認できません")
         val verified = asset.copy(digest = parsed.second)

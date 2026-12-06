@@ -637,9 +637,15 @@ class StoreActivity : Activity() {
     }
 
     private fun importForgejo(connection: SourceConnection) {
+        confirmApkNetwork("今回だけForgejoの登録候補APKを取得して解析しますか？") { override ->
+            discoverForgejo(connection, override)
+        }
+    }
+
+    private fun discoverForgejo(connection: SourceConnection, override: Boolean) {
         work("Forgejoのrepo・APKを確認中…", run = {
             val token = vault.tokenForSource(connection.key) ?: throw ImportFailure("Forgejo PATを再入力してください。")
-            service.discoverForgejo(connection, token)
+            service.discoverForgejo(connection, token) { requireApkNetwork(this, "APK解析", override) }
         }, done = { report ->
             imports.edit().putString("summary", report.summary).commit()
             showForgejoCandidates(report)
@@ -662,10 +668,12 @@ class StoreActivity : Activity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val raw = field.text.toString(); dialog.dismiss()
-                work("Forgejo repo・APKを確認中…", {
-                    val token = vault.tokenForSource(connection.key) ?: throw ImportFailure("Forgejo PATを再入力してください。")
-                    service.discoverForgejoRepo(connection, token, raw)
-                }) { report -> imports.edit().putString("summary", report.summary).commit(); showForgejoCandidates(report) }
+                confirmApkNetwork("今回だけForgejoの登録候補APKを取得して解析しますか？") { override ->
+                    work("Forgejo repo・APKを確認中…", {
+                        val token = vault.tokenForSource(connection.key) ?: throw ImportFailure("Forgejo PATを再入力してください。")
+                        service.discoverForgejoRepo(connection, token, raw) { requireApkNetwork(this, "APK解析", override) }
+                    }) { report -> imports.edit().putString("summary", report.summary).commit(); showForgejoCandidates(report) }
+                }
             }
         }
         dialog.show()
@@ -693,7 +701,7 @@ class StoreActivity : Activity() {
             synchronized(updateCheckLock) {
                 val token = vault.commonToken() ?: throw ImportFailure("共通PATを登録してください。手動登録も利用できます。")
                 catalog.requireIdle()
-                val report = importRepos(token, GitHubRepos()::page, GitHubApkReleases(GitHubRateLimits.app)::page,
+                val report = importRepos(token, GitHubRepos(GitHubRateLimits.app)::page, GitHubApkReleases(GitHubRateLimits.app)::page,
                     catalog::observeRemote, catalog::addRemote,
                     current = { vault.commonToken() == token }, progress = { report ->
                         if (!imports.edit().putString("summary", report.summary).commit())
