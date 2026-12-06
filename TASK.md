@@ -1,8 +1,18 @@
 # TASK — AppDate 統合の次工程
 
-## 現在の状態：0.9.6 実機検収・配送・マージ完了（2026-12-04）
+## 現在のWork実行対象（唯一）：0.9.7 通信判定とAPK取得の実用性改善（2026-12-06）
 
-現在のWork実行対象はなし。下の記録を再実行しない。
+- 社長実機報告：Release Store 0.9.6で昨日から読み込みが終わらないように見えることがある。Z3TCのbubbleは12:48の一括確認で「APK要確認・導入/最新未確認」、12:52の個別画面ではv0.3.3/code8、導入済み0.3.2/code7、Android 6+、更新候補まで解析成功。ただし保存時にWi-Fiではないと表示される。長時間の処理が実際に停止したか、Wi-Fi接続中の誤判定か、通信経路が非Wi-Fiだったかは未確定。bubbleの正式配送は正常終了（https://github.com/xiaqui/bubble/actions/runs/47604832789）。配布物の再発行や登録削除で回避しない。
+- 「動いてなんぼ」、既存資産維持、最小構成を最優先。最新main・AGENTS.md・README・既存TASK/通信調査記録・xiaqui/rinの指示を確認。別件PR #16は変更しない。新規branch・Draft PR。0.9.7/code24を候補とし、最新公開版との衝突確認。既存applicationId・minSdk23・正式鍵・データ互換を維持。
+- AutoUpdates.ktのnetworkState/requireApkNetwork/downloadAllowed/networkDiagnosticと、StoreActivity.ktの手動個別・一括取得の警告、StoreServiceの解析・保存・転送経路を追跡する。現行はactiveNetworkのcapabilitiesだけでINTERNETとTRANSPORT_WIFIを判定する。API23/24の既定経路、capabilities未取得・更新競合、VPN、別Wi-Fiの存在、通信中の切替を検証し、端末のWi-Fi状態と実通信経路を混同しない。既存のanonymous診断active/internet/validated/otherWifiを活用。根因未確定のまま断定しない。
+- 実際にWi-Fi経由で取得可能な場合の不要な警告・保留を解消する。API23/24で正規の互換手段を最小限検討する。別Wi-Fiの存在だけでモバイル通信を許可しない。自動取得は従来どおりWi-Fi限定、手動取得の明示許可はその回だけ。通信なし・非Wi-Fi・判定不能・転送/TLS失敗を区別し、Wi-Fiでないと誤断定しない。既存のTLS/認証/署名/ハッシュ/標準インストーラの信頼境界を維持。新しい恒常設定・権限・管理基盤を不要に追加しない。
+- 一覧取得・APKダウンロード・APK解析・保存のどこで待つのかを確認。既存接続/読み取りタイムアウトと処理全体の終了・取消・例外後のbusy解除を調査する。実際に進行している場合は既存UIに最小限の段階・進捗を表示する。必要性が確認された場合だけ全体の待機上限や回復を追加し、大きい正常APKを不当に拒否しない。二重取得・重複解析を避け、既存キャッシュ・登録・PAT・保存履歴を保持。単体・既存端末試験を活用し、追加の過剰設計は禁止。
+- API23/24/29等のWi-Fi・非Wi-Fi・切断・VPN/別経路・判定不能、手動許可と自動取得、遅い正常転送・停止・失敗後の再試行を回帰検証。Z3TC/Z4T等でAppDate更新、bubbleの一覧確認・個別解析・手動保存・自動取得、必要なら匿名診断を実機で確認する。PAT・SSID・IP・秘密を記録しない。実機未検証は明示。
+- 段階commit/pushと進捗記録、既存CI・正式鍵なしの自動試験・使い捨て鍵による検証・独立レビュー・Draft PRまで完走。通知低減だけの追加試験は不要。倫の品質審査後のみ既存mainの配送指示で正式署名・通常Release、社長の実機検収とまじおk後にmerge。再build・再署名・再配送なし。bubbleその他のrepo・過去Release・配送基盤を変更しない。
+
+## 完了済み状態：0.9.6 実機検収・配送・マージ完了（2026-12-04）
+
+以下は完了済みの履歴。冒頭の現在のWork実行対象のみ実行する。
 
 - 製品 [PR #17](https://github.com/xiaqui/appdate/pull/17)：品質審査済みhead `3d9e16e719069e5903bbf1b54d74bbda7a56f19d`、鍵なしCI [47300582389](https://github.com/xiaqui/appdate/actions/runs/47300582389) 合格。
 - 配送基盤 [PR #18](https://github.com/xiaqui/appdate/pull/18)：GitHub通常Releaseへの最小構成を先行統合。新しい署名設定なし。署名付き自動テスト・旧昇格経路を退役。
