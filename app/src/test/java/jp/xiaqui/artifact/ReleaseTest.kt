@@ -253,6 +253,72 @@ class ReleaseTest {
         assertEquals(8, requests.size)
     }
 
+    private val primaryHeaders = mapOf("X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to "20")
+
+    private fun commonApi(limits: GitHubRateLimits, vararg replies: Reply, commonToken: () -> String?): GitHubReleases {
+        val credentials = object : ReleaseAuth {
+            override fun tokenFor(repository: String): String? = null
+            override fun commonToken() = commonToken.invoke()
+        }
+        val next = replies.iterator()
+        return GitHubReleases(credentials, limits) { Exchange(it, next.next()).also(requests::add) }
+    }
+
+    @Test fun freshClientCanUseCommonPatImmediatelyAfterAnonymousPrimaryResponse() {
+        val limits = GitHubRateLimits { 10_000L }
+        val api = commonApi(limits, Reply(403, headers = primaryHeaders), Reply(200, "[]")) { "fixture-common" }
+        assertTrue(api.history(link).isEmpty())
+        assertEquals(listOf(null, "Bearer fixture-common"), requests.map { it.getRequestProperty("Authorization") })
+        assertNull(limits.commonScope(link.repository))
+    }
+
+    @Test fun knownAnonymousPrimaryCooldownKeepsPrivateReposAvailableAfterPublicAttempt() {
+        var time = 10_000L
+        val limits = GitHubRateLimits { time }
+        val api = commonApi(limits, Reply(403, headers = primaryHeaders), Reply(403), Reply(200, "[]"),
+            Reply(200, "abc"), Reply(200, "[]")) { "fixture-common" }
+        val denial = assertThrows(ImportFailure::class.java) { api.history(publicLink) }
+        assertTrue(denial.message!!.contains("共通PAT"))
+        assertTrue(denial.message!!.contains("Contents"))
+        assertTrue(api.history(link).isEmpty())
+        val asset = ReleaseApk(7, "app.apk", 3, apkSha, downloadUrl = "$publicBase/app.apk")
+        api.download(publicLink, asset, temp.newFile())
+        time = 20_000L
+        assertTrue(api.history(publicLink).isEmpty())
+        assertEquals(listOf(null, "Bearer fixture-common", "Bearer fixture-common", null, null),
+            requests.map { it.getRequestProperty("Authorization") })
+        assertEquals("github.com", requests[3].url.host)
+    }
+
+    @Test fun commonPrimaryCooldownStaysScopedToTheCredentialAndAcceptsANewSavedPat() {
+        var common = "fixture-old"
+        val api = commonApi(GitHubRateLimits { 10_000L }, Reply(403, headers = primaryHeaders),
+            Reply(403, headers = primaryHeaders), Reply(200, "[]")) { common }
+        repeat(2) {
+            val limit = assertThrows(GitHubRateLimitFailure::class.java) { api.history(link) }
+            assertTrue(limit.primary)
+            assertTrue(limit.message!!.contains("共通PAT"))
+        }
+        assertEquals(2, requests.size)
+        common = "fixture-new"
+        assertTrue(api.history(link).isEmpty())
+        assertEquals(listOf(null, "Bearer fixture-old", "Bearer fixture-new"),
+            requests.map { it.getRequestProperty("Authorization") })
+    }
+
+    @Test fun secondaryLimitNeverSwitchesToCommonPatEvenWhenPrimaryRemainingIsZero() {
+        val api = commonApi(GitHubRateLimits { 10_000L },
+            Reply(403, """{"message":"You have exceeded a secondary rate limit"}""", headers = primaryHeaders)) {
+            "fixture-common"
+        }
+        repeat(2) {
+            val limit = assertThrows(GitHubRateLimitFailure::class.java) { api.history(link) }
+            assertFalse(limit.primary)
+            assertTrue(limit.message!!.contains("二次制限"))
+        }
+        assertNull(requests.single().getRequestProperty("Authorization"))
+    }
+
     @Test fun rejectsAuthFailureDowngradeTruncationAndWrongDigest() {
         assertThrows(ImportFailure::class.java) { service(Reply(404)).assets(link) }
         val apk = ReleaseApk(5,"demo.apk",3,null)
