@@ -161,7 +161,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
 
     private fun freshnessContext(r: Registration, source: DistributionSource): String {
         val record = if (source.provider == PROVIDER_GITHUB) vault.githubVersion(source.repository)
-            else vault.recordVersion("@source:${source.authKey}")
+            else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
         return listOf(source.key, source.repository, source.authKey, r.previews, record).joinToString("|")
     }
 
@@ -366,17 +366,26 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         val release = history.singleOrNull { it.id == a.releaseId && a in it.assets }
             ?: throw ImportFailure("保存済みReleaseの同一性を確認できません。更新確認してください。")
         allowed()
-        val fresh = api.enrich(ReleaseLink(origin.repository, release.tag, null, false), a)
+        val fresh = try { api.enrich(ReleaseLink(origin.repository, release.tag, null, false), a) }
+        catch (limit: GitHubRateLimitFailure) {
+            // Keep the old descriptor pending. Its pinned download or a verified mirror can still work.
+            return null
+        }
         fun replace(rows: List<StoreRelease>) = rows.map { row ->
             if (row.id != release.id) row else row.copy(assets = row.assets.map { if (it == a) fresh else it })
         }
         return synchronized(repoDataLock) {
             val current = catalog.get(r.repo)
             if (current != r) throw UpdateDeferred("確認中に登録が変更されました。再試行してください。")
+            val confirmedHistory = replace(history)
+            integrity.observe(integrity.sourceKey(origin), confirmedHistory)
+            val inspectionChanged = a.identity() != fresh.identity() || a.checksum != fresh.checksum ||
+                a.checksumDownloadDigest != fresh.checksumDownloadDigest
+            fun retained(info: Map<String, ApkInfo>) = if (inspectionChanged) info - a.identity() else info
             val updated = if (r.sources.isEmpty()) {
-                catalog.update(r) { it.copy(history = replace(it.history)) }
+                catalog.update(r) { it.copy(history = confirmedHistory, inspected = retained(it.inspected)) }
                 requireNotNull(catalog.get(r.repo))
-            } else catalog.replaceSourceState(r, origin.copy(history = replace(origin.history)))
+            } else catalog.replaceSourceState(r, origin.copy(history = confirmedHistory, inspected = retained(origin.inspected)))
             updated to fresh
         }
     }
@@ -462,8 +471,15 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             }
             return@synchronized "対象なし（保存済みAPKを照合）"
         }
-        upgradeDescriptor(r, asset, allowed)?.let { (updated, _) ->
-            return@synchronized prepareUpdate(updated, checked, allowed)
+        upgradeDescriptor(r, asset, allowed)?.let { (updated, fresh) ->
+            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, allowed)
+            if (!updated.sourceSelectionCurrent) inspect(updated, fresh, allowed = allowed)
+            val current = catalog.get(r.repo)
+            val candidate = current?.visible?.firstOrNull()?.assets?.singleOrNull()
+            if (current == null || !unchangedRegistration(updated, current) || !current.sourceSelectionCurrent ||
+                candidate?.sourceKey != fresh.sourceKey || candidate.releaseId != fresh.releaseId || candidate.id != fresh.id)
+                return@synchronized "保留（配布元の選択結果を再確認してください）"
+            return@synchronized prepareUpdate(current, checked, allowed)
         }
         allowed()
         fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {

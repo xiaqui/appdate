@@ -297,6 +297,14 @@ class ReleaseTest {
         assertThrows(ImportFailure::class.java) { api.enrich(publicLink, legacy.copy(size = 4)) }
     }
 
+    @Test fun oldDescriptorCanAcquireNewChecksumRequirement() {
+        val row = publicHistory.removePrefix("[").removeSuffix("]")
+        val cached = ReleaseApk(7, "app.apk", 3, null, releaseId = 3, needsReleaseCheck = true)
+        val fresh = service(Reply(200, row)).enrich(publicLink, cached)
+        assertEquals(8L, requireNotNull(fresh.checksum).id)
+        assertEquals(sumsSha, fresh.checksumDownloadDigest)
+    }
+
     @Test fun conditionalGetUsesOnlyMatchingAuthenticatedResponse() {
         var token = "first"
         val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "v1")),

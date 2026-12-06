@@ -107,8 +107,9 @@ private fun release(j: JSONObject): StoreRelease {
             a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
                 AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
             } ?: acceptance, a.optString("checksumDownloadUrl"), a.optString("checksumDownloadDigest").ifBlank { null },
-            a.optBoolean("needsReleaseCheck", a.optString("downloadUrl").isBlank() ||
-                a.optJSONObject("checksum") != null && a.optString("checksumDownloadDigest").isBlank())) }
+            a.optBoolean("needsReleaseCheck", a.optString("downloadUrl").isBlank() || a.optString("digest").isBlank() ||
+                a.optJSONObject("checksum") != null && (a.optString("checksumDownloadDigest").isBlank() ||
+                    a.optString("checksumDownloadUrl").isBlank()))) }
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),
@@ -396,7 +397,7 @@ internal class Catalog(context: Context) {
         val rows = sources(current)
         if (rows.count { it.approved } <= 1 && rows.firstOrNull { it.key == key }?.approved == true)
             throw ImportFailure("最後の配布元は解除できません。アプリ登録を削除してください。")
-        val remaining = rows.map { if (it.key == key) it.copy(approved = false) else it }
+        val remaining = rows.map { if (it.key == key) it.copy(approved = false, freshnessContext = "") else it }
         val retainedChoice = current.sourceChoice?.takeIf { it.sourceKey != key }
         val updated = aggregate(current, remaining, retainedChoice)
         if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())

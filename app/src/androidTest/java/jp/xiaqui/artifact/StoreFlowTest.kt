@@ -11,6 +11,39 @@ import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class StoreFlowTest {
+    @Test fun startupRechecksOnlySourceWhoseCredentialChanged() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val catalog = Catalog(context)
+        val vault = StoredAuth(context)
+        val seen = mutableListOf<String>()
+        val api = GitHubReleases(vault) { url -> object : HttpURLConnection(url) {
+            override fun getResponseCode(): Int { seen += url.path; return 200 }
+            override fun getInputStream() = "[]".byteInputStream()
+            override fun disconnect() {}
+            override fun usingProxy() = false
+            override fun connect() {}
+        } }
+        fun source(id: Long) = DistributionSource(sourceIdentity(PROVIDER_GITHUB, "https://github.com", id).key,
+            PROVIDER_GITHUB, "https://github.com", id, "fixtures/fresh$id", id.toInt())
+        val first = source(8041)
+        val other = source(8042)
+        val reg = catalog.register(null, first.repository, true)
+        try {
+            catalog.update(reg) { it.copy(sources = listOf(first, other)) }
+            val both = requireNotNull(catalog.get(reg.repo))
+            val service = StoreService(context, catalog, api)
+            service.refresh(both, inspectApks = false)
+            assertEquals(2, seen.size)
+            seen.clear()
+            fun startup() = service.refresh(requireNotNull(catalog.get(reg.repo)), inspectApks = false, startup = true)
+            startup()
+            assertTrue(seen.isEmpty())
+            vault.use(first.repository, "fixtureNewCredential")
+            startup()
+            assertEquals(listOf("/repos/${first.repository}/releases"), seen)
+        } finally { vault.forget(first.repository); catalog.remove(reg.repo) }
+    }
+
     @Test fun successfulNewReleaseSurvivesFailedInspectionAndResumesWithoutMetadataGet() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = Catalog(context)

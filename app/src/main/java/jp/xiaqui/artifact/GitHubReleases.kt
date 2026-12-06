@@ -65,7 +65,7 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
 
     // Overlapping responses may report both limits for the same scope.
     private fun currentLimit(scope: String, current: Long): Limit? =
-        blocked[scope to false]?.takeIf { it.until > current } ?: blocked[scope to true]?.takeIf { it.until > current }
+        blocked["secondary" to false]?.takeIf { it.until > current } ?: blocked[scope to true]?.takeIf { it.until > current }
 
     fun checkResponse(scope: String, stage: String, mode: String, status: Int, connection: HttpURLConnection) {
         if (status != 403 && status != 429) return
@@ -87,7 +87,7 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
         }
         val limit = Limit(status, reason, knownUntil ?: current + 60_000, knownUntil != null, primary)
         val active = synchronized(this) {
-            val key = scope to primary
+            val key = (if (primary) scope else "secondary") to primary
             if ((blocked[key]?.until ?: 0) < limit.until) blocked[key] = limit
             currentLimit(scope, current) ?: limit
         }
