@@ -43,18 +43,6 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
         }
     }
     private val blocked = mutableMapOf<Pair<String, Boolean>, Limit>()
-    // Only complete authenticated JSON representations are retained, in process memory.
-    data class Representation(val etag: String, val body: ByteArray)
-    private val responses = linkedMapOf<Pair<String, String>, Representation>()
-    @Synchronized fun response(scope: String, endpoint: String) = responses[scope to endpoint]
-    @Synchronized fun record(scope: String, endpoint: String, etag: String?, body: ByteArray) {
-        val key = scope to endpoint
-        responses.remove(key)
-        if (etag.isNullOrBlank() || etag.length > 256 || body.size > 512 * 1024) return
-        while (responses.size >= 16 || responses.values.sumOf { it.body.size } + body.size > 1024 * 1024)
-            responses.remove(responses.keys.first())
-        responses[key] = Representation(etag, body)
-    }
     companion object { val app = GitHubRateLimits() }
 
     @Synchronized fun requireAvailable(scope: String, stage: String, mode: String) {
@@ -150,7 +138,6 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             }
             val scope = if (api) token?.let(::githubCredentialScope).orEmpty() else ""
             if (api) rateLimits.requireAvailable(scope, stage, mode)
-            val cached = if (api && !binary && token != null) rateLimits.response(scope, endpoint) else null
             val connection = if (binary) assetNetworkOperation("$stage・接続") { connect(url) } else connect(url)
             try {
                 connection.instanceFollowRedirects = false
@@ -158,7 +145,6 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 connection.readTimeout = if (binary) 30000 else 15000
                 connection.useCaches = false
                 if (api) {
-                    cached?.let { connection.setRequestProperty("If-None-Match", it.etag) }
                     token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
@@ -167,20 +153,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                 val status = if (binary) assetNetworkOperation("$stage・HTTP応答") { connection.responseCode }
                     else connection.responseCode
                 when (status) {
-                    304 -> {
-                        if (cached == null) throw ImportFailure("対応するRelease応答がないため再利用できません。")
-                        return cached.body.inputStream().use(consume)
-                    }
                     200 -> {
-                        if (!binary) {
-                            if (token == null) return connection.inputStream.use(consume)
-                            val buffer = ByteArrayOutputStream()
-                            connection.inputStream.use { transfer(it, buffer, 4L * 1024 * 1024) }
-                            val body = buffer.toByteArray()
-                            val result = body.inputStream().use(consume)
-                            rateLimits.record(scope, endpoint, connection.getHeaderField("ETag"), body)
-                            return result
-                        }
+                        if (!binary) return connection.inputStream.use(consume)
                         val input = assetNetworkOperation("$stage・本文") { connection.inputStream }
                         val stream = object : java.io.FilterInputStream(input) {
                             override fun read(b: ByteArray, off: Int, len: Int): Int {
