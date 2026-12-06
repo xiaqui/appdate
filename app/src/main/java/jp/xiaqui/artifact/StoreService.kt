@@ -276,7 +276,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
-    fun inspect(r: Registration, a: ReleaseApk): ApkInfo = synchronized(transferLock) { fetch(r, a) { file, info, _ ->
+    fun inspect(r: Registration, a: ReleaseApk, allowed: () -> Unit = {}): ApkInfo = synchronized(transferLock) { fetch(r, a, allowed) { file, info, _ ->
         val verified = a.copy(digest = sha256File(file))
         if (r.sources.isEmpty()) catalog.update(r) { current ->
             val history = current.history.map { release -> release.copy(

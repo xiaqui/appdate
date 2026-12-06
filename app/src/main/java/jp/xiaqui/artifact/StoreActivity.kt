@@ -83,9 +83,25 @@ class StoreActivity : Activity() {
     }
     private var manualSummaryView: TextView? = null
     private val connections by lazy { SourceConnections(this) }
-    private val batchListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-        if (key == "phase" && prefs.getString("phase", "") != CheckPhase.RUNNING.name)
-            runOnUiThread { if (!isDestroyed && !isFinishing && !busy && !settings && !shelf && selected == null) renderPreservingScroll() }
+    private val catalogPrefs by lazy { getSharedPreferences("store-v1", MODE_PRIVATE) }
+    private var redrawPending = false
+    private val redraw = Runnable {
+        if (!isDestroyed && !isFinishing && !busy && !settings && !shelf) {
+            redrawPending = false
+            renderPreservingScroll()
+        }
+    }
+    private val redrawHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun requestRedraw() {
+        redrawPending = true
+        redrawHandler.removeCallbacks(redraw)
+        redrawHandler.post(redraw)
+    }
+    private val catalogListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || !key.startsWith("@")) requestRedraw()
+    }
+    private val batchListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "phase") requestRedraw()
     }
     private var busy = false
     private var settings = false
@@ -118,12 +134,15 @@ class StoreActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        catalogPrefs.registerOnSharedPreferenceChangeListener(catalogListener)
         batchPrefs.registerOnSharedPreferenceChangeListener(batchListener)
         automatic.prefs.registerOnSharedPreferenceChangeListener(manualListener)
         if (!busy) renderPreservingScroll()
     }
     override fun onPause() {
+        catalogPrefs.unregisterOnSharedPreferenceChangeListener(catalogListener)
         batchPrefs.unregisterOnSharedPreferenceChangeListener(batchListener)
+        redrawHandler.removeCallbacks(redraw)
         automatic.prefs.unregisterOnSharedPreferenceChangeListener(manualListener)
         super.onPause()
     }
@@ -157,6 +176,9 @@ class StoreActivity : Activity() {
         done: (T) -> Unit = { render() }) {
         if (busy) return
         busy = true
+        val previousScroll = if (::scroller.isInitialized) scroller.scrollY else 0
+        val previousSelection = selected
+        val previousRelease = releaseId
         page(title)
         label("戻ると処理を中止します。")
         executor.execute {
@@ -168,6 +190,13 @@ class StoreActivity : Activity() {
                         if (failed != null) failed(failure) else {
                             render()
                             notice(if (failure is Exception) storeError(failure) else "処理に失敗しました。")
+                        }
+                    }
+                    if (redrawPending) {
+                        redrawPending = false
+                        if (selected == previousSelection && releaseId == previousRelease) {
+                            val current = scroller
+                            current.post { current.scrollTo(0, previousScroll) }
                         }
                     }
                 }
@@ -448,13 +477,7 @@ class StoreActivity : Activity() {
                 fun begin(override: Boolean) = AutoUpdates.manual(this@StoreActivity, approved, override) {
                     runOnUiThread { if (!isDestroyed && !busy) render() }
                 }
-                if (!networkState(this@StoreActivity).wifi)
-                    AlertDialog.Builder(this@StoreActivity)
-                        .setMessage("Wi-Fiではありません。最大約 ${bytes / 1024 / 1024 + 1} MiB（解析含む）を今回だけモバイル通信で取得しますか？")
-                        .setNegativeButton("戻る", null)
-                        .setPositiveButton("今回のみ許可") { _, _ -> begin(true) }
-                        .show()
-                else begin(false)
+                confirmApkNetwork("最大約 ${bytes / 1024 / 1024 + 1} MiB（解析含む）を今回だけ取得しますか？", ::begin)
             }
         })
         batch.display()?.let { label(it) }
@@ -707,6 +730,18 @@ class StoreActivity : Activity() {
         }
     }
 
+    private fun confirmApkNetwork(question: String, proceed: (Boolean) -> Unit) {
+        val state = networkState(this)
+        when {
+            state.wifi -> proceed(false)
+            !state.connected -> notice(state.description)
+            else -> AlertDialog.Builder(this).setMessage(state.description + question)
+                .setNegativeButton("戻る", null)
+                .setPositiveButton("今回のみ許可") { _, _ -> proceed(true) }
+                .show()
+        }
+    }
+
     private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false) {
         val state = TextView(this).apply { text = "保存状態を照合中…" }
         val action = Button(this).apply { isAllCaps = false; isEnabled = false; text = "APKを確認中…" }
@@ -725,9 +760,8 @@ class StoreActivity : Activity() {
                     fun prepare(override: Boolean) = work("APKを準備中…", {
                         service.save(r, release, asset) { requireApkNetwork(this,"取得",override) }
                     }) { file -> render(); open(file) }
-                    if (saved != null || networkState(this).wifi) prepare(false)
-                    else AlertDialog.Builder(this).setMessage("Wi-Fiに接続していません。このAPKを今回だけモバイル通信で取得しますか？")
-                        .setNegativeButton("戻る", null).setPositiveButton("今回のみ許可") { _, _ -> prepare(true) }.show()
+                    if (saved != null) prepare(false)
+                    else confirmApkNetwork("このAPKを今回だけ取得しますか？", ::prepare)
                 }
             }
         }
@@ -744,7 +778,11 @@ class StoreActivity : Activity() {
             label("同一版はversionCodeの比較です。バイナリの一致はSHA-256で確認してください。")
             val meta = r.inspected[a.identity()]
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
-            if (meta == null) button("APK情報を確認") { work("APKを解析中…", { service.inspect(r, a) }) }
+            if (meta == null) button("APK情報を確認") {
+                confirmApkNetwork("このAPKを今回だけ解析しますか？") { override ->
+                    work("APKを解析中…", { service.inspect(r, a) { requireApkNetwork(this, "APK解析", override) } })
+                }
+            }
             apkAction(r, h, a)
         }
     }
