@@ -237,7 +237,7 @@ class StoreActivity : Activity() {
                 }
                 if (assets.size > 4) appendLine("ほか ${assets.size - 4} 件")
             } else appendLine(if (r.fetched == 0L) "更新未確認" else "配布なし（対象APKなし）")
-            appendLine("最終成功 " + stamp(r.fetched))
+            appendLine("Release情報の最終取得 " + stamp(r.fetched))
             append("今回の確認 " + stamp(r.checked) + " · " + when {
                 r.error.isNotEmpty() -> "失敗"
                 r.sources.isNotEmpty() && !r.sourceSelectionCurrent && r.sourceNotice.startsWith("全配布元の確認成功") -> "成功（配布なし）"
@@ -385,7 +385,7 @@ class StoreActivity : Activity() {
                     val provider = if (source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
                     val host = runCatching { java.net.URI(source.server).host }.getOrNull() ?: provider
                     label("${index + 1}. $provider · $host · ${source.repository}${if (source.approved) "" else "（解除済み・履歴保持）"}\n" + when {
-                        source.error.isNotEmpty() -> "今回失敗：${source.error}（前回成功 ${stamp(source.fetched)}）"
+                        source.error.isNotEmpty() -> "今回失敗：${source.error}（Release情報取得 ${stamp(source.fetched)}）"
                         source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.assets.orEmpty().isEmpty() ->
                             "確認成功・今回の対象APKなし ${stamp(source.checked)}"
                         source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.let { release ->

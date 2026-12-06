@@ -278,7 +278,7 @@ internal object AutoUpdates {
                     }
                 }
                 val final=catalog.get(repo)
-                if (r.revision != final?.revision) {
+                if (!unchangedRegistration(r, final)) {
                     success=successBefore; held=heldBefore; failures=failuresBefore+1
                     outcome="登録が確認中に変更されました。"
                     if (!manual) batchRun?.record(null)
@@ -286,7 +286,7 @@ internal object AutoUpdates {
                     rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
                 })
                 prefs.edit().putString("repo:$repo",outcome)
-                    .putString("repo-asset:$repo", r.visible.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
+                    .putString("repo-asset:$repo", final?.visible?.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
                 inspected++
                 manualProgress("取得中")
                 prefs.edit().putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · $outcome").commit()

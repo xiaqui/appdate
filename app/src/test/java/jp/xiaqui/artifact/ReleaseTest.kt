@@ -276,6 +276,27 @@ class ReleaseTest {
         }
     }
 
+    @Test fun legacyAssetApiCanRecoverFromExpiredCommonCredential() {
+        val api = commonApi(GitHubRateLimits(), Reply(401), Reply(200, "abc")) { "expired" }
+        api.download(publicLink, ReleaseApk(7, "app.apk", 3, apkSha), temp.newFile())
+        assertEquals(listOf("Bearer expired", null), requests.map { it.getRequestProperty("Authorization") })
+    }
+
+    @Test fun legacyAssetEnrichmentConfirmsReleaseAndBothDownloadsNeedNoApi() {
+        auth.use(publicLink.repository, "fixture")
+        val row = publicHistory.removePrefix("[").removeSuffix("]")
+        val api = service(Reply(200, row), Reply(200, "abc"), Reply(200, sums), Reply(200, row))
+        val legacy = ReleaseApk(7, "app.apk", 3, apkSha, releaseId = 3,
+            checksum = ChecksumAsset(8, sums.length.toLong(), "", ""), needsReleaseCheck = true)
+        val fresh = api.enrich(publicLink, legacy)
+        api.download(publicLink, fresh, temp.newFile())
+        api.checksum(publicLink, fresh.checksum!!, fresh.checksumDownloadUrl, fresh.checksumDownloadDigest) {}
+        assertFalse(fresh.needsReleaseCheck)
+        assertEquals(listOf("api.github.com", "github.com", "github.com"), requests.map { it.url.host })
+        assertEquals(listOf("Bearer fixture", null, null), requests.map { it.getRequestProperty("Authorization") })
+        assertThrows(ImportFailure::class.java) { api.enrich(publicLink, legacy.copy(size = 4)) }
+    }
+
     @Test fun conditionalGetUsesOnlyMatchingAuthenticatedResponse() {
         var token = "first"
         val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "v1")),
@@ -285,6 +306,13 @@ class ReleaseTest {
         token = "second"
         assertThrows(ImportFailure::class.java) { api.history(publicLink) }
         assertEquals(listOf(null, "v1", null, null), requests.map { it.getRequestProperty("If-None-Match") })
+    }
+
+    @Test fun malformedResponseCannotBeReusedOnNotModified() {
+        val api = commonApi(GitHubRateLimits(), Reply(200, "{}", headers = mapOf("ETag" to "invalid")), Reply(304)) { "token" }
+        assertThrows(org.json.JSONException::class.java) { api.history(link) }
+        assertThrows(ImportFailure::class.java) { api.history(link) }
+        assertNull(requests.last().getRequestProperty("If-None-Match"))
     }
 
     @Test fun commonPrimaryCooldownStaysScopedToTheCredentialAndAcceptsANewSavedPat() {

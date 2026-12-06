@@ -82,11 +82,13 @@ class AutoUpdateFlowTest {
         val source=File(context.applicationInfo.sourceDir)
         val info=Installation.describe(context,source)
         var downloads=0
+        var metadataRequests=0
         val asset=ReleaseApk(777,"test.apk",source.length(),null)
         val api=GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
             override fun getResponseCode()=200
             override fun getInputStream(): java.io.InputStream {
                 if(url.path.endsWith("/assets/777")) { downloads++; return source.inputStream() }
+                metadataRequests++
                 return """[{"id":1,"tag_name":"fixture","published_at":"2026-01-01T00:00:00Z","assets":[{"id":777,"name":"test.apk","size":${source.length()}}]}]""".byteInputStream()
             }
             override fun disconnect() {}
@@ -99,11 +101,15 @@ class AutoUpdateFlowTest {
             val r=cat.register(null,repo,true)
             service.refresh(r, inspectApks = false); assertEquals(0,downloads)
             StoreService.CheckedDownload().use { checked ->
-                service.refresh(cat.get(repo)!!, checked = checked)
+                service.refresh(cat.get(repo)!!, checked = checked, startup = true)
                 assertEquals(1, downloads)
                 assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {})
             }
             assertEquals(1,downloads)
+            service.refresh(cat.get(repo)!!, startup = true)
+            assertEquals(1,metadataRequests)
+            service.refresh(cat.get(repo)!!, inspectApks = false)
+            assertEquals(2,metadataRequests)
             saved=SavedShelf(context).verified(repo,asset)
             assertNotNull(saved)
             assertEquals("保存済み",service.prepareUpdate(cat.get(repo)!!){fail("must use saved APK offline")})

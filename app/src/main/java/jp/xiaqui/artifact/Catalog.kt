@@ -103,11 +103,12 @@ private fun release(j: JSONObject): StoreRelease {
     val acceptance = storedAcceptance ?: migratedClassification.ref
     val assets = j.getJSONArray("assets").mapRows { a -> ReleaseApk(a.getLong("id"), a.getString("name"),
             a.getLong("size"), a.optString("digest").ifEmpty { null }, a.optString("updated"),
-            a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId", j.getLong("id")),
+            a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId").let { if (it == 0L && !a.has("needsReleaseCheck")) j.getLong("id") else it },
             a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
                 AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
             } ?: acceptance, a.optString("checksumDownloadUrl"), a.optString("checksumDownloadDigest").ifBlank { null },
-            a.optBoolean("needsReleaseCheck", !a.has("checksumDownloadUrl"))) }
+            a.optBoolean("needsReleaseCheck", a.optString("downloadUrl").isBlank() ||
+                a.optJSONObject("checksum") != null && a.optString("checksumDownloadDigest").isBlank())) }
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),

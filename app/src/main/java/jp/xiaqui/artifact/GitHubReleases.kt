@@ -208,7 +208,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                     else -> {
                         if (api) rateLimits.checkResponse(scope, stage, mode, status, connection)
                         if (direct && hop == 0 && status in listOf(401, 403, 404, 410)) throw DirectAssetUnavailable()
-                        if (api && common != null && !binary && status in listOf(401, 403, 404)) {
+                        if (api && common != null && status in listOf(401, 403, 404)) {
                             common = null
                             continue
                         }
@@ -246,16 +246,16 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         return read(link, "${link.apiBase}/assets/$id", binary = true, allowed = allowed, consume = consume)
     }
 
-    private fun json(link: ReleaseLink, endpoint: String) = read(link, endpoint, false) {
+    private fun <T> json(link: ReleaseLink, endpoint: String, parse: (String) -> T) = read(link, endpoint, false) {
         val buffer = ByteArrayOutputStream()
         transfer(it, buffer, 4L * 1024 * 1024)
-        buffer.toString("UTF-8")
+        parse(buffer.toString("UTF-8"))
     }
 
     private fun releaseRows(link: ReleaseLink, visit: (JSONObject) -> Unit) {
         var page = 1
         while (true) {
-            val rows = JSONArray(json(link, "${link.apiBase}?per_page=30&page=$page"))
+            val rows = json(link, "${link.apiBase}?per_page=30&page=$page", ::JSONArray)
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
                 if (!row.optBoolean("draft")) visit(row)
@@ -263,14 +263,14 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             if (rows.length() < 30) return
             page++
             if (page > 100) {
-                if (JSONArray(json(link, "${link.apiBase}?per_page=30&page=$page")).length() == 0) return
+                if (json(link, "${link.apiBase}?per_page=30&page=$page", ::JSONArray).length() == 0) return
                 throw ImportFailure("Release履歴が上限（3,000件）を超えています。")
             }
         }
     }
 
     fun confirmRelease(link: ReleaseLink, id: Long) {
-        val row = JSONObject(json(link, "${link.apiBase}/$id"))
+        val row = json(link, "${link.apiBase}/$id", ::JSONObject)
         if (row.getLong("id") != id) throw ImportFailure("旧Release履歴との同一性を確認できません。移行を保留しました。")
     }
 
@@ -320,7 +320,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
     }
 
     fun enrich(link: ReleaseLink, cached: ReleaseApk): ReleaseApk {
-        val row = JSONObject(json(link, "${link.apiBase}/${cached.releaseId}"))
+        val row = json(link, "${link.apiBase}/${cached.releaseId}", ::JSONObject)
         val tag = row.getString("tag_name")
         if (row.getLong("id") != cached.releaseId || row.optBoolean("draft") || tag != link.tag)
             throw ImportFailure("保存済みReleaseが変更されました。更新確認してください。")
@@ -331,13 +331,13 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         val asset = confirmed.singleOrNull { it.id == cached.id && it.name == cached.name &&
             it.size == cached.size && it.updated == cached.updated &&
             (it.digest == null || cached.digest == null || it.digest.equals(cached.digest, true)) &&
-            it.checksum?.copy(url = "") == cached.checksum?.copy(url = "") }
+            (cached.checksum == null || it.checksum?.copy(url = "") == cached.checksum.copy(url = "")) }
             ?: throw ImportFailure("保存済みAssetが変更されました。更新確認してください。")
         return asset.copy(sourceKey = cached.sourceKey, acceptance = cached.acceptance, digest = asset.digest ?: cached.digest)
     }
 
     fun assets(link: ReleaseLink, releaseId: Long? = null): List<ReleaseApk> {
-        val metadata = if (releaseId == null) JSONObject(json(link, link.metadata)) else null
+        val metadata = if (releaseId == null) json(link, link.metadata, ::JSONObject) else null
         if (metadata?.optBoolean("draft") == true) throw ImportFailure("下書きReleaseは対象外です。")
         val id = releaseId ?: requireNotNull(metadata).getLong("id")
         val tag = metadata?.optString("tag_name")?.takeIf { it.isNotEmpty() } ?: link.tag
@@ -346,13 +346,13 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             return apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link, tag)
         val result = mutableListOf<JSONObject>()
         for (page in 1..10) {
-            val rows = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=$page"))
+            val rows = json(link, "${link.apiBase}/$id/assets?per_page=100&page=$page", ::JSONArray)
             for (index in 0 until rows.length()) {
                 result.add(rows.getJSONObject(index))
             }
             if (rows.length() < 100) return apkRows(result, id, link, tag)
         }
-        val overflow = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=11"))
+        val overflow = json(link, "${link.apiBase}/$id/assets?per_page=100&page=11", ::JSONArray)
         if (overflow.length() == 0) return apkRows(result, id, link, tag)
         throw ImportFailure("このReleaseのAsset数が上限（1,000件）を超えています。")
     }
