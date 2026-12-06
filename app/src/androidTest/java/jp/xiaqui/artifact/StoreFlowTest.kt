@@ -11,6 +11,52 @@ import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class StoreFlowTest {
+    @Test fun metadataRefreshRetainsOnlyMatchingInspectedContentAcrossAuthChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val catalog = Catalog(context)
+        val repo = "fixtures/retention"
+        val vault = StoredAuth(context)
+        val apk = File(context.applicationInfo.sourceDir)
+        var digest = sha256File(apk)
+        var metadata = 0
+        var transfers = 0
+        val api = GitHubReleases(vault) { url -> object : HttpURLConnection(url) {
+            override fun getResponseCode() = 200
+            override fun getInputStream(): java.io.InputStream {
+                if (url.path.endsWith("/assets/2")) { transfers++; return apk.inputStream() }
+                metadata++
+                return """[{"id":1,"tag_name":"v1","published_at":"2026","assets":[{"name":"demo.apk","size":${apk.length()},"id":2,"digest":"sha256:$digest"}]}]""".byteInputStream()
+            }
+            override fun disconnect() {}
+            override fun usingProxy() = false
+            override fun connect() {}
+        } }
+        val service = StoreService(context, catalog, api)
+        val reg = catalog.register(null, repo, false)
+        fun current() = requireNotNull(catalog.get(repo))
+        try {
+            service.refresh(reg)
+            val info = current().inspected.values.single()
+            catalog.update(current()) { it.copy(freshnessContext = "") }
+            service.refresh(current(), inspectApks = false)
+            assertEquals(info, current().inspected.values.single())
+            val source = catalog.sources(current()).single()
+            catalog.update(current()) { it.copy(sources = listOf(source)) }
+            service.refresh(current(), inspectApks = false)
+            assertTrue(current().sourceSelectionCurrent)
+            vault.use(repo, "fixtureReRegistered")
+            service.refresh(current(), inspectApks = false, startup = true)
+            assertEquals(info, current().sources.single().inspected.values.single())
+            assertTrue(current().sourceSelectionCurrent)
+            digest = "a".repeat(64)
+            service.refresh(current(), inspectApks = false)
+            assertTrue(current().sources.single().inspected.isEmpty())
+            assertFalse(current().sourceSelectionCurrent)
+            assertEquals(5, metadata)
+            assertEquals(1, transfers)
+        } finally { vault.forget(repo); catalog.remove(repo) }
+    }
+
     @Test fun startupRechecksOnlySourceWhoseCredentialChanged() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = Catalog(context)
