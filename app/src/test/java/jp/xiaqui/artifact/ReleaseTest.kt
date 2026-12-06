@@ -319,6 +319,35 @@ class ReleaseTest {
         assertNull(requests.single().getRequestProperty("Authorization"))
     }
 
+    @Test fun simultaneousLimitsHonorSecondaryCooldownBeforeAllowingPrimaryFallback() {
+        val primary = Reply(403, headers = primaryHeaders)
+        val secondary = Reply(429, headers = mapOf("Retry-After" to "2"))
+        for (replies in listOf(listOf(primary, secondary), listOf(secondary, primary))) {
+            var time = 10_000L
+            val limits = GitHubRateLimits { time }
+            fun report(reply: Reply) = assertThrows(GitHubRateLimitFailure::class.java) {
+                limits.checkResponse("", "Release一覧", "匿名", reply.status, Exchange(URL(link.apiBase), reply))
+            }
+            fun current() = assertThrows(GitHubRateLimitFailure::class.java) {
+                limits.requireAvailable("", "Release一覧", "匿名")
+            }
+            report(replies.first())
+            assertFalse(report(replies.last()).primary)
+            assertFalse(current().primary)
+            time = 12_000L
+            assertTrue(current().primary)
+        }
+    }
+
+    @Test fun ambiguousPrimaryAndRetryHeadersNeverSwitchCredentials() {
+        val api = commonApi(GitHubRateLimits { 10_000L },
+            Reply(429, headers = primaryHeaders + ("Retry-After" to "2"))) { "fixture-common" }
+        val limit = assertThrows(GitHubRateLimitFailure::class.java) { api.history(link) }
+        assertFalse(limit.primary)
+        assertTrue(limit.message!!.contains("種別未確定"))
+        assertNull(requests.single().getRequestProperty("Authorization"))
+    }
+
     @Test fun rejectsAuthFailureDowngradeTruncationAndWrongDigest() {
         assertThrows(ImportFailure::class.java) { service(Reply(404)).assets(link) }
         val apk = ReleaseApk(5,"demo.apk",3,null)

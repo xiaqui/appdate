@@ -42,7 +42,7 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
             return GitHubRateLimitFailure(primary, "HTTP $status（$stage・$mode）。API利用制限（$reason）。$advice")
         }
     }
-    private val blocked = mutableMapOf<String, Limit>()
+    private val blocked = mutableMapOf<Pair<String, Boolean>, Limit>()
     private val commonRepos = linkedMapOf<String, String>()
 
     @Synchronized fun commonScope(repo: String) = commonRepos[repo.lowercase(java.util.Locale.ROOT)]
@@ -59,16 +59,20 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
     @Synchronized fun requireAvailable(scope: String, stage: String, mode: String) {
         val current = now()
         blocked.entries.removeAll { it.value.until <= current }
-        blocked[scope]?.let { throw it.failure(stage, mode) }
+        currentLimit(scope, current)?.let { throw it.failure(stage, mode) }
     }
+
+    // Overlapping responses may report both limits for the same scope.
+    private fun currentLimit(scope: String, current: Long): Limit? =
+        blocked[scope to false]?.takeIf { it.until > current } ?: blocked[scope to true]?.takeIf { it.until > current }
 
     fun checkResponse(scope: String, stage: String, mode: String, status: Int, connection: HttpURLConnection) {
         if (status != 403 && status != 429) return
         val exhausted = connection.getHeaderField("X-RateLimit-Remaining")?.trim() == "0"
         val retry = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE / 2000 }
-        val secondary = retry != null && !exhausted ||
-            (status == 403 || exhausted) && reportsSecondaryLimit(connection)
+        val secondary = retry != null && !exhausted || reportsSecondaryLimit(connection)
         if (!exhausted && !secondary && status != 429) return
+        val primary = exhausted && retry == null && !secondary
         val current = now()
         val reset = if (exhausted) connection.getHeaderField("X-RateLimit-Reset")?.trim()?.toLongOrNull()
             ?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000)?.takeIf { it > current } else null
@@ -76,15 +80,17 @@ internal class GitHubRateLimits(private val now: () -> Long = System::currentTim
         val knownUntil = listOfNotNull(reset, retryAt).maxOrNull()
         val reason = when {
             secondary -> "二次制限"
-            exhausted -> "一次枠"
+            primary -> "一次枠"
+            exhausted -> "種別未確定"
             else -> "HTTP 429"
         }
-        val limit = Limit(status, reason, knownUntil ?: current + 60_000, knownUntil != null,
-            primary = exhausted && !secondary)
-        synchronized(this) {
-            if ((blocked[scope]?.until ?: 0) < limit.until) blocked[scope] = limit
+        val limit = Limit(status, reason, knownUntil ?: current + 60_000, knownUntil != null, primary)
+        val active = synchronized(this) {
+            val key = scope to primary
+            if ((blocked[key]?.until ?: 0) < limit.until) blocked[key] = limit
+            currentLimit(scope, current) ?: limit
         }
-        throw limit.failure(stage, mode)
+        throw active.failure(stage, mode)
     }
 
     private fun reportsSecondaryLimit(connection: HttpURLConnection): Boolean = try {
