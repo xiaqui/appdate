@@ -76,7 +76,7 @@ class AutoUpdateFlowTest {
         assertTrue(row.versions.startsWith("未導入 →"))
         assertEquals("未導入",row.status)
     }
-    @Test fun metadataOnlyThenSingleTransferPersistentSaveAndNoDuplicate() {
+    @Test fun metadataRefreshAndInspectionShareOneTransferWithSave() {
         AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
         val cat=Catalog(context); val repo="update-fixture/app"; cat.remove(repo)
         val source=File(context.applicationInfo.sourceDir)
@@ -98,7 +98,11 @@ class AutoUpdateFlowTest {
         try {
             val r=cat.register(null,repo,true)
             service.refresh(r, inspectApks = false); assertEquals(0,downloads)
-            assertEquals("取得成功",service.prepareUpdate(cat.get(repo)!!){})
+            StoreService.CheckedDownload().use { checked ->
+                service.refresh(cat.get(repo)!!, checked = checked)
+                assertEquals(1, downloads)
+                assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {})
+            }
             assertEquals(1,downloads)
             saved=SavedShelf(context).verified(repo,asset)
             assertNotNull(saved)

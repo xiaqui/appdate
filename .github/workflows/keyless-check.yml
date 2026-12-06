@@ -1,8 +1,8 @@
 name: AppDate keyless check
-# PR #17 verification only. Never invoke the old signing or publishing workflow.
+# Product PR verification. The signing and publishing workflow is separate.
 on:
-  push:
-    branches: ['work/appdate-096-source-unification']
+  pull_request:
+    branches: ['main']
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [23, 29, 34]
+        api: [23, 24, 29, 34]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
