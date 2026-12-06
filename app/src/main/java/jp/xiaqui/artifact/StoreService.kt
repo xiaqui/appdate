@@ -3,6 +3,8 @@ package jp.xiaqui.artifact
 import android.content.Context
 import java.io.File
 
+internal const val APK_INSPECTION_FAILED = "APK検査失敗"
+
 internal fun storeError(e: Exception) = when {
     e is ForgejoEnumerationDenied -> e.message ?: "Forgejoのrepo一括取得を利用できません。"
     e is UpdateDeferred -> e.message ?: "取得を保留しました。"
@@ -145,14 +147,41 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         } finally { staged.delete() }
     }
 
+    private fun retainedInspection(previous: List<StoreRelease>, history: List<StoreRelease>,
+        inspected: Map<String, ApkInfo>, sameContext: Boolean): MutableMap<String, ApkInfo> {
+        if (!sameContext) return mutableMapOf()
+        val old = previous.flatMap { it.assets }.associateBy { it.identity() }
+        val retained = history.flatMap { it.assets }.filter { asset ->
+            val prior = old[asset.identity()]
+            prior != null && prior.name == asset.name && prior.releaseId == asset.releaseId &&
+                prior.checksum == asset.checksum && prior.checksumDownloadDigest == asset.checksumDownloadDigest
+        }.map { it.identity() }.toSet()
+        return inspected.filterKeys(retained::contains).toMutableMap()
+    }
+
+    private fun freshnessContext(r: Registration, source: DistributionSource): String {
+        val record = if (source.provider == PROVIDER_GITHUB) vault.githubVersion(source.repository)
+            else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
+        return listOf(source.key, source.repository, source.authKey, r.previews, record).joinToString("|")
+    }
+
+    private fun recent(fetched: Long, error: String, previous: String, current: String) =
+        (error.isEmpty() || error.startsWith(APK_INSPECTION_FAILED)) && previous == current && fetched > 0 &&
+            System.currentTimeMillis() - fetched in 0L until 3_600_000L
+
     fun refresh(r: Registration, inspectApks: Boolean = true, checked: CheckedDownload? = null,
-        progress: (String) -> Unit = {}, inspectAllowed: () -> Unit = {}) {
-        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, checked, progress, inspectAllowed); return }
+        progress: (String) -> Unit = {}, startup: Boolean = false, inspectAllowed: () -> Unit = {}) {
+        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, checked, progress, startup, inspectAllowed); return }
         try {
-            progress("Release一覧を取得中…")
-            val history = retainRemovedAcceptance(api.history(r.link), r.history)
+            val config = freshnessContext(r, catalog.sources(r).single())
+            val reuse = startup && recent(r.fetched, r.error, r.freshnessContext, config)
+            if (reuse && (!inspectApks || r.error.isEmpty() && r.visible.firstOrNull()?.assets.orEmpty().take(4).all { it.identity() in r.inspected })) return
+            val history = if (reuse) r.history else {
+                progress("Release一覧を取得中…")
+                retainRemovedAcceptance(api.history(r.link), r.history)
+            }
             integrity.observe(integrity.github(r.repo), history)
-            val known = r.inspected.toMutableMap()
+            val known = retainedInspection(r.history, history, r.inspected, r.freshnessContext == config)
             val latest = history.normalReleases().firstOrNull { r.previews || !it.preview }
             val errors = mutableListOf<String>()
             if (inspectApks) for (a in latest?.assets.orEmpty().take(4)) {
@@ -178,11 +207,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val now = System.currentTimeMillis()
             catalog.update(r) {
-                val snapshot = if (errors.isEmpty() || it.fetched == 0L ||
-                    errors.any { CHECKSUM_ERROR in it || CHECKSUM_UNAVAILABLE in it }) history else it.history
-                val retained = snapshot.flatMap { release -> release.assets }.map { asset -> asset.identity() }.toSet()
-                it.copy(history = snapshot, checked = now, fetched = if (errors.isEmpty()) now else it.fetched,
-                    error = errors.joinToString("\n"), inspected = (it.inspected + known).filterKeys(retained::contains),
+                it.copy(history = history, checked = now, fetched = if (reuse) r.fetched else now, freshnessContext = config,
+                    error = errors.joinToString("\n", prefix = if (errors.isEmpty()) "" else "$APK_INSPECTION_FAILED · "), inspected = known,
                     appIdentity = it.appIdentity ?: knownAppIdentity(known.values))
             }
         } catch (e: Exception) {
@@ -271,25 +297,32 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
 
     private fun refreshSources(r: Registration, inspectApks: Boolean, checked: CheckedDownload?,
-        progress: (String) -> Unit, inspectAllowed: () -> Unit) {
+        progress: (String) -> Unit, startup: Boolean, inspectAllowed: () -> Unit) {
         var current = catalog.get(r.repo) ?: r
         val keys = catalog.sources(current).filter { it.approved }.sortedBy { it.priority }.map { it.key }
         for (key in keys) {
             val original = catalog.sources(current).firstOrNull { it.key == key && it.approved } ?: continue
             var updated = original
             try {
-                progress("Release一覧を取得中…")
-                var history = retainRemovedAcceptance(provider(original).history(original), original.history)
+                val config = freshnessContext(current, original)
+                val reuse = startup && recent(original.fetched, original.error, original.freshnessContext, config)
+                val cachedLatest = original.history.normalReleases().firstOrNull { current.previews || !it.preview }
+                if (reuse && (!inspectApks || original.error.isEmpty() && cachedLatest?.assets.orEmpty().take(4).all { it.identity() in original.inspected })) continue
+                var history = if (reuse) original.history else {
+                    progress("Release一覧を取得中…")
+                    retainRemovedAcceptance(provider(original).history(original), original.history)
+                }
                 integrity.observe(integrity.sourceKey(original), history)
-                val known = original.inspected.toMutableMap()
+                val priorInfo = if (original.freshnessContext == config || (original.freshnessContext.isEmpty() && original.provider == PROVIDER_FORGEJO)) original.inspected else emptyMap()
                 val errors = mutableListOf<String>()
                 history = history.map { release -> release.copy(assets = release.assets.map { asset ->
                     val previous = original.history.asSequence().flatMap { it.assets.asSequence() }
                         .firstOrNull { it.id == asset.id && it.size == asset.size && it.updated == asset.updated &&
                             it.releaseId == asset.releaseId && it.checksum == asset.checksum &&
-                            (asset.digest == null || it.digest == asset.digest) && known[it.identity()] != null }
+                            (asset.digest == null || it.digest == asset.digest) && priorInfo[it.identity()] != null && it.name == asset.name && it.checksumDownloadDigest == asset.checksumDownloadDigest }
                     if (previous?.digest != null) asset.copy(digest = previous.digest) else asset
                 }) }
+                val known = retainedInspection(original.history, history, priorInfo, true)
                 val latest = history.normalReleases().firstOrNull { current.previews || !it.preview }
                 if (inspectApks) for (asset in latest?.assets.orEmpty().take(4)) {
                     val needsList = integrity.needed(integrity.sourceKey(original), asset.releaseId)
@@ -316,7 +349,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 }
                 val now = System.currentTimeMillis()
                 updated = original.copy(history = history, inspected = known, checked = now,
-                    fetched = if (errors.isEmpty()) now else original.fetched, error = errors.joinToString("\n"))
+                    fetched = if (reuse) original.fetched else now, freshnessContext = config, error = errors.joinToString("\n", prefix = if (errors.isEmpty()) "" else "$APK_INSPECTION_FAILED · "))
             } catch (e: Exception) {
                 if (e is InterruptedException) throw e
                 updated = original.copy(checked = System.currentTimeMillis(), error = storeError(e))
@@ -325,8 +358,44 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
+    private fun upgradeDescriptor(r: Registration, a: ReleaseApk, allowed: () -> Unit): Pair<Registration, ReleaseApk>? {
+        if (!a.needsReleaseCheck) return null
+        val origin = source(r, a)
+        if (origin.provider != PROVIDER_GITHUB) return null
+        val history = if (r.sources.isEmpty()) r.history else origin.history
+        val release = history.singleOrNull { it.id == a.releaseId && a in it.assets }
+            ?: throw ImportFailure("保存済みReleaseの同一性を確認できません。更新確認してください。")
+        allowed()
+        val fresh = try { api.enrich(ReleaseLink(origin.repository, release.tag, null, false), a) }
+        catch (limit: GitHubRateLimitFailure) {
+            // Keep the old descriptor pending. Its pinned download or a verified mirror can still work.
+            return null
+        }
+        fun replace(rows: List<StoreRelease>) = rows.map { row ->
+            if (row.id != release.id) row else row.copy(assets = row.assets.map { if (it == a) fresh else it })
+        }
+        return synchronized(repoDataLock) {
+            val current = catalog.get(r.repo)
+            if (current != r) throw UpdateDeferred("確認中に登録が変更されました。再試行してください。")
+            val confirmedHistory = replace(history)
+            integrity.observe(integrity.sourceKey(origin), confirmedHistory)
+            val inspectionChanged = a.identity() != fresh.identity() || a.checksum != fresh.checksum ||
+                a.checksumDownloadDigest != fresh.checksumDownloadDigest
+            fun retained(info: Map<String, ApkInfo>) = if (inspectionChanged) info - a.identity() else info
+            val updated = if (r.sources.isEmpty()) {
+                catalog.update(r) { it.copy(history = confirmedHistory, inspected = retained(it.inspected)) }
+                requireNotNull(catalog.get(r.repo))
+            } else catalog.replaceSourceState(r, origin.copy(history = confirmedHistory, inspected = retained(origin.inspected)))
+            updated to fresh
+        }
+    }
+
     fun inspect(r: Registration, a: ReleaseApk, progress: (String) -> Unit = {}, allowed: () -> Unit = {}): ApkInfo =
-        synchronized(transferLock) { fetch(r, a, allowed, progress) { file, info, _ ->
+        synchronized(transferLock) {
+        upgradeDescriptor(r, a, allowed)?.let { (updated, fresh) ->
+            return@synchronized inspect(updated, fresh, progress, allowed)
+        }
+        fetch(r, a, allowed, progress) { file, info, _ ->
         val verified = a.copy(digest = sha256File(file))
         if (r.sources.isEmpty()) catalog.update(r) { current ->
             val history = current.history.map { release -> release.copy(
@@ -354,6 +423,9 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         saved(r, a)?.let {
             shelf.pin(it)
             return@synchronized it
+        }
+        upgradeDescriptor(r, a, allowed)?.let { (updated, fresh) ->
+            return@synchronized save(updated, release, fresh, onCleanup, progress, allowed)
         }
         fetch(r, a, allowed, progress) { staged, info, proofs ->
             val expected = r.inspected[a.identity()]
@@ -398,6 +470,16 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 return@synchronized "保存済み"
             }
             return@synchronized "対象なし（保存済みAPKを照合）"
+        }
+        upgradeDescriptor(r, asset, allowed)?.let { (updated, fresh) ->
+            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, allowed)
+            if (!updated.sourceSelectionCurrent) inspect(updated, fresh, allowed = allowed)
+            val current = catalog.get(r.repo)
+            val candidate = current?.visible?.firstOrNull()?.assets?.singleOrNull()
+            if (current == null || !unchangedRegistration(updated, current) || !current.sourceSelectionCurrent ||
+                candidate?.sourceKey != fresh.sourceKey || candidate.releaseId != fresh.releaseId || candidate.id != fresh.id)
+                return@synchronized "保留（配布元の選択結果を再確認してください）"
+            return@synchronized prepareUpdate(current, checked, allowed)
         }
         allowed()
         fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {

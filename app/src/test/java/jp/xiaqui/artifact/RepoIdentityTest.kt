@@ -45,7 +45,7 @@ class RepoIdentityTest {
             val error = assertThrows(ImportFailure::class.java) { api.resolve("old/repo") }
             assertTrue(error.message!!.contains("HTTP $status"))
             assertFalse(error.message!!.contains("fixture"))
-            assertEquals(2,calls)
+            assertEquals(if (status == 429) 1 else 2, calls)
         }
         val api = RepoIdentityApi(auth) { throw java.net.UnknownHostException() }
         assertThrows(java.net.UnknownHostException::class.java) { api.resolve("old/repo") }

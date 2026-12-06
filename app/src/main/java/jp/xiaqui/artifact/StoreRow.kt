@@ -48,8 +48,9 @@ internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, instal
     }
     val failed = r.error.isNotEmpty()
     val http = Regex("HTTP [0-9]{3}").find(r.error)?.value
-    val status = if (failed) listOfNotNull("確認失敗", http).joinToString(" ") else comparison
-    val source = if ((!currentSelection || failed) && r.fetched != 0L) "前回" else if (failed) "参考" else "最新"
+    val inspectionFailed = r.error.startsWith(APK_INSPECTION_FAILED)
+    val status = if (inspectionFailed) APK_INSPECTION_FAILED else if (failed) listOfNotNull("確認失敗", http).joinToString(" ") else comparison
+    val source = if ((!currentSelection || failed && !inspectionFailed) && r.fetched != 0L) "前回" else if (failed) "参考" else "最新"
     val installedText = if (left == "未導入") left else "導入 $left"
     return StoreRow(name + " · " + (displayed?.sdk?.label ?: "Android 要確認"), "$installedText → $source $right", status, if (failed) "失敗" else comparison)
 }

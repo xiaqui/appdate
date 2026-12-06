@@ -106,7 +106,6 @@ internal class GitHubApkReleases(private val limits: GitHubRateLimits = GitHubRa
             val status = connection.responseCode
             limits.checkResponse(scope, stage, mode, status, connection)
             if (status != 200) throw apiFailure(status, stage, connection)
-            if (repo.privateRepo) limits.rememberCommon(name, scope)
             val rows = readArray(connection)
             val found = (0 until rows.length()).any { index ->
                 val release = rows.getJSONObject(index)

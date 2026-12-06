@@ -25,6 +25,16 @@ internal class StoredAuth(context: Context) : ReleaseAuth {
     fun forgetSource(sourceKey: String) = forget("@source:$sourceKey")
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun file(id: String) = AtomicFile(File(root, id))
+    // Hash the randomized encrypted record to detect replacement without retaining credential material.
+    fun recordVersion(repository: String): String = synchronized(lock) {
+        try {
+            file(alias(repository)).openRead().use { input ->
+                MessageDigest.getInstance("SHA-256").digest(input.readBytes()).joinToString("") { "%02x".format(it) }
+            }
+        } catch (_: java.io.FileNotFoundException) { "" }
+    }
+
+    fun githubVersion(repository: String) = recordVersion(repository).ifEmpty { recordVersion(COMMON) }
     private fun create(id: String): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(KeyGenParameterSpec.Builder(id, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)

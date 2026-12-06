@@ -115,7 +115,7 @@ class ReleaseTest {
         }
     }
 
-    @Test fun commonCredentialOnlyOnApiChallengeAndNeverOnRedirect() {
+    @Test fun assetApiUsesConfiguredCredentialAndNeverForwardsItOnRedirect() {
         val shared = object : ReleaseAuth {
             override fun tokenFor(repository: String) = if (repository == "o/exception") "override" else null
             override fun commonToken() = "shared"
@@ -127,9 +127,9 @@ class ReleaseTest {
                 .download(link.copy(repository=repo), ReleaseApk(9,"app.apk",3,null),temp.newFile())
             return seen.map { it.getRequestProperty("Authorization") }
         }
-        assertEquals(listOf(null),run("o/public",Reply(200,"abc")))
+        assertEquals(listOf("Bearer shared"),run("o/public",Reply(200,"abc")))
         for (repo in listOf("o/first","o/new")) {
-            assertEquals(listOf(null,"Bearer shared",null),run(repo,Reply(404),
+            assertEquals(listOf("Bearer shared",null),run(repo,
                 Reply(302,redirect="https://cdn.example.test/signed"),Reply(200,"abc")))
         }
         assertEquals(listOf("Bearer override"),run("o/exception",Reply(200,"abc")))
@@ -264,45 +264,77 @@ class ReleaseTest {
         return GitHubReleases(credentials, limits) { Exchange(it, next.next()).also(requests::add) }
     }
 
-    @Test fun freshClientCanUseCommonPatImmediatelyAfterAnonymousPrimaryResponse() {
-        val limits = GitHubRateLimits { 10_000L }
-        val api = commonApi(limits, Reply(403, headers = primaryHeaders), Reply(200, "[]")) { "fixture-common" }
-        assertTrue(api.history(link).isEmpty())
-        assertEquals(listOf(null, "Bearer fixture-common"), requests.map { it.getRequestProperty("Authorization") })
-        assertNull(limits.commonScope(link.repository))
+    @Test fun metadataUsesCommonFirstWithOneAnonymousAttemptAfterDenial() {
+        for (status in listOf(401, 403, 404)) {
+            requests.clear()
+            val api = commonApi(GitHubRateLimits(), Reply(status), Reply(200, "[]"),
+                Reply(status), Reply(404)) { "fixture-common" }
+            assertTrue(api.history(publicLink).isEmpty())
+            assertThrows(ImportFailure::class.java) { api.history(link) }
+            assertEquals(listOf("Bearer fixture-common", null, "Bearer fixture-common", null),
+                requests.map { it.getRequestProperty("Authorization") })
+        }
     }
 
-    @Test fun knownAnonymousPrimaryCooldownKeepsPrivateReposAvailableAfterPublicAttempt() {
-        var time = 10_000L
-        val limits = GitHubRateLimits { time }
-        val api = commonApi(limits, Reply(403, headers = primaryHeaders), Reply(403), Reply(200, "[]"),
-            Reply(200, "abc"), Reply(200, "[]")) { "fixture-common" }
-        val denial = assertThrows(ImportFailure::class.java) { api.history(publicLink) }
-        assertTrue(denial.message!!.contains("共通PAT"))
-        assertTrue(denial.message!!.contains("Contents"))
-        assertTrue(api.history(link).isEmpty())
-        val asset = ReleaseApk(7, "app.apk", 3, apkSha, downloadUrl = "$publicBase/app.apk")
-        api.download(publicLink, asset, temp.newFile())
-        time = 20_000L
-        assertTrue(api.history(publicLink).isEmpty())
-        assertEquals(listOf(null, "Bearer fixture-common", "Bearer fixture-common", null, null),
-            requests.map { it.getRequestProperty("Authorization") })
-        assertEquals("github.com", requests[3].url.host)
+    @Test fun legacyAssetApiCanRecoverFromExpiredCommonCredential() {
+        val api = commonApi(GitHubRateLimits(), Reply(401), Reply(200, "abc")) { "expired" }
+        api.download(publicLink, ReleaseApk(7, "app.apk", 3, apkSha), temp.newFile())
+        assertEquals(listOf("Bearer expired", null), requests.map { it.getRequestProperty("Authorization") })
+    }
+
+    @Test fun legacyAssetEnrichmentConfirmsReleaseAndBothDownloadsNeedNoApi() {
+        auth.use(publicLink.repository, "fixture")
+        val row = publicHistory.removePrefix("[").removeSuffix("]")
+        val api = service(Reply(200, row), Reply(200, "abc"), Reply(200, sums), Reply(200, row))
+        val legacy = ReleaseApk(7, "app.apk", 3, apkSha, releaseId = 3,
+            checksum = ChecksumAsset(8, sums.length.toLong(), "", ""), needsReleaseCheck = true)
+        val fresh = api.enrich(publicLink, legacy)
+        api.download(publicLink, fresh, temp.newFile())
+        api.checksum(publicLink, fresh.checksum!!, fresh.checksumDownloadUrl, fresh.checksumDownloadDigest) {}
+        assertFalse(fresh.needsReleaseCheck)
+        assertEquals(listOf("api.github.com", "github.com", "github.com"), requests.map { it.url.host })
+        assertEquals(listOf("Bearer fixture", null, null), requests.map { it.getRequestProperty("Authorization") })
+        assertThrows(ImportFailure::class.java) { api.enrich(publicLink, legacy.copy(size = 4)) }
+    }
+
+    @Test fun oldDescriptorCanAcquireNewChecksumRequirement() {
+        val row = publicHistory.removePrefix("[").removeSuffix("]")
+        val cached = ReleaseApk(7, "app.apk", 3, null, releaseId = 3, needsReleaseCheck = true)
+        val fresh = service(Reply(200, row)).enrich(publicLink, cached)
+        assertEquals(8L, requireNotNull(fresh.checksum).id)
+        assertEquals(sumsSha, fresh.checksumDownloadDigest)
+    }
+
+    @Test fun conditionalGetUsesOnlyMatchingAuthenticatedResponse() {
+        var token = "first"
+        val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "v1")),
+            Reply(304), Reply(304), Reply(304)) { token }
+        assertEquals(api.history(publicLink), api.history(publicLink))
+        assertThrows(ImportFailure::class.java) { api.assets(publicLink) }
+        token = "second"
+        assertThrows(ImportFailure::class.java) { api.history(publicLink) }
+        assertEquals(listOf(null, "v1", null, null), requests.map { it.getRequestProperty("If-None-Match") })
+    }
+
+    @Test fun malformedResponseCannotBeReusedOnNotModified() {
+        val api = commonApi(GitHubRateLimits(), Reply(200, "{}", headers = mapOf("ETag" to "invalid")), Reply(304)) { "token" }
+        assertThrows(org.json.JSONException::class.java) { api.history(link) }
+        assertThrows(ImportFailure::class.java) { api.history(link) }
+        assertNull(requests.last().getRequestProperty("If-None-Match"))
     }
 
     @Test fun commonPrimaryCooldownStaysScopedToTheCredentialAndAcceptsANewSavedPat() {
         var common = "fixture-old"
-        val api = commonApi(GitHubRateLimits { 10_000L }, Reply(403, headers = primaryHeaders),
-            Reply(403, headers = primaryHeaders), Reply(200, "[]")) { common }
+        val api = commonApi(GitHubRateLimits { 10_000L }, Reply(403, headers = primaryHeaders), Reply(200, "[]")) { common }
         repeat(2) {
             val limit = assertThrows(GitHubRateLimitFailure::class.java) { api.history(link) }
             assertTrue(limit.primary)
             assertTrue(limit.message!!.contains("共通PAT"))
         }
-        assertEquals(2, requests.size)
+        assertEquals(1, requests.size)
         common = "fixture-new"
         assertTrue(api.history(link).isEmpty())
-        assertEquals(listOf(null, "Bearer fixture-old", "Bearer fixture-new"),
+        assertEquals(listOf("Bearer fixture-old", "Bearer fixture-new"),
             requests.map { it.getRequestProperty("Authorization") })
     }
 
@@ -316,7 +348,7 @@ class ReleaseTest {
             assertFalse(limit.primary)
             assertTrue(limit.message!!.contains("二次制限"))
         }
-        assertNull(requests.single().getRequestProperty("Authorization"))
+        assertEquals("Bearer fixture-common", requests.single().getRequestProperty("Authorization"))
     }
 
     @Test fun simultaneousLimitsHonorSecondaryCooldownBeforeAllowingPrimaryFallback() {
@@ -345,7 +377,7 @@ class ReleaseTest {
         val limit = assertThrows(GitHubRateLimitFailure::class.java) { api.history(link) }
         assertFalse(limit.primary)
         assertTrue(limit.message!!.contains("種別未確定"))
-        assertNull(requests.single().getRequestProperty("Authorization"))
+        assertEquals("Bearer fixture-common", requests.single().getRequestProperty("Authorization"))
     }
 
     @Test fun rejectsAuthFailureDowngradeTruncationAndWrongDigest() {

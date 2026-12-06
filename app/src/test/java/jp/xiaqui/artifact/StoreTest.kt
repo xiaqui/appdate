@@ -30,6 +30,18 @@ class StoreTest {
         assertEquals(listOf(row), restored.visible)
         assertNotEquals(x.identity(), x.copy(updated="changed").identity())
     }
+    @Test fun legacyDescriptorReencodedWithEmptyDirectUrlStillNeedsReleaseConfirmation() {
+        val asset = ReleaseApk(7, "app.apk", 3, null)
+        val release = StoreRelease(3, "v1", "2026", false, listOf(asset))
+        val encoded = org.json.JSONObject(CatalogCodec.encode(Registration("o/r", true, "old", history = listOf(release))))
+        val row = encoded.getJSONArray("history").getJSONObject(0).getJSONArray("assets").getJSONObject(0)
+        row.remove("needsReleaseCheck")
+        assertEquals("", row.getString("checksumDownloadUrl"))
+        val legacy = CatalogCodec.decode(encoded.toString()).history.single().assets.single()
+        assertTrue(legacy.needsReleaseCheck)
+        assertEquals(3L, legacy.releaseId)
+    }
+
     @Test fun migratesOldGitHubInspectionKeysWithoutReDownloading() {
         val a = ReleaseApk(1, "demo.apk", 2, "abc", "previous")
         val info = apk.copy(sdk = ApkSdk(23, 35), sdkChecked = true)

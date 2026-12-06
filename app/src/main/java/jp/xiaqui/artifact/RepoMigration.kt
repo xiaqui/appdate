@@ -10,7 +10,7 @@ internal class RepoMigration(context: Context,
         val api = RepoIdentityApi(object : ReleaseAuth {
             override fun tokenFor(repository: String) = vault.readToken(repository, true)
             override fun commonToken() = vault.readToken("@common", true)
-        })
+        }, GitHubRateLimits.app)
         val lookup: (String, Long, String) -> RepoIdentity = { name, id, credentials -> api.resolve(name, id, credentials) }
         lookup
     }, private val proveHistory: (Registration, String) -> Unit = { r, name ->
@@ -24,8 +24,10 @@ internal class RepoMigration(context: Context,
             val api = GitHubReleases(object : ReleaseAuth {
                 override fun tokenFor(repository: String) = vault.readToken(r.repo, true)
                 override fun commonToken() = vault.readToken("@common", true)
-            })
+            }, GitHubRateLimits.app)
             try { api.confirmRelease(ReleaseLink(name, null, null, true), anchor) }
+            catch (limit: GitHubRateLimitFailure) { throw limit }
+            catch (interrupted: InterruptedException) { throw interrupted }
             catch (_: Exception) { throw ImportFailure("旧GitHub IDが未記録で、保存履歴のRelease IDを現在repoで確認できません。旧データを保持しました。権限・通信を確認して再試行してください。履歴のReleaseが削除済みなら推測移行しません。") }
         }
     }) {
