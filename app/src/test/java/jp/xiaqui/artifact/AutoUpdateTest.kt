@@ -13,19 +13,19 @@ class AutoUpdateTest {
 
     private val installed=ApkInfo("pkg","Old Name","2",2,"AA",ApkSdk(23,35))
     private fun row(code: Long, auto: Boolean=true, pending: Boolean=false) = RetainedApk("pkg~$code.apk","pkg",code,"AA",100,code,auto,pending,true)
-    @Test fun cleanupOnlyRemovesOldAutoAndKeepsRecoveryAndPending() {
+    @Test fun cleanupKeepsRecoveryPendingAndNonReacquirableImports() {
         val rows=listOf(row(1),row(2),row(3,pending=true))
         assertEquals(listOf("pkg~1.apk"),retentionPlan(rows,"pkg",100){installed})
-        assertNull(retentionPlan(rows.map { it.copy(automatic=false) },"pkg",100){installed})
-        assertNull(retentionPlan(rows.map { it.copy(pending=true) },"pkg",100){installed})
-        assertNull(retentionPlan(rows,"pkg",100){null})
-        assertNull(retentionPlan(rows.map { it.copy(valid=false) },"pkg",100){installed})
+        assertNull(retentionPlan(rows.map { it.copy(reacquirable=false) },"pkg",100){installed})
+        assertNull(retentionPlan(rows.map { it.copy(protected=true) },"pkg",100){installed})
+        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows,"pkg",100){null})
+        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows.map { it.copy(valid=false) },"pkg",100){installed})
     }
     @Test fun globalLimitAndUnknownLegacyAreProtected() {
         val unknown=(1..24).map { row(it.toLong(),auto=false).copy(pkg="other$it",name="other$it.apk") }
         assertNull(retentionPlan(unknown,"pkg",100){installed})
         val huge=listOf(row(1).copy(bytes=512L*1024*1024))
-        assertNull(retentionPlan(huge,"pkg",100){installed})
+        assertEquals(listOf("pkg~1.apk"),retentionPlan(huge,"pkg",100){null})
         assertEquals(emptyList<String>(),retentionPlan(listOf(row(2)),"pkg",100){installed})
     }
     @Test fun perPackageLimitNeverDeletesAnUnrelatedOlderApk() {
@@ -35,6 +35,33 @@ class AutoUpdateTest {
             if (requested=="other") installed.copy(pkg="other") else installed
         })
     }
+    @Test fun countAndCapacityChooseOldestWithStableTies() {
+        val rows = (1..24).map { index ->
+            row(index.toLong()).copy(name = "release-%02d.apk".format(index), pkg = "pkg$index",
+                bytes = 21L * 1024 * 1024, time = 2, protected = index == 1)
+        }.reversed()
+        assertEquals(listOf("release-02.apk"), retentionPlan(rows, "next", 100) { null })
+        assertEquals(listOf("release-02.apk", "release-03.apk", "release-04.apk"),
+            retentionPlan(rows, "next", 60L * 1024 * 1024) { null })
+    }
+
+    @Test fun vpnWifiCellAndUncertainRoutesAreDistinct() {
+        assertTrue(classifyNetwork(true, true, true, false, false).wifi)
+        assertTrue(classifyNetwork(true, true, true, false, true).wifi)
+        val vpnCell = classifyNetwork(true, true, false, true, true)
+        assertFalse(vpnCell.wifi)
+        assertFalse(vpnCell.uncertain)
+        val unknown = listOf(classifyNetwork(true, null, false, false, false),
+            classifyNetwork(true, true, false, false, true), classifyNetwork(true, true, true, true, true))
+        for (state in unknown) {
+            assertTrue(state.uncertain)
+            assertFalse(downloadAllowed(state, true, false))
+            assertTrue(downloadAllowed(state, true, true))
+        }
+        assertFalse(downloadAllowed(classifyNetwork(false, null, false, false, false), true, true))
+        assertFalse(downloadAllowed(classifyNetwork(true, false, true, false, false), true, true))
+    }
+
     @Test fun retentionUsesLedgerPackageWhenFilenamePrefixWasTruncated() {
         val longPackage="jp.xiaqui."+"a".repeat(120)
         assertEquals(longPackage,retainedPackage("${longPackage.take(90)}~1.apk",longPackage))

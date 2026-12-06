@@ -50,7 +50,10 @@ internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) =
         api.download(ReleaseLink(source.repository, null, null, true), apk, target, allowed)
     override fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit) =
-        api.checksum(ReleaseLink(source.repository, null, null, true), attachment, allowed)
+        checksum(source, attachment, "", null, allowed)
+
+    fun checksum(source: DistributionSource, attachment: ChecksumAsset, downloadUrl: String, digest: String?, allowed: () -> Unit) =
+        api.checksum(ReleaseLink(source.repository, null, null, true), attachment, downloadUrl, digest, allowed)
 }
 
 /** Forgejo v1 API adapter. Tokens are scoped to one normalized server and are never sent to redirects. */

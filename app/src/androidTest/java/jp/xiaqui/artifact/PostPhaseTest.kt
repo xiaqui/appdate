@@ -47,6 +47,46 @@ class PostPhaseTest {
         } finally { vault.forget(a); vault.forget(b) }
     }
 
+    @Test fun visibleHomeUpdatesWhenTheCatalogPublishesANewVersion() {
+        val settings = AutoSettings(context)
+        val startup = settings.startupEnabled
+        val periodic = settings.periodicEnabled
+        settings.startupEnabled = false
+        settings.periodicEnabled = false
+        val catalog = Catalog(context)
+        val repo = "fixture/live-home"
+        val registration = catalog.register(null, repo, true)
+        val installed = Installation.describe(context, File(context.applicationInfo.sourceDir))
+        fun publish(version: String, id: Long) {
+            val asset = ReleaseApk(id, "fixture.apk", 10, null, releaseId = id)
+            catalog.update(registration) {
+                it.copy(fetched = 1, history = listOf(StoreRelease(id, version, "2026-01-01T00:00:00Z", false, listOf(asset))),
+                    inspected = mapOf(asset.identity() to installed.copy(label = "AAA Live Home", version = version)))
+            }
+        }
+        publish("fixture-old", 1)
+        val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            fun visibleVersion(version: String): Boolean {
+                var visible = false
+                inst.waitForIdleSync()
+                inst.runOnMainSync {
+                    visible = all(activity.window.decorView).filterIsInstance<TextView>().any { version in it.text.toString() }
+                }
+                return visible
+            }
+            assertTrue(visibleVersion("fixture-old"))
+            publish("fixture-new", 2)
+            assertTrue(visibleVersion("fixture-new"))
+            assertFalse(visibleVersion("fixture-old"))
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+            catalog.remove(repo)
+            settings.startupEnabled = startup
+            settings.periodicEnabled = periodic
+        }
+    }
+
     // CI invokes these separately with a force-stop between the two instrumentations.
     @Test fun processSeed() {
         val vault = StoredAuth(context)

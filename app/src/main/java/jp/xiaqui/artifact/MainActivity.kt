@@ -18,7 +18,7 @@ open class MainActivity : Activity() {
     private var generation = 0
     private var source: Uri? = null
     private val auth by lazy { StoredAuth(this) }
-    private val releases by lazy { GitHubReleases(auth) }
+    private val releases by lazy { GitHubReleases(auth, GitHubRateLimits.app) }
     private var diagnostic = ""
     private var saved: File? = null
     private var protectedApk: File? = null
@@ -172,26 +172,43 @@ open class MainActivity : Activity() {
         work("Release一覧を取得中…", { releases.releases(link) }) { items ->
             page(link.repository)
             if (items.isEmpty()) text("公開済みReleaseがありません。")
-            items.forEach { item -> button(item.tag) { selectAsset(link.copy(tag = item.tag), item.id) } }
+            items.forEach { item -> button(item.tag) {
+                val tagged = link.copy(tag = item.tag)
+                val assets = item.embeddedAssets
+                if (assets == null) selectAsset(tagged, item.id) else showAssets(tagged, assets)
+            } }
             button("戻る") { home() }
         }
     }
 
     private fun selectAsset(link: ReleaseLink, releaseId: Long?) {
-        work("APK Assetを取得中…", { releases.assets(link, releaseId) }) { assets ->
-            when (assets.size) {
-                0 -> home("指定したReleaseに対象のAPK Assetがありません。")
-                1 -> downloadRelease(link, assets.single())
-                else -> {
-                    page("保存するRelease APK")
-                    assets.forEach { apk -> button(apk.name) { downloadRelease(link, apk) } }
-                    button("戻る") { home() }
-                }
+        work("APK Assetを取得中…", { releases.assets(link, releaseId) }) { showAssets(link, it) }
+    }
+
+    private fun showAssets(link: ReleaseLink, assets: List<ReleaseApk>) {
+        when (assets.size) {
+            0 -> home("指定したReleaseに対象のAPK Assetがありません。")
+            1 -> downloadRelease(link, assets.single())
+            else -> {
+                page("保存するRelease APK")
+                assets.forEach { apk -> button(apk.name) { downloadRelease(link, apk) } }
+                button("戻る") { home() }
             }
         }
     }
 
     private fun downloadRelease(link: ReleaseLink, apk: ReleaseApk) {
+        val network = networkState(this)
+        when {
+            !network.connected -> android.app.AlertDialog.Builder(this).setMessage(network.description).setPositiveButton("閉じる", null).show()
+            network.wifi -> downloadRelease(link, apk, false)
+            else -> android.app.AlertDialog.Builder(this).setMessage(network.description + "このAPKを今回だけ取得しますか？")
+                .setNegativeButton("戻る", null)
+                .setPositiveButton("今回のみ許可") { _, _ -> downloadRelease(link, apk, true) }.show()
+        }
+    }
+
+    private fun downloadRelease(link: ReleaseLink, apk: ReleaseApk, override: Boolean) {
         val directory = session
         work("APKをダウンロード中…", {
             directory.deleteRecursively()
@@ -199,9 +216,9 @@ open class MainActivity : Activity() {
             val staged = File(directory, "release.apk")
             val origin = integrity.github(link.repository)
             integrity.observe(origin, listOf(StoreRelease(apk.releaseId, link.tag.orEmpty(), "", false, listOf(apk))))
-            fun allowed() = requireApkNetwork(this, "取得", override = true)
+            fun allowed() = requireApkNetwork(this, "取得", override)
             releases.download(link, apk, staged, ::allowed)
-            val binding = integrity.verify(origin, apk, staged) { releases.checksum(link, it, ::allowed) }
+            val binding = integrity.verify(origin, apk, staged) { releases.checksum(link, it, apk.checksumDownloadUrl, apk.checksumDownloadDigest, ::allowed) }
             checkReleaseApk(staged)
             saveApk(staged, apk.name, directory, link, apk, listOf(binding))
         }) { (file, metadata) -> confirm(file, metadata) }
@@ -212,10 +229,11 @@ open class MainActivity : Activity() {
         val metadata = Installation.inspect(this, candidate)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val origin = if (link != null) "GitHub Release" else if (source?.scheme == "content") "端末ファイル" else "共有URL"
+        var removed = 0
         val dest = shelf.save(candidate, name, Installation.describe(this, candidate), origin,
-            link?.repository, link?.tag, asset, bindings = bindings)
+            link?.repository, link?.tag, asset, bindings = bindings, onCleanup = { removed = it })
         directory.deleteRecursively()
-        return dest to metadata
+        return dest to if (removed == 0) metadata else "$metadata\n古いAPKを${removed}件整理しました。"
     }
 
     private fun persist(entry: String?) {
@@ -240,15 +258,20 @@ open class MainActivity : Activity() {
         super.onStop()
     }
 
+    private fun protectSaved(file: File) {
+        if (protectedApk == file) return
+        protectedApk?.let(shelf::release)
+        shelf.protect(file)
+        protectedApk = file
+    }
+
     private fun showSaved(file: File) {
-        if (protectedApk != file) {
-            protectedApk?.let(shelf::release)
-            shelf.protect(file); protectedApk=file
-        }
+        protectSaved(file)
         work("APKを確認中…", { Installation.inspect(this, file) }) { confirm(file, it) }
     }
 
     private fun confirm(file: File, metadata: String, message: String = "") {
+        protectSaved(file)
         saved = file
         details = metadata
         page("保存済みAPKの確認")

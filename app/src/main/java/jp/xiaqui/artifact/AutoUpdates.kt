@@ -65,26 +65,52 @@ internal fun unchangedRegistration(initial: Registration, current: Registration?
     current != null && (current.refreshBaseRevision ?: current.revision) ==
         (initial.refreshBaseRevision ?: initial.revision)
 
-internal data class NetworkState(val connected: Boolean, val wifi: Boolean)
-internal fun networkState(context: Context): NetworkState {
-    val manager=context.getSystemService(ConnectivityManager::class.java)
-    val caps=manager.getNetworkCapabilities(manager.activeNetwork)
-    return networkState(caps)
+internal data class NetworkState(val connected: Boolean, val wifi: Boolean, val uncertain: Boolean = false) {
+    val description: String get() = when {
+        !connected -> "利用できる通信経路がありません。"
+        uncertain -> "既定の通信経路がWi-Fiか確認できません。"
+        else -> "既定の通信経路はWi-Fi以外です。"
+    }
 }
 
-private fun networkState(caps: NetworkCapabilities?) = NetworkState(
-    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
-    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+internal fun classifyNetwork(active: Boolean, internet: Boolean?, wifi: Boolean, nonWifi: Boolean, vpn: Boolean) =
+    when {
+        !active || internet == false -> NetworkState(false, false)
+        internet == null || wifi && nonWifi || vpn && !wifi && !nonWifi -> NetworkState(true, false, true)
+        else -> NetworkState(true, wifi)
+    }
+
+private fun sampledNetwork(manager: ConnectivityManager): Pair<Network?, NetworkCapabilities?> {
+    val first = manager.activeNetwork
+    val capabilities = first?.let(manager::getNetworkCapabilities)
+    val current = manager.activeNetwork
+    return if (first == current) current to capabilities else current to null
+}
+
+private fun networkState(active: Network?, caps: NetworkCapabilities?) = classifyNetwork(
+    active != null, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+    listOf(NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET,
+        NetworkCapabilities.TRANSPORT_BLUETOOTH, NetworkCapabilities.TRANSPORT_WIFI_AWARE,
+        NetworkCapabilities.TRANSPORT_LOWPAN, NetworkCapabilities.TRANSPORT_USB,
+        NetworkCapabilities.TRANSPORT_SATELLITE).any { caps?.hasTransport(it) == true },
+    caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 )
 
+internal fun networkState(context: Context): NetworkState {
+    val (active, caps) = sampledNetwork(context.getSystemService(ConnectivityManager::class.java))
+    return networkState(active, caps)
+}
+
 internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException()
     val manager = context.getSystemService(ConnectivityManager::class.java)
-    val active = manager.activeNetwork
-    val caps = manager.getNetworkCapabilities(active)
-    if (downloadAllowed(networkState(caps), wifiOnly = true, override = override)) return
+    val (active, caps) = sampledNetwork(manager)
+    val state = networkState(active, caps)
+    if (downloadAllowed(state, wifiOnly = true, override = override)) return
 
     val details = networkDiagnostic(manager, active, caps)
-    throw UpdateDeferred("Wi-Fi待ち・通信切断のため${operation}を保留しました（$details）。")
+    throw UpdateDeferred("${state.description}${operation}を保留しました（$details）。")
 }
 
 // The active capabilities come from the gate, not a second network sample.
@@ -107,7 +133,7 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
     } catch (_: SecurityException) {
         "unavailable"
     }
-    val internet = networkState(caps).connected
+    val internet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ?: "unknown"
     val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     return "active=$transports, internet=$internet, validated=${validated ?: "unknown"}, otherWifi=$otherWifi"
 }
@@ -205,7 +231,7 @@ internal object AutoUpdates {
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
                 if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size)
-            for(repo in repos) {
+            for (repo in repos) StoreService.CheckedDownload().use { checked ->
                 if(Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                 val initial=catalog.get(repo)
                 if (initial == null) {
@@ -213,12 +239,12 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    continue
+                    return@use
                 }
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
                 if(!manual) {
                     val inspectApks=automaticInspectionAllowed(settings.downloadEnabled,networkState(context))
-                    service.refresh(initial,inspectApks) {
+                    service.refresh(initial, inspectApks, checked = checked) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                         if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                         requireApkNetwork(context, "APK解析")
@@ -230,19 +256,19 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    continue
+                    return@use
                 }
                 var outcome="メタデータ確認済み"
                 if(r.error.isNotEmpty()) { failures++; outcome=r.error }
                 else if (manual || settings.downloadEnabled) {
                     try {
-                        outcome=service.prepareUpdate(r) {
+                        outcome=service.prepareUpdate(r, checked) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                             if (!manual && !settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                             requireApkNetwork(context, "取得", override)
                         }
                         when {
-                            outcome=="取得成功" || outcome=="保存済み" -> success++
+                            outcome.startsWith("取得成功") || outcome=="保存済み" -> success++
                             outcome.startsWith("保留") -> held++
                         }
                     } catch(e: Exception) {

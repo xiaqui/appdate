@@ -61,6 +61,28 @@ class RepoImportTest {
             it.getRequestProperty("Authorization") == "Bearer fixture" && !it.instanceFollowRedirects })
     }
 
+    @Test fun repoAndReleaseRequestsShareCooldownOnlyForTheSameCredential() {
+        var now = 0L
+        val limits = GitHubRateLimits { now }
+        var requests = 0
+        val list = GitHubRepos(limits) { url ->
+            requests++
+            Reply(url, 429, "", mapOf("Retry-After" to "2"))
+        }
+        val releases = GitHubApkReleases(limits) { url ->
+            requests++
+            Reply(url, 200, "[]")
+        }
+        val repo = RemoteRepo(1, "owner/repo")
+        assertThrows(ImportFailure::class.java) { list.page("first", 1) }
+        assertThrows(ImportFailure::class.java) { releases.page("first", repo, 1) }
+        assertEquals(1, requests)
+        assertFalse(releases.page("second", repo, 1).found)
+        now = 2_000
+        assertFalse(releases.page("first", repo, 1).found)
+        assertEquals(3, requests)
+    }
+
     @Test fun releaseFailureIsDeferredWhileOtherReposContinueAndExistingIsNeverFiltered() {
         val rows = listOf(RemoteRepo(1,"o/has"), RemoteRepo(2,"o/private"), RemoteRepo(3,"o/none"), RemoteRepo(4,"o/existing"))
         var probes = 0

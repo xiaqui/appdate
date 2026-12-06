@@ -128,7 +128,7 @@ internal class SavedShelf(private val context: Context) {
 
     fun save(staged: File, name: String, info: ApkInfo, source: String, repo: String? = null,
         tag: String? = null, asset: ReleaseApk? = null, automatic: Boolean = false,
-        bindings: List<ReleaseBinding> = emptyList()): File = synchronized(lock) {
+        bindings: List<ReleaseBinding> = emptyList(), onCleanup: (Int) -> Unit = {}): File = synchronized(lock) {
         val sha = sha256File(staged)
         if (bindings.any { !integrity.permits(it) || it.expected != null && it.expected != sha })
             throw ImportFailure("SHA256SUMSの検証結果が保存APKと一致しません。")
@@ -144,17 +144,34 @@ internal class SavedShelf(private val context: Context) {
                 return@synchronized existing
             }
         }
-        makeRoom(info.pkg, staged.length(), automatic)
+        if (staged.length() !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です（単体128 MiB）。")
+        val plan = cleanupPlan(info.pkg, staged.length())
         val r = JSONObject().put("source",source).put("repo",repo).put("tag",tag).put("asset",asset?.identity())
             .put("name",name).put("package",info.pkg).put("versionCode",info.code).put("versionName",info.version)
             .put("label",info.label).put("automatic",automatic).put("pending",automatic)
             .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
             .put("sha256",sha).put("signer",info.signer).put("savedAt",System.currentTimeMillis())
         writeBindings(r, bindings)
-        ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit=false) { file ->
-            if (!ledger.edit().putString(file.name,r.toString()).commit())
-                throw ImportFailure("APKの検証履歴を保存できません。")
+        var reserved: File? = null
+        val saved = try {
+            ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit = false,
+                plannedRemovals = plan.toSet()) { file ->
+                reserved = file
+                if (!ledger.edit().putString(file.name, r.toString()).commit())
+                    throw ImportFailure("APKの検証履歴を保存できません。")
+            }
+        } catch (failure: Exception) {
+            reserved?.takeUnless(File::exists)?.let { ledger.edit().remove(it.name).commit() }
+            throw failure
         }
+        try {
+            for (old in plan) removeRetainedApk(old)
+        } catch (failure: ImportFailure) {
+            if (saved.delete()) ledger.edit().remove(saved.name).commit()
+            throw failure
+        }
+        if (plan.isNotEmpty()) onCleanup(plan.size)
+        saved
     }
 
     private fun writeBindings(record: JSONObject, rows: List<ReleaseBinding>) {
@@ -180,26 +197,50 @@ internal class SavedShelf(private val context: Context) {
             if (!ledger.edit().putString(file.name,r.toString()).commit()) throw ImportFailure("APKの保護設定を保存できません。")
         }
     }
-    private fun makeRoom(pkg: String, bytes: Long, allowAutomaticCleanup: Boolean) {
-        val rows=dir.listFiles().orEmpty().filter { it.isFile }.map { f ->
-            val r=record(f)
-            val signer=r?.optString("signer").orEmpty()
-            val valid=r != null && runCatching { authorizedHash(f,r) }.isSuccess
-            RetainedApk(f.name,retainedPackage(f.name,r?.optString("package").orEmpty()),r?.optLong("versionCode") ?: 0,signer,
-                f.length(),r?.optLong("savedAt") ?: 0,r?.optBoolean("automatic") == true,r?.optBoolean("pending") == true || f.name in active,valid)
+    private fun cleanupPlan(pkg: String, bytes: Long): List<String> {
+        val files = dir.listFiles().orEmpty().filter(File::isFile)
+        val records = files.associateWith(::record)
+        val sizes = files.map { file ->
+            val r = records[file]
+            RetainedApk(file.name, retainedPackage(file.name, r?.optString("package").orEmpty()),
+                r?.optLong("versionCode") ?: 0, r?.optString("signer").orEmpty(), file.length(),
+                r?.optLong("savedAt")?.takeIf { it > 0 } ?: file.lastModified(),
+                r?.optBoolean("automatic") == true || !r?.optString("asset").isNullOrBlank() &&
+                    !r?.optString("repo").isNullOrBlank(),
+                file.name in active, valid = false)
         }
-        if (!allowAutomaticCleanup) {
-            if (!storageFits(rows,pkg,bytes))
-                throw ImportFailure("保存上限です。「保存したAPK」で不要な世代を削除して再試行してください。")
-            return
+        if (storageFits(sizes, pkg, bytes)) return emptyList()
+        val local = sizes.map { it.pkg }.distinct().associateWith {
+            runCatching { Installation.installed(context, it) }.getOrNull()
         }
-        val plan=retentionPlan(rows,pkg,bytes) { Installation.installed(context,it) }
-            ?: throw UpdateDeferred("保存上限のため保留。手動保存・インストール待ち・唯一の復旧APKは自動削除しません。「保存したAPK」で整理してください。")
-        for (name in plan) {
-            val file=File(dir,name); val r=record(file) ?: continue
-            r.put("removedAt",System.currentTimeMillis())
-            if (!ledger.edit().putString(name,r.toString()).commit()) throw ImportFailure("整理履歴を保存できません。")
-            if (!file.delete()) throw ImportFailure("旧自動取得APKを整理できません。取得を保留します。")
+        val rows = files.zip(sizes).map { (file, size) ->
+            val r = records[file]
+            val installed = local[size.pkg]
+            val awaitingInstall = r?.optBoolean("pending") == true &&
+                (installed == null || installed.signer != size.signer || installed.code < size.code)
+            val manualUpdate = installed != null && installed.signer == size.signer && installed.code < size.code
+            val compatibleRecovery = installed != null && installed.signer == size.signer &&
+                installed.code >= size.code && r != null &&
+                ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
+                    it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
+                } && runCatching { authorizedHash(file, r) }.isSuccess
+            size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery)
+        }
+        return retentionPlan(rows, pkg, bytes) { local[it] }
+            ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
+    }
+
+    private fun removeRetainedApk(name: String) {
+        val file = File(dir, name)
+        val previous = record(file) ?: throw ImportFailure("整理するAPKの保存情報を確認できません。")
+        val history = JSONObject(previous.toString()).put("removedAt", System.currentTimeMillis())
+        if (!ledger.edit().putString(name, history.toString()).commit()) {
+            ledger.edit().putString(name, previous.toString()).commit()
+            throw ImportFailure("APKの整理履歴を保存できません。")
+        }
+        if (!file.delete()) {
+            ledger.edit().putString(name, previous.toString()).commit()
+            throw ImportFailure("古い保存APKを整理できません。")
         }
     }
     fun ready(): List<Pair<File,ApkInfo>> = synchronized(lock) {
@@ -230,7 +271,7 @@ internal class SavedShelf(private val context: Context) {
             append("\n保存 " + StoreTime.local(r?.optLong("savedAt",file.lastModified()) ?: file.lastModified()))
             if (r?.has("package") == true) append("\n" + r.optString("package") + " " + r.optString("versionName") + " (" + r.optLong("versionCode") + ")")
             if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち（保護）" else "・安全な旧世代のみ整理対象")
-            if (r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
+            if (!file.isFile && r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
             if (!file.isFile) append("\n実体が見つかりません。履歴を保持しています。")
         }
     }
