@@ -21,6 +21,15 @@
 
 参考：GitHub公式 [PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)、[REST API best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)、[Release assets](https://docs.github.com/en/rest/releases/assets)。Pro調査とPR #19の実機所見は下の完了記録を参照。
 
+### 倫の実機検収差戻し（2026-12-07、PR #20）
+
+- 品質審査済みhead `e89769fda085eb3845fcb24e04eba23adca0f67b`、鍵なしCI 47674067908全5 job合格、通常Release v0.9.8/code25公開済み。実機検収は不合格・merge保留。既存Draft PR #20を継続し、製品修正が必要なら既公開版を上書きせず0.9.9/code26以降の未使用版を確認して使用する。
+- BIG実機：02:13 XIKINGのForgejo確認成功、GitHub Release一覧・匿名404、配布元選択なし。GitHubのxiaqui/xikingは接続でprivateと確認済み。社長は共通PATの選択対象からXIKINGを外していないと報告。02:18一括確認は成功3・失敗7、複数公開repoも403。02:20 Bubbleは02:17にRelease情報取得済みだが、今回はRelease一覧・匿名403（一次枠）、02:34以降再試行表示。Handは社長報告ではBIGほど不安定でない。02:17取得の認証方式、BIGの共通PAT保存/読出し/送信状態、最初の認証応答、実通信か待機中の拒否かは未確定。
+- **認証経路の診断欠落を優先修正。** GitHubReleases.readは共通PATで通常401/403/404を受けるとcommon=nullで再試行し、最初の応答を表示から失う。匿名403/404だけではPAT未設定と認証拒否後のfallbackを区別できない。既存認証画面/詳細エラーを最小限改善し、個別/共通PATの有無・読出し可否、実際に選択した認証方式、最初のHTTP状態と匿名fallbackの結果、一次/二次枠、要求未送信の待機を区別する。成功時も認証方式を簡潔に確認可能にする。PAT値・認証ヘッダ・トークンのハッシュ・署名付きURL・IPを表示/記録しない。既存設定・登録を保持し、PAT再入力や権限拡大、全repo再列挙を調査の前提にしない。
+- BIGで共通PATが選ばれない/拒否される理由を、保存認証・repo別認証の優先順・各要求の実経路・既存キャッシュ・応答で切り分ける。公開repoの匿名fallbackは正当な場合だけ維持し、privateと確認済みのrepoで認証拒否を匿名404にすり替えない。匿名枠待機中も最初の認証エラーを失わない。同一認証の確定的な失効等で無意味な再試行を繰り返さない。認証切替で二次制限を回避しない。原因未確定のままBIGのPATが無効と断定しない。
+- XIKINGの複数配布元について、Forgejo成功・GitHub失敗時に候補が保留になる理由を実際のsource resolutionと検査状態から調査する。同一性・SHA256SUMS・版・署名・競合・未解析の既存安全条件は緩和しない。条件を満たす既知の正常APK/配布元が利用可能な場合は既存fallbackを機能させ、保留が必要なら具体的理由を示す。配布元の自動解除や強制選択を行わない。
+- fixtureで共通PATなし、共通PAT成功、401/403/404から匿名成功/404/一次枠停止、個別PAT、既知private、待機中未送信、認証変更後の復帰を再現し、元の失敗と最終結果が識別可能であること、不要な匿名要求を抑えることを確認。公開直接取得API 0回、鮮度管理、ETag、保存整理、Forgejoの関連回帰を維持。最小修正、段階保存、最新headの鍵なしCI・独立再レビュー後に倫へ返す。正式配送・Release公開・mergeは再審査合格まで禁止。
+
 ## 完了済み状態：0.9.7 実機検収・マージ完了（2026-12-07）
 
 - 社長実機報告：「自動で一番古いのが消されて自動ダウンロードされて通知きた」「まじおk」。古いAPKの自動整理・自動取得・通知の一連の動作を実機合格とする。
