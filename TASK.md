@@ -1,8 +1,8 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：0.9.8 GitHub API節約と認証経路の最適化（2026-12-07、社長承認済み）
+## 現在のWork実行対象（唯一）：0.9.9 PR #20のETag撤去・最小化（2026-12-07、社長承認済み）
 
-目的：公開APKの取得を匿名REST API枠に依存させず、既存PATとキャッシュを活用して日常更新の停止を減らす。0.9.7/code24は2026-12-07に社長の実機検収・まじおkを経てPR #19をmerge済み。既公開APKを上書きせず、現在の実行対象は本節のみとする。統合後の最新mainを基点とする新規branch・Draft PRを使用。版は0.9.8/code25を候補に最新公開版を確認して決める。PR #16および他repoは変更しない。
+目的：公開APKの取得を匿名REST API枠に依存させず、既存PATとキャッシュを活用して日常更新の停止を減らす。0.9.7/code24は2026-12-07に社長の実機検収・まじおkを経てPR #19をmerge済み。既公開APKを上書きせず、現在の実行対象は本節のみとする。0.9.8/code25は公開済み。BIGのPAT再登録・一括更新で復旧し、XIKING上書き成功を社長が確認した。既存Draft PR #20を継続し、ETag関連だけ撤去する。新版は0.9.9/code26を候補に未使用版を確認する。PR #16および他repoは変更しない。
 
 ### 必須仕様
 
@@ -10,18 +10,27 @@
 - 公開APKとSHA256SUMSは、確認済みRelease/Assetの正規browser_download_urlと必要なdigestを用いた匿名HTTPS直接取得を維持・優先する。PAT付きで取得した公開メタデータからも直接取得できる。直接取得の条件不足や匿名取得不可の場合のみ既存Asset ID API経路を用いる。privateのAPK/照合ファイルは正当なPAT付きAsset APIで取得し、200または転送を処理する。Authorizationは信頼済みGitHub APIへの初回要求のみ、github.com直接URLや転送先には送らない。公開・非公開をURLの存在だけから断定しない。repo/Release/Assetの同一性、サイズ・SHA-256・必要なSHA256SUMS・package・署名・版・OS・Wi-Fi条件と既存の複数配布元競合判定を維持する。Forgejoの経路は変更しない。
 - 0.9.6以前のキャッシュの直接URL等不足を、API利用可能なときに対象Releaseの確認で補完する。取得済みメタデータはAPK転送/解析の失敗で捨てず、未検査・前回確認・失敗を表示上区別する。認証変更/配布元変更/Asset変更時の古い照合情報の誤再利用を防ぐ。URLの推測やスクレイピングをしない。既存キャッシュ・履歴・検証済みAPKを活用し、既知公開Assetの保存に不要なAPI要求を行わない。
 - 起動・外部アプリからの復帰時は既存の確認時刻を使い、最近成功した配布元の自動API確認を省略する。鮮度の初期案は1時間。手動の個別/一括更新確認、新規登録/配布元・認証変更後の必要確認は維持し、サーバー指定待機は守る。復帰中に重複した要求は実行直前にも鮮度を再判定する。インストーラ復帰時の導入状態表示はローカルで更新し、通信省略のため遅らせない。未取得/失敗分を成功扱いせず、制限中でも確認済み情報・保存APK・利用可能な別配布元を使えること。
-- 認証付きメタデータGETのETag/If-None-Matchを既存キャッシュに最小限導入する。304は対応する保存済み応答が有効な場合にだけ再利用し、repo/endpoint/query/認証範囲の違い、PAT変更、欠損キャッシュを混同しない。匿名304を一次枠消費ゼロと仮定しない。200/304と実リクエスト数を測定する。既存キャッシュに安全に載せられない場合は実効性・理由を報告し、過剰設計せず優先項目を完了する。
+- 社長決定：ETag/If-None-Matchによる条件付きGETを撤去する。GitHubReleases/GitHubRateLimitsのETag専用応答本文キャッシュ・304再利用分岐・関連上限管理・ETag専用fixtureおよび現行README説明だけを整理し、通常の認証付き/匿名GETに戻す。既存CatalogのRelease/Asset情報・鮮度・解析結果・APKキャッシュ・認証別rate-limit待機を撤去しない。ETag削除のための代替キャッシュや新しい仕組みを作らない。
 - 全履歴の取得分離と固定名SHA256SUMSによる変更検知は後続候補のまま。今回、最新Releaseの意味・プレリリース選択・既存履歴仕様を勝手に変えない。新規PAT、設定画面、権限、外部proxy、静的manifest、中央管理基盤、永続監査台帳は追加しない。
 - 0.9.7の古いAPK自動整理を維持し、保存の回帰を確認。実機検収で具体的な保存拒否が判明した場合のみ原因に応じて最小修正を検討する。旧APKの一斉削除やインストール済みアプリ・データ・PAT・履歴の消去は禁止。
 
 ### 検証・完了条件
 
-- HTTP fixtureで既存共通PAT優先、個別PAT優先、PATなし公開repo、fine-grained PAT選択対象外相当の公開repo、期限切れ/権限拒否、private、一次/二次枠、解除後復帰、公開APKとSHA256SUMS直接取得のAPI 0回、private API 200/302、転送先Authorizationなし、旧キャッシュ補完、メタデータ成功後のAPK失敗からの再開、ETag 200/304とキャッシュ欠損を確認。PAT値や署名付きURLのログなし。短時間復帰の追加API 0回、手動確認維持、通常小規模repoのメタデータ確認原則1要求を目標に計測。実APIの枠を故意に枯渇させない。
+- HTTP fixtureで既存共通PAT優先、個別PAT優先、PATなし公開repo、fine-grained PAT選択対象外相当の公開repo、期限切れ/権限拒否、private、一次/二次枠、解除後復帰、公開APKとSHA256SUMS直接取得のAPI 0回、private API 200/302、転送先Authorizationなし、旧キャッシュ補完、メタデータ成功後のAPK失敗からの再開、ETag専用状態・If-None-Match送信・304再利用がなく、通常GETで動作することを確認。PAT値や署名付きURLのログなし。短時間復帰の追加API 0回、手動確認維持、通常小規模repoのメタデータ確認原則1要求を目標に計測。実APIの枠を故意に枯渇させない。
 - 既存の保存整理・署名/ハッシュ・データ互換・Wi-Fi・Forgejoを関連回帰。最新headの正式鍵なし単体/lint/build、既存API23/24/29/34 CI、独立レビューと修正、段階commit/push・WORK_PROGRESS更新・Draft PRで倫へ返す。既存applicationId・minSdk23・正式署名を維持する。正式配送・Release公開は倫の品質審査後のみ、mergeは社長の実機検収とまじおk後のみ。再ビルド・再署名・再配送なし。実機のPAT対象外公開repo読み取り・BIG/Hand差・古いAPK整理は未確認なら明記する。
 
-参考：GitHub公式 [PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)、[REST API best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)、[Release assets](https://docs.github.com/en/rest/releases/assets)。Pro調査とPR #19の実機所見は下の完了記録を参照。
+参考：GitHub公式 [PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)、[REST API best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)、[Release assets](https://docs.github.com/en/rest/releases/assets)。Pro調査とPR #19の実機所見は下の完了記録を参照。今回の変更範囲は次節の最小化指示に限定する。
 
-### 倫の実機検収差戻し（2026-12-07、PR #20）
+### 倫の再審査指示：ETagだけ撤去（2026-12-07、PR #20）
+
+- 社長実機報告：BIGは共通PATを入れ直した後、一括更新で成功3/失敗7から成功9/失敗1へ回復。XIKING 0.3.9のAPK保存と上書きインストール成功。PAT再登録で直ったと社長が確認した。匿名一次枠の解除予定より前に復旧したが、元の認証拒否の根因と実際の要求経路は未確定。残り1件の失敗原因も未確認。
+- 社長判断：共通PAT優先、公開Asset直接取得、起動/復帰時の重複確認省略、Release情報保持・再利用、旧キャッシュ補完、保存整理は維持。ETagはPAT優先と1時間の鮮度制御がある本規模では追加効果が限定的と判断し撤去する。実機でETag単独の効果を計測したわけではない。
+- 対象は品質審査済み・公開済み0.9.8 head `e89769fda085eb3845fcb24e04eba23adca0f67b` の既存Draft PR #20。変更はETag専用実装・試験・説明の撤去と必要な版更新に限る。通常GET・JSONの既存検証・認証優先順・匿名fallback・一次/二次制限・直接取得の検証・1時間鮮度・旧情報補完・既存保存整理に回帰がないことを既存試験とHTTP fixtureで確認し、短時間復帰の追加API 0回・既知公開Assetの追加API 0回を維持する。既公開v0.9.8を上書きしない。0.9.9/code26を候補に版衝突を確認する。
+- 下記の認証診断・複数配布元の追加改修差戻しは今回取り消す。認証失敗時の最初の応答が表示から消える点は既知の弱点として後続TODOに留め、再発時に検討する。新しい診断機構、配布元選択変更、認証仕様変更、他の最適化は実装しない。
+- 差分を最小に保ち、途中保存・正式鍵なしCI・独立レビュー後に倫へ返す。再審査合格まで正式配送・Release公開・merge禁止。既存PR #16、他repo、配送基盤・鍵・公開済みAPK・登録データには触れない。
+
+### 0.9.8実機検収差戻しの履歴（取り消し・再実行禁止）
+
 
 - 品質審査済みhead `e89769fda085eb3845fcb24e04eba23adca0f67b`、鍵なしCI 47674067908全5 job合格、通常Release v0.9.8/code25公開済み。実機検収は不合格・merge保留。既存Draft PR #20を継続し、製品修正が必要なら既公開版を上書きせず0.9.9/code26以降の未使用版を確認して使用する。
 - BIG実機：02:13 XIKINGのForgejo確認成功、GitHub Release一覧・匿名404、配布元選択なし。GitHubのxiaqui/xikingは接続でprivateと確認済み。社長は共通PATの選択対象からXIKINGを外していないと報告。02:18一括確認は成功3・失敗7、複数公開repoも403。02:20 Bubbleは02:17にRelease情報取得済みだが、今回はRelease一覧・匿名403（一次枠）、02:34以降再試行表示。Handは社長報告ではBIGほど不安定でない。02:17取得の認証方式、BIGの共通PAT保存/読出し/送信状態、最初の認証応答、実通信か待機中の拒否かは未確定。
