@@ -13,11 +13,12 @@ class ReleaseTest {
     private val link = requireNotNull(ReleaseLink.parse("$base/tag/v1"))
     private val auth = SessionAuth().apply { use(link.repository, "fixture") }
 
-    private class Reply(val status: Int, val body: String = "", val redirect: String? = null)
+    private class Reply(val status: Int, val body: String = "", val redirect: String? = null, val headers: Map<String, String> = emptyMap())
     private class Exchange(url: URL, val reply: Reply) : HttpURLConnection(url) {
         override fun getResponseCode() = reply.status
         override fun getInputStream() = reply.body.byteInputStream()
-        override fun getHeaderField(name: String) = reply.redirect.takeIf { name == "Location" }
+        override fun getHeaderField(name: String) = reply.headers[name] ?: reply.redirect.takeIf { name == "Location" }
+        override fun getErrorStream() = reply.body.byteInputStream()
         override fun disconnect() {}
         override fun connect() {}
         override fun usingProxy() = false
@@ -156,7 +157,7 @@ class ReleaseTest {
         }
         val apk = ReleaseApk(5, "demo.apk", 3, null)
         val failure = assertThrows(AssetConnectionFailure::class.java) { api.download(link, apk, temp.newFile()) }
-        assertEquals("APK通信失敗（APK転送先・TLS）。", storeError(failure))
+        assertEquals("APK通信失敗（APK転送先・接続・TLS）。", storeError(failure))
         assertSame(cause, failure.cause)
     }
 
@@ -169,6 +170,87 @@ class ReleaseTest {
             api.download(link, apk, temp.newFile()) { if (++checks == 2) throw deferred }
         }
         assertSame(deferred, failure)
+    }
+
+    private val publicLink = ReleaseLink("o/public", "v1", null, false)
+    private val publicBase = "https://github.com/o/public/releases/download/v1"
+    private val sums = "${"a".repeat(64)}  app.apk\n"
+    private val apkSha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    private val sumsSha = java.security.MessageDigest.getInstance("SHA-256").digest(sums.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+    private val publicAssets = """[{"id":7,"name":"app.apk","size":3,"digest":"sha256:$apkSha","browser_download_url":"$publicBase/app.apk"},
+        {"id":8,"name":"SHA256SUMS","size":${sums.length},"digest":"sha256:$sumsSha","browser_download_url":"$publicBase/SHA256SUMS"}]"""
+    private val publicHistory = """[{"id":3,"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":$publicAssets}]"""
+
+    @Test fun publicHistoryAndRepeatedDownloadsTakeOneApiCall() {
+        auth.clear()
+        val api = service(Reply(200, publicHistory), Reply(302, redirect = "https://cdn.example/app"),
+            Reply(200, "abc"), Reply(200, sums), Reply(200, "abc"), Reply(200, sums))
+        val asset = api.history(publicLink).single().assets.single()
+        repeat(2) {
+            val file = temp.newFile()
+            api.download(publicLink, asset, file)
+            assertEquals("abc", file.readText())
+            assertEquals("a".repeat(64), parseExpectedChecksum(api.checksum(publicLink, asset.checksum!!,
+                asset.checksumDownloadUrl, asset.checksumDownloadDigest) {}, asset.name))
+        }
+        assertEquals(1, requests.count { it.url.host == "api.github.com" })
+        assertTrue(requests.all { it.getRequestProperty("Authorization") == null })
+        assertEquals("", asset.checksum!!.url)
+    }
+
+    @Test fun detailsReuseEmbeddedAssetsAndRejectUrlsOutsideConfirmedRelease() {
+        val bad = publicAssets.replace("$publicBase/app.apk", "https://github.com/o/other/releases/download/v1/app.apk")
+        val api = service(Reply(200, """{"id":3,"tag_name":"v1","assets":$bad}"""), Reply(200, "abc"))
+        val asset = api.assets(publicLink).single()
+        assertEquals("", asset.downloadUrl)
+        api.download(publicLink, asset, temp.newFile())
+        assertEquals(listOf("/repos/o/public/releases/tags/v1", "/repos/o/public/releases/assets/7"),
+            requests.map { it.url.path })
+    }
+
+    @Test fun mutableBrowserLocatorWithoutPinnedDigestUsesAssetId() {
+        val asset = ReleaseApk(7, "app.apk", 3, null, downloadUrl = "$publicBase/app.apk")
+        service(Reply(200, "abc")).download(publicLink, asset, temp.newFile())
+        assertEquals("/repos/o/public/releases/assets/7", requests.single().url.path)
+    }
+
+    @Test fun privateDownloadFallsBackWithoutForwardingPat() {
+        auth.use(publicLink.repository, "private-fixture")
+        val asset = ReleaseApk(7, "app.apk", 3, apkSha, downloadUrl = "$publicBase/app.apk")
+        service(Reply(404), Reply(302, redirect = "https://cdn.example/asset"), Reply(200, "abc"))
+            .download(publicLink, asset, temp.newFile())
+        assertEquals(listOf(null, "Bearer private-fixture", null), requests.map { it.getRequestProperty("Authorization") })
+    }
+
+    @Test fun rateLimitsBlockSameScopeButNotKnownPublicAssetAndRecover() {
+        var time = 10_000L
+        val replies = listOf(
+            Reply(403, headers = mapOf("X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to "20")),
+            Reply(200, "abc"), Reply(403), Reply(403, """{"message":"secondary rate limit"}"""),
+            Reply(429, headers = mapOf("Retry-After" to "3")),
+            Reply(302, redirect = "https://cdn.example/asset"), Reply(403, headers = mapOf("Retry-After" to "10")),
+            Reply(200, "[]")).iterator()
+        auth.clear()
+        val api = GitHubReleases(auth, GitHubRateLimits { time }) { Exchange(it, replies.next()).also(requests::add) }
+        fun apiError(link: ReleaseLink = publicLink) = assertThrows(ImportFailure::class.java) { api.history(link) }.message!!
+        assertTrue(apiError().contains("一次枠"))
+        assertTrue(apiError(publicLink.copy(repository = "o/another")).contains("以降"))
+        assertEquals(1, requests.size)
+        val apk = ReleaseApk(7, "app.apk", 3, apkSha, downloadUrl = "$publicBase/app.apk")
+        api.download(publicLink, apk, temp.newFile())
+        time = 20_000L
+        assertTrue(apiError().contains("Contents"))
+        assertTrue(apiError().contains("二次制限"))
+        assertTrue(apiError().contains("二次制限"))
+        time = 80_000L
+        assertTrue(apiError().contains("HTTP 429"))
+        val transfer = assertThrows(ImportFailure::class.java) { api.download(publicLink, apk, temp.newFile()) }
+        assertTrue(transfer.message!!.contains("APK転送先"))
+        assertFalse(transfer.message!!.contains("API利用制限"))
+        time = 83_000L
+        assertTrue(api.history(publicLink).isEmpty())
+        assertEquals(8, requests.size)
     }
 
     @Test fun rejectsAuthFailureDowngradeTruncationAndWrongDigest() {

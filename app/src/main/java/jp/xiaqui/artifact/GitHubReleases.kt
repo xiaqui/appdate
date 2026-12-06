@@ -11,10 +11,10 @@ import java.net.URL
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
-internal data class ReleaseItem(val id: Long, val tag: String)
+internal data class ReleaseItem(val id: Long, val tag: String, val embeddedAssets: List<ReleaseApk>? = null)
 internal data class ReleaseApk(val id: Long, val name: String, val size: Long, val digest: String?, val updated: String = "",
     val sourceKey: String = "github", val downloadUrl: String = "", val releaseId: Long = 0,
-    val checksum: ChecksumAsset? = null, val acceptance: AcceptanceRef? = null)
+    val checksum: ChecksumAsset? = null, val acceptance: AcceptanceRef? = null, val checksumDownloadUrl: String = "", val checksumDownloadDigest: String? = null)
 
 internal class AssetConnectionFailure(stage: String, cause: IOException) : IOException(
     "APK通信失敗（$stage・" + when (cause) {
@@ -31,40 +31,137 @@ private inline fun <T> assetNetworkOperation(stage: String, operation: () -> T):
     throw AssetConnectionFailure(stage, e)
 }
 
+internal class GitHubRateLimits(private val now: () -> Long = System::currentTimeMillis) {
+    private data class Limit(val status: Int, val reason: String, val until: Long, val knownUntil: Boolean) {
+        fun message(stage: String, mode: String): String =
+            "HTTP $status（$stage・$mode）。API利用制限（$reason）。" +
+                if (knownUntil) "${StoreTime.local(until)}以降に再試行してください。" else "時間をおいて再試行してください。"
+    }
+    private val blocked = mutableMapOf<String, Limit>()
+    private val commonRepos = linkedMapOf<String, String>()
+
+    @Synchronized fun commonScope(repo: String) = commonRepos[repo.lowercase(java.util.Locale.ROOT)]
+
+    @Synchronized fun rememberCommon(repo: String, scope: String?) {
+        val key = repo.lowercase(java.util.Locale.ROOT)
+        commonRepos.remove(key)
+        if (scope == null) return
+        if (commonRepos.size >= 128) commonRepos.remove(commonRepos.keys.first())
+        commonRepos[key] = scope
+    }
+    companion object { val app = GitHubRateLimits() }
+
+    @Synchronized fun requireAvailable(scope: String, stage: String, mode: String) {
+        val current = now()
+        blocked.entries.removeAll { it.value.until <= current }
+        blocked[scope]?.let { throw ImportFailure(it.message(stage, mode)) }
+    }
+
+    fun checkResponse(scope: String, stage: String, mode: String, status: Int, connection: HttpURLConnection) {
+        if (status != 403 && status != 429) return
+        val exhausted = connection.getHeaderField("X-RateLimit-Remaining")?.trim() == "0"
+        val retry = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE / 2000 }
+        val secondary = if (retry != null) !exhausted else if (status == 403 && !exhausted) {
+            try {
+                connection.errorStream?.use {
+                    val data = ByteArray(4096)
+                    val count = it.read(data)
+                    count > 0 && String(data, 0, count, Charsets.UTF_8).contains("secondary rate limit", ignoreCase = true)
+                } == true
+            } catch (_: IOException) { false }
+        } else false
+        if (!exhausted && !secondary && status != 429) return
+        val current = now()
+        val reset = if (exhausted) connection.getHeaderField("X-RateLimit-Reset")?.trim()?.toLongOrNull()
+            ?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000)?.takeIf { it > current } else null
+        val retryAt = retry?.let { current + maxOf(1L, it) * 1000 }
+        val knownUntil = listOfNotNull(reset, retryAt).maxOrNull()
+        val reason = when {
+            exhausted -> "一次枠"
+            secondary -> "二次制限"
+            else -> "HTTP 429"
+        }
+        val limit = Limit(status, reason, knownUntil ?: current + 60_000, knownUntil != null)
+        synchronized(this) {
+            if ((blocked[scope]?.until ?: 0) < limit.until) blocked[scope] = limit
+        }
+        throw ImportFailure(limit.message(stage, mode))
+    }
+}
+
+private class DirectAssetUnavailable : ImportFailure("公開Assetの直接取得を利用できません。")
+
+internal fun githubCredentialScope(token: String): String = sha256(token.toByteArray(Charsets.UTF_8))
+
+private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+    .digest(bytes).joinToString("") { "%02x".format(it) }
+
+private val sha256Pattern = Regex("[a-fA-F0-9]{64}")
+
 internal class GitHubReleases(private val auth: ReleaseAuth,
+    private val rateLimits: GitHubRateLimits = GitHubRateLimits(),
     private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
 
-    private fun <T> read(link: ReleaseLink, endpoint: String, binary: Boolean, consume: (InputStream) -> T): T {
+    private fun <T> read(link: ReleaseLink, endpoint: String, binary: Boolean, direct: Boolean = false,
+        allowed: () -> Unit = {}, consume: (InputStream) -> T): T {
         var url = URL(endpoint)
-        check(url.protocol == "https" && url.host == "api.github.com" && url.port == -1 && url.userInfo == null)
+        check(url.protocol == "https" && url.host == (if (direct) "github.com" else "api.github.com") &&
+            url.port == -1 && url.userInfo == null)
         var hop = 0
-        var common: String? = null
+        val individual = if (direct) null else auth.tokenFor(link.repository)
+        var common = if (direct || individual != null) null else auth.commonToken()
+            ?.takeIf { githubCredentialScope(it) == rateLimits.commonScope(link.repository) }
+        var triedAnonymous = false
+        var triedCommon = common != null
         while (hop <= 5) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val assetStage = if (hop == 0) "Release Asset本体" else "APK転送先"
-            val connection = if (binary) assetNetworkOperation(assetStage) { connect(url) } else connect(url)
+            allowed()
+            val api = hop == 0 && !direct
+            val token = if (api) individual ?: common else null
+            val path = URL(endpoint).path.removePrefix("/repos/${link.repository}/releases")
+            val stage = when {
+                hop > 0 -> "APK転送先"
+                direct -> "公開Asset本体"
+                binary -> "Release Asset本体"
+                path.isEmpty() -> "Release一覧"
+                path.endsWith("/assets") -> "Asset一覧"
+                else -> "Release指定"
+            }
+            val mode = when {
+                token == null -> "匿名"
+                individual != null -> "認証付き・個別PAT"
+                else -> "認証付き・共通PAT"
+            }
+            val scope = if (api) token?.let(::githubCredentialScope).orEmpty() else ""
+            if (api) rateLimits.requireAvailable(scope, stage, mode)
+            val connection = if (binary) assetNetworkOperation("$stage・接続") { connect(url) } else connect(url)
             try {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 10000
-                connection.readTimeout = 15000
+                connection.readTimeout = if (binary) 30000 else 15000
                 connection.useCaches = false
-                val token = if (hop == 0) auth.tokenFor(link.repository) ?: common else null
-                if (hop == 0) {
+                if (api) {
                     token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
                 connection.setRequestProperty("Accept", if (binary) "application/octet-stream" else "application/vnd.github+json")
-                val status = if (binary) assetNetworkOperation(assetStage) { connection.responseCode }
+                if (binary) assetNetworkOperation("$stage・接続") { connection.connect() }
+                val status = if (binary) assetNetworkOperation("$stage・HTTP応答") { connection.responseCode }
                     else connection.responseCode
+                if (api && common != null && status in 200..399) rateLimits.rememberCommon(link.repository, scope)
                 when (status) {
                     200 -> {
                         if (!binary) return connection.inputStream.use(consume)
-                        val input = assetNetworkOperation("$assetStage・本文") { connection.inputStream }
+                        val input = assetNetworkOperation("$stage・本文") { connection.inputStream }
                         val stream = object : java.io.FilterInputStream(input) {
-                            override fun read(b: ByteArray, off: Int, len: Int): Int =
-                                assetNetworkOperation("$assetStage・本文") { super.read(b, off, len) }
-                            override fun read(): Int =
-                                assetNetworkOperation("$assetStage・本文") { super.read() }
+                            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                                allowed()
+                                return assetNetworkOperation("$stage・本文") { super.read(b, off, len) }
+                            }
+                            override fun read(): Int {
+                                allowed()
+                                return assetNetworkOperation("$stage・本文") { super.read() }
+                            }
                         }
                         return stream.use(consume)
                     }
@@ -72,29 +169,32 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                         if (!binary) throw ImportFailure("repo移転の同一性を追跡できません。新しい名前で別登録してください。旧登録・履歴は保持しています。")
                         val location = connection.getHeaderField("Location") ?: throw ImportFailure("転送先がありません。")
                         hop++
-                        url = URL(url, location)
+                        url = try { URL(url, location) } catch (_: IOException) {
+                            throw ImportFailure("安全なHTTPS転送先を取得できません。")
+                        }
                         rejectCredentialUrl(url.toString(), signedRedirect = true)
                         if (url.protocol != "https" || url.userInfo != null || url.host.isEmpty() || url.port !in listOf(-1, 443))
                             throw ImportFailure("安全なHTTPS転送先を取得できません。")
                     }
                     else -> {
-                        if (hop == 0 && token == null && status in listOf(401,403,404,429)) {
-                            common = auth.commonToken()
-                            if (common != null) continue
+                        if (api) rateLimits.checkResponse(scope, stage, mode, status, connection)
+                        if (direct && hop == 0 && status in listOf(401, 403, 404, 410)) throw DirectAssetUnavailable()
+                        if (api && individual == null && status in listOf(401, 403, 404)) {
+                            if (common == null && !triedCommon) {
+                                triedAnonymous = true
+                                common = auth.commonToken()
+                                triedCommon = true
+                                if (common != null) continue
+                            } else if (common != null && !triedAnonymous) {
+                                rateLimits.rememberCommon(link.repository, null)
+                                common = null
+                                triedAnonymous = true
+                                continue
+                            }
                         }
-                        val path = URL(endpoint).path.removePrefix("/repos/${link.repository}/releases")
-                        val stage = when {
-                            hop > 0 -> "APK転送先"
-                            binary -> "Release Asset本体"
-                            path.isEmpty() -> "Release一覧"
-                            path.endsWith("/assets") -> "Asset一覧"
-                            else -> "Release指定"
-                        }
-                        val mode = when { token == null -> "匿名"; common == null -> "認証付き・個別PAT"; else -> "認証付き・共通PAT" }
                         val reason = when {
-                            status == 429 || status == 403 && (connection.getHeaderField("X-RateLimit-Remaining") == "0" ||
-                                connection.getHeaderField("Retry-After") != null) -> "API利用制限。時間をおいて再試行してください。"
                             hop > 0 -> "転送先で取得できませんでした。リンクを再取得してください。"
+                            direct -> "公開Assetを取得できませんでした。時間をおいて再試行してください。"
                             status == 401 -> "認証が拒否されました。PATの有効期限を確認して再認証してください。"
                             status == 403 -> "Contents読み取り権限と組織の承認を確認してください。"
                             status == 404 -> "404だけでは不存在と閲覧権限不足を区別できません。repo・公開範囲・PAT対象repo・Release/Assetを確認してください。"
@@ -106,6 +206,24 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             } finally { connection.disconnect() }
         }
         throw ImportFailure("転送回数の上限を超えました。")
+    }
+
+    private fun browserUrl(raw: String, link: ReleaseLink, name: String, tag: String?): String {
+        if (raw.isBlank() || raw.length > 2048) return ""
+        val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return ""
+        if (uri.rawQuery != null || uri.rawFragment != null) return ""
+        val parsed = runCatching { ReleaseLink.parse(raw) }.getOrNull() ?: return ""
+        return raw.takeIf { parsed.repository.equals(link.repository, ignoreCase = true) &&
+            parsed.name == name && parsed.tag != null && (tag == null || tag == parsed.tag) }.orEmpty()
+    }
+
+    private fun <T> readAsset(link: ReleaseLink, id: Long, browserUrl: String, allowed: () -> Unit,
+        consume: (InputStream) -> T): T {
+        if (browserUrl.isNotEmpty()) {
+            try { return read(link, browserUrl, binary = true, direct = true, allowed = allowed, consume = consume) }
+            catch (_: DirectAssetUnavailable) { /* Private or unavailable anonymous browser download. */ }
+        }
+        return read(link, "${link.apiBase}/assets/$id", binary = true, allowed = allowed, consume = consume)
     }
 
     private fun json(link: ReleaseLink, endpoint: String) = read(link, endpoint, false) {
@@ -137,7 +255,12 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
     }
 
     fun releases(link: ReleaseLink): List<ReleaseItem> = buildList {
-        releaseRows(link) { add(ReleaseItem(it.getLong("id"), it.getString("tag_name"))) }
+        releaseRows(link) { row ->
+            val id = row.getLong("id")
+            val tag = row.getString("tag_name")
+            val embedded = row.optJSONArray("assets")?.takeIf { it.length() < 30 }
+            add(ReleaseItem(id, tag, embedded?.let { apkRows((0 until it.length()).map(it::getJSONObject), id, link, tag) }))
+        }
     }
 
     fun history(link: ReleaseLink): List<StoreRelease> = buildList {
@@ -146,12 +269,12 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             val id = row.getLong("id")
             val embedded = row.optJSONArray("assets")
             val classification = classifyAcceptance(row.getString("tag_name"), row.optString("target_commitish"))
-            val apks = (if (embedded == null || embedded.length() >= 30) assets(link, id)
-                else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link.name)
+            val apks = (if (embedded == null || embedded.length() >= 30) assets(link.copy(tag = row.getString("tag_name")), id)
+                else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link, row.getString("tag_name"))
                 ).map { it.copy(acceptance = classification.ref) }
             retainedBytes += 128L + 4L * row.getString("tag_name").length +
                 apks.sumOf { 192L + 4L * (it.name.length + it.digest.orEmpty().length + it.updated.length +
-                    (it.checksum?.url?.length ?: 0)) }
+                    it.downloadUrl.length + it.checksumDownloadUrl.length + (it.checksum?.url?.length ?: 0)) }
             if (retainedBytes > 512L * 1024) throw ImportFailure("履歴の端末保存上限を超えています。以前の取得情報を保持します。")
             if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(id, row.getString("tag_name"),
                 row.getString("published_at"), row.optBoolean("prerelease"), apks,
@@ -160,50 +283,62 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         }
     }.distinctBy { it.id }.sortedByDescending { it.published }
 
-    private fun apkRows(rows: List<JSONObject>, releaseId: Long, wanted: String?) = rows.mapNotNull { row ->
+    private fun apkRows(rows: List<JSONObject>, releaseId: Long, link: ReleaseLink, tag: String?) = rows.mapNotNull { row ->
         val name = row.getString("name")
-        if (!name.endsWith(".apk", true) || wanted != null && name != wanted) return@mapNotNull null
+        if (!name.endsWith(".apk", true) || link.name != null && name != link.name) return@mapNotNull null
         val id = row.getLong("id")
         val digest = row.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
-        ReleaseApk(id, name, row.getLong("size"), digest, row.optString("updated_at"), releaseId = releaseId,
-            checksum = checksumAttachment(rows, name, id)?.copy(url = ""))
+        val list = checksumAttachment(rows, name, id)
+        val downloadUrl = if (tag == null) "" else browserUrl(row.optString("browser_download_url"), link, name, tag)
+        val checksumUrl = if (tag == null) "" else browserUrl(list?.url.orEmpty(), link, "SHA256SUMS", tag)
+        val checksumDigest = if (checksumUrl.isEmpty()) null else rows.firstOrNull { it.optLong("id") == list?.id }
+            ?.optString("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
+            ?.takeIf(sha256Pattern::matches)
+        ReleaseApk(id, name, row.getLong("size"), digest, row.optString("updated_at"),
+            downloadUrl = downloadUrl, releaseId = releaseId, checksum = list?.copy(url = ""),
+            checksumDownloadUrl = checksumUrl, checksumDownloadDigest = checksumDigest)
     }
 
     fun assets(link: ReleaseLink, releaseId: Long? = null): List<ReleaseApk> {
-        val id = releaseId ?: JSONObject(json(link, link.metadata)).let {
-            if (it.optBoolean("draft")) throw ImportFailure("下書きReleaseは対象外です。")
-            it.getLong("id")
-        }
+        val metadata = if (releaseId == null) JSONObject(json(link, link.metadata)) else null
+        if (metadata?.optBoolean("draft") == true) throw ImportFailure("下書きReleaseは対象外です。")
+        val id = releaseId ?: requireNotNull(metadata).getLong("id")
+        val tag = metadata?.optString("tag_name")?.takeIf { it.isNotEmpty() } ?: link.tag
+        val embedded = metadata?.optJSONArray("assets")
+        if (embedded != null && embedded.length() < 30)
+            return apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link, tag)
         val result = mutableListOf<JSONObject>()
         for (page in 1..10) {
             val rows = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=$page"))
             for (index in 0 until rows.length()) {
                 result.add(rows.getJSONObject(index))
             }
-            if (rows.length() < 100) return apkRows(result, id, link.name)
+            if (rows.length() < 100) return apkRows(result, id, link, tag)
         }
         val overflow = JSONArray(json(link, "${link.apiBase}/$id/assets?per_page=100&page=11"))
-        if (overflow.length() == 0) return apkRows(result, id, link.name)
+        if (overflow.length() == 0) return apkRows(result, id, link, tag)
         throw ImportFailure("このReleaseのAsset数が上限（1,000件）を超えています。")
     }
 
-    fun checksum(link: ReleaseLink, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray {
-        allowed()
-        return read(link, "${link.apiBase}/assets/${attachment.id}", true) {
-            readChecksumBytes(it, attachment, allowed)
+    fun checksum(link: ReleaseLink, attachment: ChecksumAsset, downloadUrl: String = "", digest: String? = null,
+        allowed: () -> Unit): ByteArray {
+        val expected = digest?.takeIf(sha256Pattern::matches)
+        val directUrl = if (expected == null) "" else browserUrl(downloadUrl, link, "SHA256SUMS", link.tag)
+        return readAsset(link, attachment.id, directUrl, allowed) {
+            val bytes = readChecksumBytes(it, attachment, allowed)
+            if (expected != null && !sha256(bytes).equals(expected, true))
+                throw ChecksumFailure("SHA256SUMS自体のSHA-256がReleaseと一致しません。")
+            bytes
         }
     }
 
     fun download(link: ReleaseLink, apk: ReleaseApk, target: File, allowed: () -> Unit = {}) {
         if (apk.size !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です。")
         val sha = MessageDigest.getInstance("SHA-256")
-        allowed()
-        read(link, "${link.apiBase}/assets/${apk.id}", true) { input ->
-            val stream = object : java.io.FilterInputStream(input) {
-                override fun read(b: ByteArray, off: Int, len: Int): Int { allowed(); return super.read(b,off,len) }
-                override fun read(): Int { allowed(); return super.read() }
-            }
-            val count = target.outputStream().use { transfer(DigestInputStream(stream, sha), it, apk.size) }
+        val directUrl = if (apk.digest?.matches(sha256Pattern) == true)
+            browserUrl(apk.downloadUrl, link, apk.name, link.tag) else ""
+        readAsset(link, apk.id, directUrl, allowed) { input ->
+            val count = target.outputStream().use { transfer(DigestInputStream(input, sha), it, apk.size) }
             if (count != apk.size) throw ImportFailure("APKの取得が途中で終了しました。")
         }
         val digest = sha.digest().joinToString("") { "%02x".format(it) }

@@ -74,6 +74,7 @@ class StoreActivity : Activity() {
     private val imports by lazy { getSharedPreferences("repo-import-result", MODE_PRIVATE) }
     private val automatic by lazy { AutoSettings(this) }
     private val manualListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "finished") requestRedraw()
         if (key == "manual-summary") runOnUiThread {
             manualSummaryView?.let { view ->
                 view.text = automatic.manualSummary()
@@ -104,6 +105,7 @@ class StoreActivity : Activity() {
         if (key == "phase") requestRedraw()
     }
     private var busy = false
+    private var operationStage: TextView? = null
     private var settings = false
     private var shelf = false
     private var offset = 0
@@ -180,12 +182,14 @@ class StoreActivity : Activity() {
         val previousSelection = selected
         val previousRelease = releaseId
         page(title)
+        operationStage = TextView(this).also(panel::addView)
         label("戻ると処理を中止します。")
         executor.execute {
             val result = runCatching(run)
             runOnUiThread {
                 if (!isDestroyed && !isFinishing) {
                     busy = false
+                    operationStage = null
                     result.fold(done) { failure ->
                         if (failed != null) failed(failure) else {
                             render()
@@ -202,6 +206,18 @@ class StoreActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun publishStage(message: String) {
+        val view = operationStage ?: return
+        runOnUiThread {
+            if (busy && view === operationStage && !isDestroyed && !isFinishing) view.text = message
+        }
+    }
+
+    private fun refreshFromUi(r: Registration) {
+        val wifi = networkState(this).wifi
+        service.refresh(r, inspectApks = wifi, progress = ::publishStage) { requireApkNetwork(this, "APK解析") }
     }
 
     private fun latestSummary(r: Registration): String {
@@ -278,7 +294,7 @@ class StoreActivity : Activity() {
                 try {
                     for (repo in repos) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        catalog.get(repo)?.let(service::refresh)
+                        catalog.get(repo)?.let(::refreshFromUi)
                         report.record(catalog.get(repo)?.let(::row))
                     }
                     report.complete()
@@ -475,7 +491,7 @@ class StoreActivity : Activity() {
                 val bytes = candidates.sumOf { it.visible.first().assets.single().size }
                 val approved = candidates.associate { it.repo to it.visible.first().assets.single().identity() }
                 fun begin(override: Boolean) = AutoUpdates.manual(this@StoreActivity, approved, override) {
-                    runOnUiThread { if (!isDestroyed && !busy) render() }
+                    runOnUiThread { if (!isDestroyed) requestRedraw() }
                 }
                 confirmApkNetwork("最大約 ${bytes / 1024 / 1024 + 1} MiB（解析含む）を今回だけ取得しますか？", ::begin)
             }
@@ -549,7 +565,7 @@ class StoreActivity : Activity() {
                         work("登録を保存・初回確認中…", {
                             synchronized(updateCheckLock) {
                                 val added = RepoMigration(this, catalog, vault).register(name, previews)
-                                service.refresh(added)
+                                refreshFromUi(added)
                                 catalog.convergeSources()
                                 added
                             }
@@ -663,7 +679,7 @@ class StoreActivity : Activity() {
                         val approval = service.approveForgejo(selectedCandidates)
                         approval.approved.distinctBy { it.repo }.forEach {
                             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            catalog.get(it.repo)?.let(service::refresh)
+                            catalog.get(it.repo)?.let(::refreshFromUi)
                         }
                         catalog.convergeSources()
                         approval
@@ -677,7 +693,7 @@ class StoreActivity : Activity() {
             synchronized(updateCheckLock) {
                 val token = vault.commonToken() ?: throw ImportFailure("共通PATを登録してください。手動登録も利用できます。")
                 catalog.requireIdle()
-                val report = importRepos(token, GitHubRepos()::page, GitHubApkReleases()::page,
+                val report = importRepos(token, GitHubRepos()::page, GitHubApkReleases(GitHubRateLimits.app)::page,
                     catalog::observeRemote, catalog::addRemote,
                     current = { vault.commonToken() == token }, progress = { report ->
                         if (!imports.edit().putString("summary", report.summary).commit())
@@ -686,7 +702,7 @@ class StoreActivity : Activity() {
                 val completion = completeRepoImport(report, returnHome) { repo ->
                     val registration = catalog.get(repo)
                     if (registration == null) false else {
-                        service.refresh(registration)
+                        refreshFromUi(registration)
                         val result = catalog.get(repo)
                         result != null && result.checked > 0L && result.error.isEmpty()
                     }
@@ -708,7 +724,7 @@ class StoreActivity : Activity() {
         synchronized(updateCheckLock) {
             for (r in rows) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                if (catalog.get(r.repo)?.revision == r.revision) service.refresh(r)
+                if (catalog.get(r.repo)?.revision == r.revision) refreshFromUi(r)
             }
             catalog.convergeSources()
         }
@@ -757,9 +773,18 @@ class StoreActivity : Activity() {
                     else if (latest) "最新APKを取得" else "保存してインストール確認へ"
                 action.isEnabled = true
                 action.setOnClickListener {
-                    fun prepare(override: Boolean) = work("APKを準備中…", {
-                        service.save(r, release, asset) { requireApkNetwork(this,"取得",override) }
-                    }) { file -> render(); open(file) }
+                    fun prepare(override: Boolean) = work("APKを取得・照合・保存中…", {
+                        var removed = 0
+                        val file = service.save(r, release, asset, onCleanup = { removed = it }, progress = ::publishStage) {
+                            requireApkNetwork(this, "取得", override)
+                        }
+                        file to removed
+                    }) { (file, removed) ->
+                        render()
+                        if (removed > 0) android.widget.Toast.makeText(this, "古いAPKを${removed}件整理しました。",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        open(file)
+                    }
                     if (saved != null) prepare(false)
                     else confirmApkNetwork("このAPKを今回だけ取得しますか？", ::prepare)
                 }
@@ -780,7 +805,7 @@ class StoreActivity : Activity() {
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
             if (meta == null) button("APK情報を確認") {
                 confirmApkNetwork("このAPKを今回だけ解析しますか？") { override ->
-                    work("APKを解析中…", { service.inspect(r, a) { requireApkNetwork(this, "APK解析", override) } })
+                    work("APKを解析中…", { service.inspect(r, a, progress = ::publishStage) { requireApkNetwork(this, "APK解析", override) } })
                 }
             }
             apkAction(r, h, a)

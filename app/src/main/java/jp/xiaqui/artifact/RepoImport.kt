@@ -12,7 +12,7 @@ internal fun remoteRepoName(value: String): String {
     return value.lowercase()
 }
 
-internal data class RemoteRepo(val id: Long, val name: String)
+internal data class RemoteRepo(val id: Long, val name: String, val privateRepo: Boolean = false)
 internal data class RepoPage(val repos: List<RemoteRepo>, val more: Boolean)
 internal data class ApkReleasePage(val found: Boolean, val more: Boolean, val items: Int = if (found) 1 else 0)
 internal data class ImportReport(
@@ -79,21 +79,28 @@ internal class GitHubRepos(private val connect: (URL) -> HttpURLConnection = Tls
                 val row = rows.getJSONObject(it)
                 val id = row.getLong("id")
                 if (id <= 0) throw ImportFailure("repo識別情報が不正です。")
-                RemoteRepo(id, remoteRepoName(row.getString("full_name")))
+                RemoteRepo(id, remoteRepoName(row.getString("full_name")), privateRepo = row.optBoolean("private"))
             }
             return RepoPage(repos, hasNext(connection))
         } finally { connection.disconnect() }
     }
 }
 
-internal class GitHubApkReleases(private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
+internal class GitHubApkReleases(private val limits: GitHubRateLimits = GitHubRateLimits(),
+    private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
     fun page(token: String, repo: RemoteRepo, page: Int): ApkReleasePage {
         val name = remoteRepoName(repo.name)
+        val stage = "Release履歴確認 $name"
+        val mode = "認証付き・共通PAT"
+        val scope = githubCredentialScope(token)
+        limits.requireAvailable(scope, stage, mode)
         val connection = connect(URL("https://api.github.com/repos/$name/releases?per_page=100&page=$page"))
         try {
             prepare(connection, token)
             val status = connection.responseCode
-            if (status != 200) throw apiFailure(status, "Release履歴確認 $name", connection)
+            limits.checkResponse(scope, stage, mode, status, connection)
+            if (status != 200) throw apiFailure(status, stage, connection)
+            if (repo.privateRepo) limits.rememberCommon(name, scope)
             val rows = readArray(connection)
             val found = (0 until rows.length()).any { index ->
                 val release = rows.getJSONObject(index)

@@ -25,7 +25,7 @@ internal data class ForgejoApprovalReport(val approved: List<Registration>, val 
         failed.take(3).joinToString("") { "\n$it" }
 }
 internal class StoreService(private val context: Context, val catalog: Catalog,
-    private val api: GitHubReleases = GitHubReleases(StoredAuth(context)),
+    private val api: GitHubReleases = GitHubReleases(StoredAuth(context), GitHubRateLimits.app),
     private val forgejoOverride: ReleaseProvider? = null,
     private val installed: (String) -> ApkInfo? = { Installation.installed(context,it) }) {
     private val vault = StoredAuth(context)
@@ -40,6 +40,37 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             temp.mkdirs()
         }
     }
+    internal class CheckedDownload : java.io.Closeable {
+        internal data class Payload(val asset: ReleaseApk, val file: File, val info: ApkInfo,
+            val proofs: List<ReleaseBinding>)
+        internal var payload: Payload? = null
+            private set
+
+        fun keep(asset: ReleaseApk, staged: File, info: ApkInfo, proofs: List<ReleaseBinding>,
+            choice: SourceChoice?) {
+            val prior = payload
+            if (prior != null && (prior.info.code > info.code || prior.info.code == info.code &&
+                    !(choice?.sourceKey == asset.sourceKey && choice.versionCode == info.code &&
+                        asset.digest.equals(choice.digest, true)))) return
+            val file = File(staged.parentFile, "checked-${staged.name}")
+            if (staged.renameTo(file)) {
+                prior?.file?.delete()
+                payload = Payload(asset, file, info, proofs)
+            }
+        }
+
+        override fun close() {
+            payload?.file?.delete()
+            payload = null
+        }
+    }
+
+    private fun keepForUpdate(checked: CheckedDownload?, asset: ReleaseApk, file: File, info: ApkInfo,
+        proofs: List<ReleaseBinding>, choice: SourceChoice? = null) {
+        val local = if (checked == null) return else runCatching { installed(info.pkg) }.getOrNull()
+        if (updateEligible(info, local, android.os.Build.VERSION.SDK_INT)) checked.keep(asset, file, info, proofs, choice)
+    }
+
     private fun provider(source: DistributionSource): ReleaseProvider = when (source.provider) {
         PROVIDER_GITHUB -> githubProvider
         PROVIDER_FORGEJO -> forgejoProvider
@@ -71,7 +102,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
-    private fun <T> fetch(r: Registration, asset: ReleaseApk, allowed: () -> Unit = {},
+    private fun <T> fetch(r: Registration, asset: ReleaseApk, allowed: () -> Unit = {}, progress: (String) -> Unit = {},
         apply: (File, ApkInfo, List<ReleaseBinding>) -> T): T {
         if (temp.usableSpace < asset.size + 4L * 1024 * 1024) throw ImportFailure("端末の空き容量が不足しています。")
         val staged = File.createTempFile("release-", ".apk", temp)
@@ -83,7 +114,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             val proofs = failedSourceProofs(r, primary, asset).toMutableList()
             var primaryProof: ReleaseBinding? = null
             fun verify(origin: DistributionSource, apk: ReleaseApk): ReleaseBinding =
-                integrity.verify(integrity.sourceKey(origin), apk, staged) { provider(origin).checksum(origin, it, allowed) }
+                integrity.verify(integrity.sourceKey(origin), apk, staged) {
+                    if (origin.provider == PROVIDER_GITHUB) githubProvider.checksum(origin, it, apk.checksumDownloadUrl, apk.checksumDownloadDigest, allowed)
+                    else provider(origin).checksum(origin, it, allowed)
+                }
+            progress("APKを転送中…")
             try { provider(primary).download(primary, asset, staged, allowed) }
             catch (first: Exception) {
                 if (first is InterruptedException || first is UpdateDeferred || first is ChecksumFailure) throw first
@@ -96,6 +131,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 proofs += verify(fallback.first, fallback.second)
                 primaryProof = expected?.let { integrity.offlineProof(requested, it) }
             }
+            progress("APKのハッシュ・署名・対応OSを確認中…")
             proofs += primaryProof ?: verify(primary, asset)
             val hashes = proofs.mapNotNull { it.expected }.distinct()
             if (hashes.size > 1 || hashes.singleOrNull()?.let { it != sha256File(staged) } == true)
@@ -109,9 +145,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         } finally { staged.delete() }
     }
 
-    fun refresh(r: Registration, inspectApks: Boolean = true, inspectAllowed: () -> Unit = {}) {
-        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, inspectAllowed); return }
+    fun refresh(r: Registration, inspectApks: Boolean = true, checked: CheckedDownload? = null,
+        progress: (String) -> Unit = {}, inspectAllowed: () -> Unit = {}) {
+        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, checked, progress, inspectAllowed); return }
         try {
+            progress("Release一覧を取得中…")
             val history = retainRemovedAcceptance(api.history(r.link), r.history)
             integrity.observe(integrity.github(r.repo), history)
             val known = r.inspected.toMutableMap()
@@ -126,7 +164,12 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                     r.history.any { prior -> prior.id == a.releaseId && prior.assets.any {
                         it.id == a.id && it.checksum == a.checksum
                     } }) continue
-                try { known[a.identity()] = fetch(r, a, inspectAllowed) { _, meta, _ -> meta } }
+                try {
+                    known[a.identity()] = fetch(r, a, inspectAllowed, progress) { file, info, proofs ->
+                        if (latest?.assets?.size == 1) keepForUpdate(checked, a, file, info, proofs)
+                        info
+                    }
+                }
                 catch (e: Exception) {
                     if (e is InterruptedException) throw e
                     errors += "${a.name}: ${storeError(e)}"
@@ -227,13 +270,15 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return ForgejoApprovalReport(approved, failed)
     }
 
-    private fun refreshSources(r: Registration, inspectApks: Boolean, inspectAllowed: () -> Unit) {
+    private fun refreshSources(r: Registration, inspectApks: Boolean, checked: CheckedDownload?,
+        progress: (String) -> Unit, inspectAllowed: () -> Unit) {
         var current = catalog.get(r.repo) ?: r
         val keys = catalog.sources(current).filter { it.approved }.sortedBy { it.priority }.map { it.key }
         for (key in keys) {
             val original = catalog.sources(current).firstOrNull { it.key == key && it.approved } ?: continue
             var updated = original
             try {
+                progress("Release一覧を取得中…")
                 var history = retainRemovedAcceptance(provider(original).history(original), original.history)
                 integrity.observe(integrity.sourceKey(original), history)
                 val known = original.inspected.toMutableMap()
@@ -255,7 +300,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                     if (asset.identity() in known && original.error.isEmpty()) continue
                     try {
                         val shadow = current.copy(sources = catalog.sources(current).map { if (it.key == original.key) original.copy(history = history) else it })
-                        val parsed = fetch(shadow, asset, inspectAllowed) { file, info, _ -> info to sha256File(file) }
+                        val parsed = fetch(shadow, asset, inspectAllowed, progress) { file, info, proofs ->
+                            val hash = sha256File(file)
+                            if (latest?.assets?.size == 1) keepForUpdate(checked, asset.copy(digest = hash), file, info, proofs, current.sourceChoice)
+                            info to hash
+                        }
                         val verified = asset.copy(digest = parsed.second)
                         history = history.map { release -> release.copy(assets = release.assets.map { if (it.id == asset.id) verified else it }) }
                         known.remove(asset.identity())
@@ -276,7 +325,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
     }
 
-    fun inspect(r: Registration, a: ReleaseApk, allowed: () -> Unit = {}): ApkInfo = synchronized(transferLock) { fetch(r, a, allowed) { file, info, _ ->
+    fun inspect(r: Registration, a: ReleaseApk, progress: (String) -> Unit = {}, allowed: () -> Unit = {}): ApkInfo =
+        synchronized(transferLock) { fetch(r, a, allowed, progress) { file, info, _ ->
         val verified = a.copy(digest = sha256File(file))
         if (r.sources.isEmpty()) catalog.update(r) { current ->
             val history = current.history.map { release -> release.copy(
@@ -298,14 +348,14 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return shelf.verified(r.repo, a, binding = binding(origin, a),
             requiredProofs = failedSourceProofs(r, origin, a), expectedInfo = r.inspected[a.identity()])
     }
-    fun save(r: Registration, release: StoreRelease, a: ReleaseApk, allowed: () -> Unit = {}): File = synchronized(transferLock) {
+    fun save(r: Registration, release: StoreRelease, a: ReleaseApk, onCleanup: (Int) -> Unit = {}, progress: (String) -> Unit = {}, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
         saved(r, a)?.let {
             shelf.pin(it)
             return@synchronized it
         }
-        fetch(r, a, allowed) { staged, info, proofs ->
+        fetch(r, a, allowed, progress) { staged, info, proofs ->
             val expected = r.inspected[a.identity()]
             if (expected != null && (expected.pkg != info.pkg || expected.code != info.code || expected.signer != info.signer))
                 throw ImportFailure("解析済みAPKと取得したpackageName・versionCode・署名が異なります。Release Assetを確認してください。")
@@ -314,11 +364,12 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 if (catalog.get(r.repo)?.revision != r.revision)
                     throw ImportFailure("登録が変更されたため保存を中止しました。現在の登録から再試行してください。")
                 val providerName = if (source(r,a).provider == PROVIDER_GITHUB) "GitHub Release" else "Forgejo Release"
-                shelf.save(staged, a.name, info, providerName, r.repo, release.tag, a, bindings = proofs)
+                progress("検証済みAPKを保存中…")
+                shelf.save(staged, a.name, info, providerName, r.repo, release.tag, a, bindings = proofs, onCleanup = onCleanup)
             }
         }
     }
-    fun prepareUpdate(r: Registration, allowed: () -> Unit): String = synchronized(transferLock) {
+    fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, allowed: () -> Unit): String = synchronized(transferLock) {
         if (r.error.isNotEmpty()) return@synchronized "保留（更新確認失敗）"
         if (r.sources.isNotEmpty() && !r.sourceSelectionCurrent) {
             return@synchronized if (r.sourceNotice.startsWith("全配布元の確認成功")) {
@@ -349,16 +400,30 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             return@synchronized "対象なし（保存済みAPKを照合）"
         }
         allowed()
-        fetch(r,asset,allowed) { staged, info, proofs ->
+        fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {
             validate(info)
-            if (!updateEligible(info,local(info),android.os.Build.VERSION.SDK_INT)) "対象なし（導入状態・署名・対応OS）"
+            return if (!updateEligible(info,local(info),android.os.Build.VERSION.SDK_INT)) "対象なし（導入状態・署名・対応OS）"
             else {
                 allowed()
                 val providerName = if (source(r,asset).provider == PROVIDER_GITHUB) "GitHub Release" else "Forgejo Release"
-                shelf.save(staged,asset.name,info,providerName,r.repo,release.tag,asset,automatic=true,bindings=proofs)
-                "取得成功"
+                synchronized(repoDataLock) {
+                    if (catalog.get(r.repo)?.revision != r.revision) throw UpdateDeferred("登録設定が変更されました。")
+                    var removed = 0
+                    shelf.save(staged, asset.name, info, providerName, r.repo, release.tag, asset,
+                        automatic = true, bindings = proofs, onCleanup = { removed = it })
+                    if (removed == 0) "取得成功" else "取得成功（古いAPKを${removed}件整理）"
+                }
             }
         }
+        val payload = checked?.payload
+        if (payload != null && payload.asset == asset && payload.file.isFile &&
+            payload.proofs.all(integrity::permits)) {
+            val origin = source(r, asset)
+            val required = failedSourceProofs(r, origin, asset)
+            if (payload.proofs.containsAll(required))
+                return@synchronized persist(payload.file, payload.info, payload.proofs)
+        }
+        fetch(r, asset, allowed, apply = ::persist)
     }
     fun delete(file: File) = shelf.delete(file)
     companion object { private val transferLock = Any(); private val tempLock = Any(); private var cleaned = false }

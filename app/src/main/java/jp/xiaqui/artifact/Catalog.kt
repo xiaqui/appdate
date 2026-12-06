@@ -81,7 +81,8 @@ private fun releaseJson(release: StoreRelease): JSONObject {
     val assets = JSONArray()
     release.assets.forEach { a -> assets.put(JSONObject().put("id", a.id).put("name", a.name)
         .put("size", a.size).put("digest", a.digest).put("updated", a.updated).put("sourceKey", a.sourceKey)
-        .put("downloadUrl", a.downloadUrl).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())
+        .put("downloadUrl", a.downloadUrl).put("checksumDownloadUrl", a.checksumDownloadUrl)
+        .put("checksumDownloadDigest", a.checksumDownloadDigest).put("releaseId", a.releaseId).put("checksum", a.checksum?.json())
         .put("acceptance", a.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })) }
     return JSONObject().put("id", release.id).put("tag", release.tag).put("published", release.published)
         .put("commit", release.commit).put("preview", release.preview).put("sourceKey", release.sourceKey).put("assets", assets)
@@ -104,7 +105,7 @@ private fun release(j: JSONObject): StoreRelease {
             a.optString("sourceKey", sourceKey), a.optString("downloadUrl"), a.optLong("releaseId"),
             a.optJSONObject("checksum")?.let(::checksumAsset), a.optJSONObject("acceptance")?.let {
                 AcceptanceRef(it.getLong("pullRequest"), it.getString("sourceSha"))
-            } ?: acceptance) }
+            } ?: acceptance, a.optString("checksumDownloadUrl"), a.optString("checksumDownloadDigest").ifBlank { null }) }
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),

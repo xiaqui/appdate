@@ -231,7 +231,7 @@ internal object AutoUpdates {
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
                 if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size)
-            for(repo in repos) {
+            for (repo in repos) StoreService.CheckedDownload().use { checked ->
                 if(Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                 val initial=catalog.get(repo)
                 if (initial == null) {
@@ -239,12 +239,12 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    continue
+                    return@use
                 }
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
                 if(!manual) {
                     val inspectApks=automaticInspectionAllowed(settings.downloadEnabled,networkState(context))
-                    service.refresh(initial,inspectApks) {
+                    service.refresh(initial, inspectApks, checked = checked) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                         if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                         requireApkNetwork(context, "APK解析")
@@ -256,19 +256,19 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    continue
+                    return@use
                 }
                 var outcome="メタデータ確認済み"
                 if(r.error.isNotEmpty()) { failures++; outcome=r.error }
                 else if (manual || settings.downloadEnabled) {
                     try {
-                        outcome=service.prepareUpdate(r) {
+                        outcome=service.prepareUpdate(r, checked) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                             if (!manual && !settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                             requireApkNetwork(context, "取得", override)
                         }
                         when {
-                            outcome=="取得成功" || outcome=="保存済み" -> success++
+                            outcome.startsWith("取得成功") || outcome=="保存済み" -> success++
                             outcome.startsWith("保留") -> held++
                         }
                     } catch(e: Exception) {
