@@ -87,7 +87,8 @@ class AutoUpdateTest {
         assertTrue(approvedManualCandidates(listOf(candidate.copy(installed = installed.copy(code = 1))), approved).isEmpty())
         assertNull(eligible(registration.copy(inspected = emptyMap())))
         assertNull(eligible(registration.copy(error = "HTTP 403")))
-        assertNull(eligible(registration.copy(history = listOf(release.copy(assets = listOf(asset, asset.copy(id = 2))))))
+        val multipleAssets = release.copy(assets = listOf(asset, asset.copy(id = 2)))
+        assertNull(eligible(registration.copy(history = listOf(multipleAssets))))
         assertNull(eligible(registration.copy(
             sources = listOf(DistributionSource("source", PROVIDER_GITHUB, "https://github.com", 1, "o/one", 0)),
             sourceSelectionCurrent = false)))
