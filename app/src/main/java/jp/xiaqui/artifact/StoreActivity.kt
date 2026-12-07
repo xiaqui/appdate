@@ -346,13 +346,13 @@ class StoreActivity : Activity() {
                         }.show()
                 }
             }
-            fun option(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+            fun option(title: String, checked: Boolean, reschedule: Boolean = true, change: (Boolean) -> Unit) {
                 panel.addView(CheckBox(this).apply {
                     text = title
                     isChecked = checked
                     setOnCheckedChangeListener { _, value ->
                         change(value)
-                        AutoUpdates.schedule(this@StoreActivity)
+                        if (reschedule) AutoUpdates.schedule(this@StoreActivity)
                     }
                 })
             }
@@ -361,6 +361,10 @@ class StoreActivity : Activity() {
             option("バックグラウンドの定期更新確認（約6時間ごと）", automatic.periodicEnabled) { automatic.periodicEnabled = it }
             option("Wi-Fi接続時の更新APK自動保存", automatic.downloadEnabled) { automatic.downloadEnabled = it }
             label("3項目は独立して動作します。自動保存をOFFにしても、Wi-Fi接続時は更新確認に必要なAPKを一時取得して解析します。手動取得も利用でき、インストールは必ずOSの確認画面で操作します。")
+            option("VPN経由のWi-Fi通信を許可する（モバイル通信なし）", automatic.vpnWifiAllowed, reschedule = false) {
+                automatic.vpnWifiAllowed = it
+            }
+            label("NoRoot Firewall等を使用し、モバイル通信を使わない環境向けです。VPNの実際の経路がWi-Fiであることは保証できません。モバイル通信を使用しないことを確認して有効にしてください。")
             label("自動整理は、自動取得分のうち導入完了済みの古い世代だけ。手動保存・インストール待ち・唯一の互換復旧APK・履歴は削除しません。安全な整理対象がなければ保留します。")
             label(if (AutoUpdates.notificationsEnabled(this)) "更新通知は有効です。" else "更新通知は無効です。保存APKは一覧から開けます。")
             button("通知を許可 / 通知設定") {
@@ -773,11 +777,11 @@ class StoreActivity : Activity() {
         val summary = manualDownloadSummary(candidates)
         val dialog = AlertDialog.Builder(this)
             .setTitle(manualDownloadTitle(candidates.size))
-            .setMessage(if (state.wifi) summary else "$summary\n\n${state.description}")
+            .setMessage(if (state.wifiAllowed) summary else "$summary\n\n${state.description}")
             .setNegativeButton("戻る", null)
-        if (state.connected) dialog.setPositiveButton(if (state.wifi) "ダウンロード" else "今回のみ許可") { _, _ ->
+        if (state.connected) dialog.setPositiveButton(if (state.wifiAllowed) "ダウンロード" else "今回のみ許可") { _, _ ->
             if (!AutoUpdates.running.get()) {
-                AutoUpdates.manual(this, approved, override = !state.wifi) {
+                AutoUpdates.manual(this, approved, override = !state.wifiAllowed) {
                     runOnUiThread { if (!isDestroyed) requestRedraw() }
                 }
             }
@@ -788,7 +792,7 @@ class StoreActivity : Activity() {
     private fun confirmApkNetwork(question: String, proceed: (Boolean) -> Unit) {
         val state = networkState(this)
         when {
-            state.wifi -> proceed(false)
+            state.wifiAllowed -> proceed(false)
             !state.connected -> notice(state.description)
             else -> AlertDialog.Builder(this).setMessage(state.description + question)
                 .setNegativeButton("戻る", null)

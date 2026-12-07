@@ -116,6 +116,34 @@ class AutoUpdateTest {
         assertEquals(AutoPreferences(true,false,false),migrateAutoPreferences(paused=false,download=false))
         assertEquals(AutoPreferences(false,false,false),migrateAutoPreferences(paused=true,download=true))
     }
+    @Test fun vpnWifiExceptionRequiresAnOptInAndSeparatelyConnectedWifi() {
+        fun state(active: Boolean = true, internet: Boolean? = true, wifi: Boolean = false,
+            nonWifi: Boolean = false, vpn: Boolean = true, enabled: Boolean = true, otherWifi: Boolean = true) =
+            classifyNetwork(active, internet, wifi, nonWifi, vpn, enabled) { otherWifi }
+        fun allowed(network: NetworkState) = downloadAllowed(network, wifiOnly = true, override = false)
+
+        val exception = state()
+        assertTrue(allowed(exception))
+        assertTrue(exception.uncertain)
+        assertFalse(exception.wifi)
+        assertTrue(allowed(state(wifi = true, otherWifi = false)))
+        assertTrue(allowed(state(wifi = true, vpn = false, enabled = false)))
+        assertFalse(allowed(state(enabled = false)))
+        assertFalse(allowed(state(otherWifi = false)))
+        assertFalse(allowed(state(nonWifi = true)))
+        assertFalse(allowed(state(wifi = true, nonWifi = true)))
+        assertFalse(allowed(state(vpn = false)))
+        assertFalse(allowed(state(internet = null)))
+        assertFalse(allowed(state(internet = false)))
+        assertFalse(allowed(state(active = false)))
+        assertTrue(downloadAllowed(state(otherWifi = false), wifiOnly = true, override = true))
+        assertFalse(downloadAllowed(state(active = false), wifiOnly = true, override = true))
+        classifyNetwork(true, true, false, false, true, allowVpnWifi = false) {
+            fail("Opt-out must not sample other networks")
+            true
+        }
+    }
+
     @Test fun startupCheckRunsOncePerLaunchOrExternalReturnButNotForRedraw() {
         val gate=ForegroundGate()
         assertTrue(gate.started())
