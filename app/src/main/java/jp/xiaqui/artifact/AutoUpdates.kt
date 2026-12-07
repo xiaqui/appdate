@@ -56,10 +56,28 @@ internal fun migrateAutoPreferences(paused: Boolean, download: Boolean) =
 
 internal enum class AutoTrigger { STARTUP, PERIODIC, MANUAL }
 
-internal fun approvedManualCandidates(rows: List<Registration>, approved: Map<String,String>) = rows.filter { r ->
-    val asset=r.visible.firstOrNull()?.assets?.singleOrNull()
-    (r.sources.isEmpty() || r.sourceSelectionCurrent) && asset != null && approved[r.repo]==asset.identity()
+internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val tag: String,
+    val candidate: ApkInfo, val installed: ApkInfo) {
+    fun matches(approved: ManualUpdate?) = approved != null && copy(asset = asset.copy(
+        downloadUrl = approved.asset.downloadUrl,
+        checksumDownloadUrl = approved.asset.checksumDownloadUrl,
+        needsReleaseCheck = approved.asset.needsReleaseCheck
+    )) == approved
 }
+
+internal fun manualUpdate(r: Registration, api: Int, installed: (String) -> ApkInfo?): ManualUpdate? {
+    if (r.fetched == 0L || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
+    val release = r.visible.firstOrNull() ?: return null
+    val asset = release.assets.singleOrNull() ?: return null
+    if (asset.size !in 1..MAX_INPUT) return null
+    val candidate = r.inspected[asset.identity()] ?: return null
+    val local = runCatching { installed(candidate.pkg) }.getOrNull() ?: return null
+    if (!updateEligible(candidate, local, api)) return null
+    return ManualUpdate(r.repo, asset, release.tag, candidate, local)
+}
+
+internal fun approvedManualCandidates(rows: List<ManualUpdate>, approved: Map<String,ManualUpdate>) =
+    rows.filter { it.matches(approved[it.repo]) }
 
 internal fun unchangedRegistration(initial: Registration, current: Registration?) =
     current != null && (current.refreshBaseRevision ?: current.revision) ==
@@ -181,17 +199,10 @@ internal object AutoUpdates {
     fun submit(context: Context, finished: () -> Unit): Future<*> = executor.submit {
         try { run(context.applicationContext, AutoTrigger.PERIODIC) } finally { finished() }
     }
-    fun manualCandidates(context: Context): List<Registration> {
-        val catalog=Catalog(context)
-        return catalog.names().mapNotNull(catalog::get).filter { r ->
-            val a=r.visible.firstOrNull()?.assets?.singleOrNull()
-            val info=a?.let { r.inspected[it.identity()] }
-            r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent) && a != null &&
-                (info == null || updateEligible(info,runCatching { Installation.installed(context,info.pkg) }.getOrNull(),Build.VERSION.SDK_INT)) &&
-                checkedFiles[key(r.repo,a)]?.let { (file, verified) -> info != null && file.isFile && stamp(file)==verified } != true
-        }
-    }
-    fun manual(context: Context, approved: Map<String,String>, override: Boolean, done: () -> Unit) = executor.submit {
+    fun manualCandidates(context: Context): List<ManualUpdate> =
+        StoreService(context, Catalog(context)).manualCandidates()
+
+    fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {
         try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() }
     }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
@@ -199,7 +210,7 @@ internal object AutoUpdates {
         AutoTrigger.PERIODIC -> settings.periodicEnabled
         AutoTrigger.MANUAL -> true
     }
-    fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,String>?=null) {
+    fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,ManualUpdate>?=null) {
         val settings=AutoSettings(context)
         val manual=trigger==AutoTrigger.MANUAL
         val prefs=settings.prefs
@@ -218,7 +229,7 @@ internal object AutoUpdates {
             if (!enabled(settings,trigger)) return
             prefs.edit().putLong("attempt",System.currentTimeMillis()).putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
-            val repos=if (manual) approvedManualCandidates(manualCandidates(context),approved.orEmpty()).map { it.repo }
+            val repos=if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
                 else catalog.names()
             total = repos.size
             manualProgress("取得中")
@@ -253,7 +264,7 @@ internal object AutoUpdates {
                 if(r.error.isNotEmpty()) { failures++; outcome=r.error }
                 else if (manual || autoSave && settings.downloadEnabled) {
                     try {
-                        outcome=service.prepareUpdate(r, checked) {
+                        outcome=service.prepareUpdate(r, checked, approval = if (manual) approved?.get(repo) else null) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                             if (!manual && !settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
                             requireApkNetwork(context, "取得", override)

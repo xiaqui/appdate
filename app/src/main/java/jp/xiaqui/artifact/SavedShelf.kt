@@ -144,7 +144,7 @@ internal class SavedShelf(private val context: Context) {
                 return@synchronized existing
             }
         }
-        if (staged.length() !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です（単体128 MiB）。")
+        if (staged.length() !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です（単体約${decimalMb(MAX_INPUT)}）。")
         val plan = cleanupPlan(info.pkg, staged.length())
         val r = JSONObject().put("source",source).put("repo",repo).put("tag",tag).put("asset",asset?.identity())
             .put("name",name).put("package",info.pkg).put("versionCode",info.code).put("versionName",info.version)

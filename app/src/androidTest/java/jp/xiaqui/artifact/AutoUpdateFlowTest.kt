@@ -179,7 +179,7 @@ class AutoUpdateFlowTest {
             assertTrue(File(context.cacheDir,"store-imports").listFiles().orEmpty().isEmpty())
         } finally { cat.remove(repo) }
     }
-    @Test fun metadataOnlyDetectionRemainsAvailableForManualDownload() {
+    @Test fun metadataOnlyDetectionDoesNotEnterManualDownload() {
         val cat=Catalog(context); val repo="update-fixture/manual-uninspected"; cat.remove(repo)
         val source=File(context.applicationInfo.sourceDir)
         val asset=ReleaseApk(780,"manual.apk",source.length(),null)
@@ -187,9 +187,49 @@ class AutoUpdateFlowTest {
             val r=cat.register(null,repo,true)
             cat.update(r) { it.copy(history=listOf(StoreRelease(1,"v-next","2026",false,listOf(asset))),fetched=1,checked=1) }
             assertEquals("APK要確認",rowFor(cat.get(repo)!!,true,android.os.Build.VERSION.SDK_INT){null}.status)
-            assertTrue(AutoUpdates.manualCandidates(context).any { it.repo==repo })
+            assertFalse(AutoUpdates.manualCandidates(context).any { it.repo==repo })
         } finally { cat.remove(repo) }
     }
+    @Test fun bulkApprovalStopsBeforeTransferWhenInstalledVersionOrAssetChanges() {
+        val catalog = Catalog(context)
+        val repo = "update-fixture/approval"
+        val apk = File(context.applicationInfo.sourceDir)
+        val info = Installation.describe(context, apk)
+        var local = info.copy(code = info.code - 1)
+        val asset = ReleaseApk(784, "app.apk", apk.length(), null, releaseId = 45)
+        val release = StoreRelease(45, "current", "2026", false, listOf(asset))
+        val reg = catalog.register(null, repo, true)
+        val api = GitHubReleases(SessionAuth()) { throw AssertionError("Candidate checks must not transfer APKs") }
+        val service = StoreService(context, catalog, api) { local }
+        try {
+            catalog.update(reg) { it.copy(fetched = 1, history = listOf(release),
+                inspected = mapOf(asset.identity() to info)) }
+            val approved = service.manualCandidates().single { it.repo == repo }
+            local = local.copy(code = local.code - 1)
+            assertTrue(service.prepareUpdate(catalog.get(repo)!!, approval = approved) { fail("no download") }.startsWith("保留"))
+            local = approved.installed
+            catalog.update(reg) { it.copy(history = listOf(release.copy(assets = listOf(asset.copy(name = "replacement.apk"))))) }
+            assertTrue(service.prepareUpdate(catalog.get(repo)!!, approval = approved) { fail("no download") }.startsWith("保留"))
+            catalog.update(reg) { it.copy(history = listOf(release)) }
+            var transfers = 0
+            val transferring = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
+                override fun getResponseCode() = 200
+                override fun getInputStream(): java.io.InputStream {
+                    transfers++
+                    local = approved.installed.copy(code = approved.installed.code - 1)
+                    return apk.inputStream()
+                }
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun connect() {}
+            } }
+            val saving = StoreService(context, catalog, transferring) { local }
+            assertTrue(saving.prepareUpdate(catalog.get(repo)!!, approval = approved) {}.startsWith("保留"))
+            assertEquals(1, transfers)
+            assertNull(saving.saved(catalog.get(repo)!!, asset))
+        } finally { catalog.remove(repo) }
+    }
+
     @Test fun notificationTapOpensConfirmationAndBootRestoresEligibility() {
         val inst=InstrumentationRegistry.getInstrumentation()
         if (android.os.Build.VERSION.SDK_INT >= 33)
@@ -241,7 +281,7 @@ class AutoUpdateFlowTest {
         var saved: File?=null
         try {
             val r=cat.register(null,repo,true)
-            cat.update(r) { it.copy(history=listOf(StoreRelease(1,"t","2026",false,listOf(a))),
+            cat.update(r) { it.copy(fetched = 1, history=listOf(StoreRelease(1,"t","2026",false,listOf(a))),
                 inspected=mapOf(a.identity() to info.copy(code=info.code+1,sdk=ApkSdk(),sdkChecked=true))) }
             val api=GitHubReleases(SessionAuth()) { throw AssertionError("Must not redownload inspected-unknown SDK") }
             assertTrue(StoreService(context,cat,api).prepareUpdate(cat.get(repo)!!){fail("no download")}.startsWith("保留"))
@@ -249,7 +289,6 @@ class AutoUpdateFlowTest {
             val staged=File.createTempFile("corrupt-",".apk",context.cacheDir)
             File(context.applicationInfo.sourceDir).copyTo(staged,overwrite=true)
             saved=SavedShelf(context).save(staged,"x.apk",info.copy(code=info.code+1),"fixture",repo,"t",a)
-            AutoUpdates.reconcile(context)
             assertFalse(AutoUpdates.manualCandidates(context).any { it.repo==repo })
             saved!!.writeBytes(byteArrayOf(1,2,3))
             assertTrue(AutoUpdates.manualCandidates(context).any { it.repo==repo })

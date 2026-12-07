@@ -442,7 +442,18 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             }
         }
     }
-    fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, allowed: () -> Unit): String = synchronized(transferLock) {
+    fun manualCandidates(): List<ManualUpdate> = catalog.names().mapNotNull { repo ->
+        val registration = catalog.get(repo) ?: return@mapNotNull null
+        val update = manualUpdate(registration, android.os.Build.VERSION.SDK_INT, installed) ?: return@mapNotNull null
+        runCatching { update.takeIf { saved(registration, update.asset) == null } }.getOrNull()
+    }
+
+    fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, approval: ManualUpdate? = null,
+        allowed: () -> Unit): String = synchronized(transferLock) {
+        fun stillApproved(): Boolean = approval == null || catalog.get(r.repo)?.let {
+            manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed)?.matches(approval) == true
+        } == true
+        if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
         if (r.error.isNotEmpty()) return@synchronized "保留（更新確認失敗）"
         if (r.sources.isNotEmpty() && !r.sourceSelectionCurrent) {
             return@synchronized if (r.sourceNotice.startsWith("全配布元の確認成功")) {
@@ -473,17 +484,19 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             return@synchronized "対象なし（保存済みAPKを照合）"
         }
         upgradeDescriptor(r, asset, allowed)?.let { (updated, fresh) ->
-            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, allowed)
+            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, approval, allowed)
+            if (approval != null && !stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
             if (!updated.sourceSelectionCurrent) inspect(updated, fresh, allowed = allowed)
             val current = catalog.get(r.repo)
             val candidate = current?.visible?.firstOrNull()?.assets?.singleOrNull()
             if (current == null || !unchangedRegistration(updated, current) || !current.sourceSelectionCurrent ||
                 candidate?.sourceKey != fresh.sourceKey || candidate.releaseId != fresh.releaseId || candidate.id != fresh.id)
                 return@synchronized "保留（配布元の選択結果を再確認してください）"
-            return@synchronized prepareUpdate(current, checked, allowed)
+            return@synchronized prepareUpdate(current, checked, approval, allowed)
         }
         allowed()
         fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {
+            if (!stillApproved()) return "保留（承認した更新対象が変わりました）"
             validate(info)
             return if (!updateEligible(info,local(info),android.os.Build.VERSION.SDK_INT)) "対象なし（導入状態・署名・対応OS）"
             else {
@@ -506,6 +519,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             if (payload.proofs.containsAll(required))
                 return@synchronized persist(payload.file, payload.info, payload.proofs)
         }
+        if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
         fetch(r, asset, allowed, apply = ::persist)
     }
     fun delete(file: File) = shelf.delete(file)
