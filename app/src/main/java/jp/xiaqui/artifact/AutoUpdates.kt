@@ -165,11 +165,9 @@ internal object AutoUpdates {
     }
     private fun startStartupWorker(app: Context) {
         executor.submit {
-            try {
+            while (startupRequests.next()) {
                 runCatching { reconcile(app) }
                 if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP)
-            } finally {
-                startupRequests.complete()
             }
         }
     }
@@ -237,8 +235,9 @@ internal object AutoUpdates {
                     return@use
                 }
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
+                val autoSave = settings.downloadEnabled
                 if(!manual) {
-                    service.refreshOnNetwork(initial, checked = checked.takeIf { settings.downloadEnabled }) {
+                    service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                     }
                 }
@@ -252,7 +251,7 @@ internal object AutoUpdates {
                 }
                 var outcome="メタデータ確認済み"
                 if(r.error.isNotEmpty()) { failures++; outcome=r.error }
-                else if (manual || settings.downloadEnabled) {
+                else if (manual || autoSave && settings.downloadEnabled) {
                     try {
                         outcome=service.prepareUpdate(r, checked) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()

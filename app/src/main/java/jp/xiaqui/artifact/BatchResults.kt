@@ -1,16 +1,30 @@
 package jp.xiaqui.artifact
 
 import android.content.Context
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
 
 internal val updateCheckLock = Any()
 internal val batchProcessId: String = UUID.randomUUID().toString()
 
 internal class CoalescedRequests {
-    private val running = AtomicBoolean(false)
-    fun request(): Boolean = running.compareAndSet(false, true)
-    fun complete() { running.set(false) }
+    private var pending = false
+    private var running = false
+
+    @Synchronized fun request(): Boolean {
+        pending = true
+        if (running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized fun next(): Boolean {
+        if (!pending) {
+            running = false
+            return false
+        }
+        pending = false
+        return true
+    }
 }
 
 internal val appForeground = ForegroundGate()

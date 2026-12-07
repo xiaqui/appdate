@@ -310,7 +310,6 @@ open class MainActivity : Activity() {
         if (requestCode == PICK && resultCode == RESULT_OK && data?.data != null)
             receive(Intent(Intent.ACTION_VIEW).setDataAndType(data.data, data.type))
         else if (requestCode == SETTINGS || requestCode == INSTALL) {
-            if (requestCode == INSTALL) AutoUpdates.startup(this)
             saved?.let {
                 val result = if (requestCode == SETTINGS) "提供元の許可設定から戻りました。" else if (data?.hasExtra(android.content.pm.PackageInstaller.EXTRA_STATUS) == true)
                     installStatus(data.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, 1))

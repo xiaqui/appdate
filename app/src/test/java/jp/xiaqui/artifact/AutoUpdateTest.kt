@@ -106,13 +106,18 @@ class AutoUpdateTest {
         gate.stopped(changingConfiguration=true)
         assertFalse(gate.started())
     }
-    @Test fun startupRequestsCoalesceUntilTheCurrentCheckCompletes() {
+    @Test fun startupRequestsCoalesceButKeepANewForegroundCheckDuringWork() {
         val requests = CoalescedRequests()
         assertTrue(requests.request())
         assertFalse(requests.request())
-        requests.complete()
+        assertTrue(requests.next())
+        assertFalse(requests.request())
+        assertFalse(requests.request())
+        assertTrue(requests.next())
+        assertFalse(requests.next())
         assertTrue(requests.request())
-        requests.complete()
+        assertTrue(requests.next())
+        assertFalse(requests.next())
     }
     @Test fun renamedLabelsRemainSamePackageButNewPackageNeverUpdates() {
         val changed=installed.copy(label="New Label",code=3)
