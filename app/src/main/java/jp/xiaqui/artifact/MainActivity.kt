@@ -201,7 +201,7 @@ open class MainActivity : Activity() {
         val network = networkState(this)
         when {
             !network.connected -> android.app.AlertDialog.Builder(this).setMessage(network.description).setPositiveButton("閉じる", null).show()
-            network.wifi -> downloadRelease(link, apk, false)
+            network.wifiAllowed -> downloadRelease(link, apk, false)
             else -> android.app.AlertDialog.Builder(this).setMessage(network.description + "このAPKを今回だけ取得しますか？")
                 .setNegativeButton("戻る", null)
                 .setPositiveButton("今回のみ許可") { _, _ -> downloadRelease(link, apk, true) }.show()

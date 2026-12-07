@@ -39,6 +39,9 @@ internal class AutoSettings(context: Context) {
     var downloadEnabled: Boolean
         get()=prefs.getBoolean("download-v2",true)
         set(value) { prefs.edit().putBoolean("download-v2",value).commit() }
+    var vpnWifiAllowed: Boolean
+        get() = prefs.getBoolean("vpn-wifi-allowed", false)
+        set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit() }
     fun state(): String {
         val summary=prefs.getString("summary","自動確認は未実行").orEmpty()
         val status=if (AutoUpdates.running.get()) "確認中・キャッシュを表示" else "最終処理"
@@ -83,7 +86,9 @@ internal fun unchangedRegistration(initial: Registration, current: Registration?
     current != null && (current.refreshBaseRevision ?: current.revision) ==
         (initial.refreshBaseRevision ?: initial.revision)
 
-internal data class NetworkState(val connected: Boolean, val wifi: Boolean, val uncertain: Boolean = false) {
+internal data class NetworkState(val connected: Boolean, val wifi: Boolean, val uncertain: Boolean = false,
+    val vpnWifiException: Boolean = false) {
+    val wifiAllowed: Boolean get() = wifi || vpnWifiException
     val description: String get() = when {
         !connected -> "利用できる通信経路がありません。"
         uncertain -> "既定の通信経路がWi-Fiか確認できません。"
@@ -91,10 +96,13 @@ internal data class NetworkState(val connected: Boolean, val wifi: Boolean, val 
     }
 }
 
-internal fun classifyNetwork(active: Boolean, internet: Boolean?, wifi: Boolean, nonWifi: Boolean, vpn: Boolean) =
+internal fun classifyNetwork(active: Boolean, internet: Boolean?, wifi: Boolean, nonWifi: Boolean, vpn: Boolean,
+    allowVpnWifi: Boolean = false, connectedWifi: () -> Boolean = { false }) =
     when {
         !active || internet == false -> NetworkState(false, false)
-        internet == null || wifi && nonWifi || vpn && !wifi && !nonWifi -> NetworkState(true, false, true)
+        internet == null || wifi && nonWifi -> NetworkState(true, false, true)
+        vpn && !wifi && !nonWifi -> NetworkState(true, false, uncertain = true,
+            vpnWifiException = allowVpnWifi && connectedWifi())
         else -> NetworkState(true, wifi)
     }
 
@@ -105,26 +113,48 @@ private fun sampledNetwork(manager: ConnectivityManager): Pair<Network?, Network
     return if (first == current) current to capabilities else current to null
 }
 
-private fun networkState(active: Network?, caps: NetworkCapabilities?) = classifyNetwork(
-    active != null, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+private fun NetworkCapabilities.hasNonWifiTransport() =
     listOf(NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET,
         NetworkCapabilities.TRANSPORT_BLUETOOTH, NetworkCapabilities.TRANSPORT_WIFI_AWARE,
         NetworkCapabilities.TRANSPORT_LOWPAN, NetworkCapabilities.TRANSPORT_USB,
-        NetworkCapabilities.TRANSPORT_SATELLITE).any { caps?.hasTransport(it) == true },
-    caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-)
+        NetworkCapabilities.TRANSPORT_SATELLITE).any(::hasTransport)
+
+@Suppress("DEPRECATION") // Android 6 supports checking the connection of a specific Network.
+private fun hasConnectedWifi(manager: ConnectivityManager, active: Network?): Boolean = try {
+    manager.allNetworks.any { network ->
+        val caps = if (network != active) manager.getNetworkCapabilities(network) else null
+        caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && !caps.hasNonWifiTransport() &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+            manager.getNetworkInfo(network)?.isConnected == true
+    }
+} catch (_: SecurityException) {
+    false
+}
+
+private fun networkState(context: Context, manager: ConnectivityManager, active: Network?, caps: NetworkCapabilities?) =
+    classifyNetwork(
+        active != null, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+        caps?.hasNonWifiTransport() == true,
+        caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
+        AutoSettings(context).vpnWifiAllowed
+    ) {
+        hasConnectedWifi(manager, active) && active == manager.activeNetwork &&
+            active != null && caps == manager.getNetworkCapabilities(active)
+    }
 
 internal fun networkState(context: Context): NetworkState {
-    val (active, caps) = sampledNetwork(context.getSystemService(ConnectivityManager::class.java))
-    return networkState(active, caps)
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val (active, caps) = sampledNetwork(manager)
+    return networkState(context, manager, active, caps)
 }
 
 internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
     val manager = context.getSystemService(ConnectivityManager::class.java)
     val (active, caps) = sampledNetwork(manager)
-    val state = networkState(active, caps)
+    val state = networkState(context, manager, active, caps)
     if (downloadAllowed(state, wifiOnly = true, override = override)) return
 
     val details = networkDiagnostic(manager, active, caps)
@@ -156,7 +186,7 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
     return "active=$transports, internet=$internet, validated=${validated ?: "unknown"}, otherWifi=$otherWifi"
 }
 
-internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifi || override)
+internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifiAllowed || override)
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
