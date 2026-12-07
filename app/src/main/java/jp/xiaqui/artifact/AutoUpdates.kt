@@ -139,9 +139,6 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
 }
 
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifi || override)
-internal fun automaticInspectionAllowed(downloadEnabled: Boolean, network: NetworkState) =
-    downloadEnabled && downloadAllowed(network, wifiOnly = true, override = false)
-
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
@@ -168,13 +165,9 @@ internal object AutoUpdates {
     }
     private fun startStartupWorker(app: Context) {
         executor.submit {
-            try {
-                while (startupRequests.consume()) {
-                    runCatching { reconcile(app) }
-                    if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP)
-                }
-            } finally {
-                if (startupRequests.releaseAndReacquireIfPending()) startStartupWorker(app)
+            while (startupRequests.next()) {
+                runCatching { reconcile(app) }
+                runCatching { if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP) }
             }
         }
     }
@@ -242,12 +235,10 @@ internal object AutoUpdates {
                     return@use
                 }
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
+                val autoSave = settings.downloadEnabled
                 if(!manual) {
-                    val inspectApks=automaticInspectionAllowed(settings.downloadEnabled,networkState(context))
-                    service.refresh(initial, inspectApks, checked = checked, startup = trigger == AutoTrigger.STARTUP) {
+                    service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
-                        if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
-                        requireApkNetwork(context, "APK解析")
                     }
                 }
                 val r=catalog.get(repo)
@@ -260,7 +251,7 @@ internal object AutoUpdates {
                 }
                 var outcome="メタデータ確認済み"
                 if(r.error.isNotEmpty()) { failures++; outcome=r.error }
-                else if (manual || settings.downloadEnabled) {
+                else if (manual || autoSave && settings.downloadEnabled) {
                     try {
                         outcome=service.prepareUpdate(r, checked) {
                             if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
@@ -282,9 +273,16 @@ internal object AutoUpdates {
                     success=successBefore; held=heldBefore; failures=failuresBefore+1
                     outcome="登録が確認中に変更されました。"
                     if (!manual) batchRun?.record(null)
-                } else if (!manual) batchRun?.record(final?.let {
-                    rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
-                })
+                } else if (!manual) {
+                    val row = final?.let {
+                        rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
+                    }
+                    batchRun?.record(row)
+                    if (failures == failuresBefore && held == heldBefore && checkIsHeld(row?.outcome)) {
+                        held++
+                        outcome = requireNotNull(row).status
+                    }
+                }
                 prefs.edit().putString("repo:$repo",outcome)
                     .putString("repo-asset:$repo", final?.visible?.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
                 inspected++

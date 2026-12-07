@@ -8,6 +8,23 @@ import org.junit.rules.TemporaryFolder
 class StoreTest {
     @get:Rule val temp = TemporaryFolder()
     private val apk = ApkInfo("org.test.app", "Sample", "v9", 9, "AA")
+    @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
+        val asset = ReleaseApk(10, "new.apk", 4, null)
+        val release = StoreRelease(1, "new", "2026", false, listOf(asset))
+        val registration = Registration("o/r", false, "1", fetched = 1, history = listOf(release),
+            appIdentity = AppIdentity(apk.pkg, apk.signer))
+        val known = rowFor(registration, true) { apk }
+        assertEquals("導入 v9 → 最新 未確認", known.versions)
+        assertEquals("APK要確認", known.status)
+        assertTrue(rowFor(registration, true) { apk.copy(signer = "other") }.versions.startsWith("導入 未確認"))
+        assertTrue(rowFor(registration, true) { throw SecurityException() }.versions.startsWith("導入 未確認"))
+        assertTrue(rowFor(registration.copy(appIdentity = null), true) { apk }.versions.startsWith("導入 未確認"))
+        val multiple = registration.copy(history = listOf(release.copy(assets = listOf(asset, asset.copy(id = 11)))))
+        assertTrue(rowFor(multiple, true) { apk }.versions.startsWith("導入 未確認"))
+        val conflict = registration.copy(inspected = mapOf("old" to apk.copy(pkg = "different.app")))
+        assertTrue(rowFor(conflict, true) { apk }.versions.startsWith("導入 未確認"))
+    }
+
     @Test fun repositoryIdentityAndScopedCredentials() {
         assertEquals("a/b", repoName("https://github.com/A/B/releases/tag/preview"))
         for (s in listOf("a/..", "https://github.com.evil/a/b", "https://user@github.com/a/b", "a/b/c"))
@@ -110,7 +127,7 @@ class StoreTest {
     }
     @Test fun bulkSummaryCountsPartialFailureWithoutMarkingItUpToDate() {
         val outcomes = listOf("更新候補", "同一版", "失敗", "未確認")
-        assertEquals("成功 3（更新 1・同一 1）／失敗 1",
+        assertEquals("成功 2（更新 1・同一 1）／失敗 1／保留 1",
             batchSummary(outcomes) { StoreRow("demo", "", "", it) })
         Thread.currentThread().interrupt()
         try { assertThrows(InterruptedException::class.java) { batchSummary(outcomes) { null } } }

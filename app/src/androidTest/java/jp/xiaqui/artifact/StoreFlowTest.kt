@@ -46,7 +46,7 @@ class StoreFlowTest {
             service.refresh(current(), inspectApks = false)
             assertTrue(current().sourceSelectionCurrent)
             vault.use(repo, "fixtureReRegistered")
-            service.refresh(current(), inspectApks = false, startup = true)
+            service.refresh(current(), inspectApks = false)
             assertEquals(info, current().sources.single().inspected.values.single())
             assertTrue(current().sourceSelectionCurrent)
             val verified = current()
@@ -65,7 +65,7 @@ class StoreFlowTest {
         } finally { vault.forget(repo); catalog.remove(repo) }
     }
 
-    @Test fun startupRechecksOnlySourceWhoseCredentialChanged() {
+    @Test fun independentChecksRefreshEverySourceBeforeAndAfterCredentialChange() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = Catalog(context)
         val vault = StoredAuth(context)
@@ -89,16 +89,17 @@ class StoreFlowTest {
             service.refresh(both, inspectApks = false)
             assertEquals(2, seen.size)
             seen.clear()
-            fun startup() = service.refresh(requireNotNull(catalog.get(reg.repo)), inspectApks = false, startup = true)
+            fun startup() = service.refresh(requireNotNull(catalog.get(reg.repo)), inspectApks = false)
             startup()
-            assertTrue(seen.isEmpty())
+            assertEquals(2, seen.size)
+            seen.clear()
             vault.use(first.repository, "fixtureNewCredential")
             startup()
-            assertEquals(listOf("/repos/${first.repository}/releases"), seen)
+            assertEquals(listOf(first, other).map { "/repos/${it.repository}/releases" }, seen)
         } finally { vault.forget(first.repository); catalog.remove(reg.repo) }
     }
 
-    @Test fun successfulNewReleaseSurvivesFailedInspectionAndResumesWithoutMetadataGet() {
+    @Test fun successfulNewReleaseSurvivesFailedInspectionAndRefreshesOnRetry() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = Catalog(context)
         val repo = "fixtures/retry"
@@ -128,11 +129,11 @@ class StoreFlowTest {
             assertTrue(failed.error.startsWith(APK_INSPECTION_FAILED))
             assertTrue(failed.inspected.isEmpty())
             broken = false
-            service.refresh(failed, startup = true)
+            service.refresh(failed)
             val recovered = requireNotNull(catalog.get(repo))
             assertTrue(recovered.error.isEmpty())
             assertEquals(context.packageName, recovered.inspected.values.single().pkg)
-            assertEquals(2, requests)
+            assertEquals(3, requests)
         } finally { catalog.remove(repo) }
     }
 
