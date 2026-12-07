@@ -113,36 +113,40 @@ private fun sampledNetwork(manager: ConnectivityManager): Pair<Network?, Network
     return if (first == current) current to capabilities else current to null
 }
 
-private fun NetworkCapabilities.hasNonWifiTransport() =
+private fun NetworkCapabilities.hasNonWifiTransport(includeThread: Boolean = false) =
     listOf(NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET,
         NetworkCapabilities.TRANSPORT_BLUETOOTH, NetworkCapabilities.TRANSPORT_WIFI_AWARE,
         NetworkCapabilities.TRANSPORT_LOWPAN, NetworkCapabilities.TRANSPORT_USB,
-        NetworkCapabilities.TRANSPORT_SATELLITE).any(::hasTransport)
+        NetworkCapabilities.TRANSPORT_SATELLITE).any(::hasTransport) ||
+        (includeThread && hasTransport(NetworkCapabilities.TRANSPORT_THREAD))
 
 @Suppress("DEPRECATION") // Android 6 supports checking the connection of a specific Network.
-private fun hasConnectedWifi(manager: ConnectivityManager, active: Network?): Boolean = try {
+private fun hasConnectedWifi(manager: ConnectivityManager, active: Network): Boolean =
     manager.allNetworks.any { network ->
         val caps = if (network != active) manager.getNetworkCapabilities(network) else null
         caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && !caps.hasNonWifiTransport() &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && !caps.hasNonWifiTransport(includeThread = true) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
             manager.getNetworkInfo(network)?.isConnected == true
     }
-} catch (_: SecurityException) {
-    false
-}
 
-private fun networkState(context: Context, manager: ConnectivityManager, active: Network?, caps: NetworkCapabilities?) =
-    classifyNetwork(
+private fun networkState(context: Context, manager: ConnectivityManager, active: Network?, caps: NetworkCapabilities?): NetworkState {
+    val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    val allowVpnWifi = vpn && AutoSettings(context).vpnWifiAllowed
+    return classifyNetwork(
         active != null, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
         caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
-        caps?.hasNonWifiTransport() == true,
-        caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
-        AutoSettings(context).vpnWifiAllowed
+        caps?.hasNonWifiTransport(includeThread = allowVpnWifi) == true,
+        vpn, allowVpnWifi
     ) {
-        hasConnectedWifi(manager, active) && active == manager.activeNetwork &&
-            active != null && caps == manager.getNetworkCapabilities(active)
+        try {
+            active != null && hasConnectedWifi(manager, active) && active == manager.activeNetwork &&
+                caps == manager.getNetworkCapabilities(active)
+        } catch (_: SecurityException) {
+            false
+        }
     }
+}
 
 internal fun networkState(context: Context): NetworkState {
     val manager = context.getSystemService(ConnectivityManager::class.java)

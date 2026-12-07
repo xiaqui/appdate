@@ -160,7 +160,6 @@ class AutoUpdateFlowTest {
         val cat=Catalog(context); val repo="update-fixture/inspection-policy"; cat.remove(repo)
         val source=File(context.applicationInfo.sourceDir)
         val asset=ReleaseApk(781,"inspect.apk",source.length(),null)
-        var guards=0
         val api=GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
             override fun getResponseCode()=200
             override fun getInputStream(): java.io.InputStream {
@@ -172,15 +171,22 @@ class AutoUpdateFlowTest {
             override fun usingProxy()=false
         } }
         try {
-            val r=cat.register(null,repo,true)
-            StoreService(context,cat,api).refreshOnNetwork(r, network = {
-                classifyNetwork(true, true, false, false, true, allowVpnWifi = true) { ++guards <= 3 }
-            })
-            val saved=cat.get(repo)!!
-            assertTrue(guards>3)
-            assertFalse(saved.inspected.containsKey(asset.identity()))
-            assertTrue(saved.error.contains("既定の通信経路がWi-Fiか確認できません"))
-            assertTrue(File(context.cacheDir,"store-imports").listFiles().orEmpty().isEmpty())
+            cat.register(null,repo,true)
+            val service = StoreService(context,cat,api)
+            for (disableSetting in listOf(false, true)) {
+                var guards = 0
+                service.refreshOnNetwork(cat.get(repo)!!, network = {
+                    val stillAllowed = ++guards <= 3
+                    classifyNetwork(true, true, false, false, true, allowVpnWifi = !disableSetting || stillAllowed) {
+                        disableSetting || stillAllowed
+                    }
+                })
+                val saved = cat.get(repo)!!
+                assertTrue(guards > 3)
+                assertFalse(saved.inspected.containsKey(asset.identity()))
+                assertTrue(saved.error.contains("既定の通信経路がWi-Fiか確認できません"))
+                assertTrue(File(context.cacheDir,"store-imports").listFiles().orEmpty().isEmpty())
+            }
         } finally { cat.remove(repo) }
     }
     @Test fun metadataOnlyDetectionDoesNotEnterManualDownload() {
