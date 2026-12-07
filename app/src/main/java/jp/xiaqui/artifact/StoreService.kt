@@ -148,12 +148,14 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
 
     private fun retainedInspection(previous: List<StoreRelease>, history: List<StoreRelease>,
-        inspected: Map<String, ApkInfo>, sameContext: Boolean): MutableMap<String, ApkInfo> {
-        if (!sameContext) return mutableMapOf()
+        inspected: Map<String, ApkInfo>, sameContext: Boolean, source: String): MutableMap<String, ApkInfo> {
         val old = previous.flatMap { it.assets }.associateBy { it.identity() }
         val retained = history.flatMap { it.assets }.filter { asset ->
             val prior = old[asset.identity()]
-            prior != null && prior.name == asset.name && prior.releaseId == asset.releaseId &&
+            val reusable = sameContext || asset.digest?.matches(Regex("[0-9a-fA-F]{64}")) == true &&
+                asset.releaseId > 0 && asset.id > 0 &&
+                (asset.checksum?.let { it.id > 0 } ?: !integrity.needed(source, asset.releaseId))
+            reusable && prior != null && prior.acceptance == asset.acceptance && prior.name == asset.name && prior.releaseId == asset.releaseId &&
                 prior.checksum == asset.checksum && prior.checksumDownloadDigest == asset.checksumDownloadDigest
         }.map { it.identity() }.toSet()
         return inspected.filterKeys(retained::contains).toMutableMap()
@@ -181,7 +183,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 retainRemovedAcceptance(api.history(r.link), r.history)
             }
             integrity.observe(integrity.github(r.repo), history)
-            val known = retainedInspection(r.history, history, r.inspected, r.freshnessContext == config)
+            val known = retainedInspection(r.history, history, r.inspected, r.freshnessContext == config, integrity.github(r.repo))
             val latest = history.normalReleases().firstOrNull { r.previews || !it.preview }
             val errors = mutableListOf<String>()
             if (inspectApks) for (a in latest?.assets.orEmpty().take(4)) {
@@ -313,16 +315,18 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                     retainRemovedAcceptance(provider(original).history(original), original.history)
                 }
                 integrity.observe(integrity.sourceKey(original), history)
-                val priorInfo = if (original.freshnessContext == config || (original.freshnessContext.isEmpty() && original.provider == PROVIDER_FORGEJO)) original.inspected else emptyMap()
+                val sameContext = original.freshnessContext == config ||
+                    (original.freshnessContext.isEmpty() && original.provider == PROVIDER_FORGEJO)
+                val priorInfo = original.inspected
                 val errors = mutableListOf<String>()
                 history = history.map { release -> release.copy(assets = release.assets.map { asset ->
                     val previous = original.history.asSequence().flatMap { it.assets.asSequence() }
                         .firstOrNull { it.id == asset.id && it.size == asset.size && it.updated == asset.updated &&
                             it.releaseId == asset.releaseId && it.checksum == asset.checksum &&
-                            (asset.digest == null || it.digest == asset.digest) && priorInfo[it.identity()] != null && it.name == asset.name && it.checksumDownloadDigest == asset.checksumDownloadDigest }
+                            (if (asset.digest == null) sameContext else it.digest == asset.digest) && priorInfo[it.identity()] != null && it.name == asset.name && it.checksumDownloadDigest == asset.checksumDownloadDigest }
                     if (previous?.digest != null) asset.copy(digest = previous.digest) else asset
                 }) }
-                val known = retainedInspection(original.history, history, priorInfo, true)
+                val known = retainedInspection(original.history, history, priorInfo, sameContext, integrity.sourceKey(original))
                 val latest = history.normalReleases().firstOrNull { current.previews || !it.preview }
                 if (inspectApks) for (asset in latest?.assets.orEmpty().take(4)) {
                     val needsList = integrity.needed(integrity.sourceKey(original), asset.releaseId)

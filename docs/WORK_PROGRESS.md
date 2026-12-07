@@ -1,3 +1,9 @@
+## 2026-12-07　0.9.9/code26　Draft PR #21
+
+- v0.9.8統合後のmainを基点にETag専用キャッシュ・条件付き要求・304処理を撤去。通常GETで毎回のJSON応答を処理する。
+- 0.9.8では鮮度コンテキストの不一致だけで単独登録・統合GitHub配布元の解析結果が空になっていた。アクセス再確認後に同じ配布元・Release/Asset・名前・サイズ・更新情報・SHA-256と照合条件が一致する場合は保持。旧コンテキストとPAT変更のfixtureを追加。
+- Z3TCの実際の原因、0.9.9での実PAT対象外repo、BIG/Hand差・保存整理は実機未確認。認証診断の追加は後続候補。鍵なしCIと独立レビュー結果はPRに記録。
+
 ## 2026-12-07　Draft PR #20　AppDate 0.9.8/code25
 
 - 基点 main `04fb0d2c`。公開 v0.9.7 APK実体は code24、applicationId は `jp.xiaqui.artifact.store.preview`。SHA-256 `04414447e3f24d5ee7ca45cf4e169ba5ffae2656d0c3db2407dc2299ae274e8e` と証明書指紋 `dcfd2c8122274ec4148473c96b1853989c8d22e58e445d6ec4889ad5b34dffb2` を確認。

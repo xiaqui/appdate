@@ -305,22 +305,14 @@ class ReleaseTest {
         assertEquals(sumsSha, fresh.checksumDownloadDigest)
     }
 
-    @Test fun conditionalGetUsesOnlyMatchingAuthenticatedResponse() {
-        var token = "first"
-        val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "v1")),
-            Reply(304), Reply(304), Reply(304)) { token }
-        assertEquals(api.history(publicLink), api.history(publicLink))
-        assertThrows(ImportFailure::class.java) { api.assets(publicLink) }
-        token = "second"
+    @Test fun repeatedMetadataReadsUseFreshResponses() {
+        val api = commonApi(GitHubRateLimits(), Reply(200, publicHistory, headers = mapOf("ETag" to "old")),
+            Reply(200, "[]", headers = mapOf("ETag" to "new")), Reply(304)) { "fixture" }
+        assertEquals(1, api.history(publicLink).size)
+        assertTrue(api.history(publicLink).isEmpty())
         assertThrows(ImportFailure::class.java) { api.history(publicLink) }
-        assertEquals(listOf(null, "v1", null, null), requests.map { it.getRequestProperty("If-None-Match") })
-    }
-
-    @Test fun malformedResponseCannotBeReusedOnNotModified() {
-        val api = commonApi(GitHubRateLimits(), Reply(200, "{}", headers = mapOf("ETag" to "invalid")), Reply(304)) { "token" }
-        assertThrows(org.json.JSONException::class.java) { api.history(link) }
-        assertThrows(ImportFailure::class.java) { api.history(link) }
-        assertNull(requests.last().getRequestProperty("If-None-Match"))
+        assertEquals(3, requests.size)
+        assertTrue(requests.all { it.getRequestProperty("If-None-Match") == null })
     }
 
     @Test fun commonPrimaryCooldownStaysScopedToTheCredentialAndAcceptsANewSavedPat() {
