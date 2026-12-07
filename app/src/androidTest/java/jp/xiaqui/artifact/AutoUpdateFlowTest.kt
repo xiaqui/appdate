@@ -83,13 +83,14 @@ class AutoUpdateFlowTest {
         val info=Installation.describe(context,source)
         var downloads=0
         var metadataRequests=0
-        val asset=ReleaseApk(777,"test.apk",source.length(),null)
+        var version=1
+        val asset=ReleaseApk(778,"test.apk",source.length(),null)
         val api=GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
             override fun getResponseCode()=200
             override fun getInputStream(): java.io.InputStream {
-                if(url.path.endsWith("/assets/777")) { downloads++; return source.inputStream() }
+                if(url.path.contains("/assets/")) { downloads++; return source.inputStream() }
                 metadataRequests++
-                return """[{"id":1,"tag_name":"fixture","published_at":"2026-01-01T00:00:00Z","assets":[{"id":777,"name":"test.apk","size":${source.length()}}]}]""".byteInputStream()
+                return """[{"id":$version,"tag_name":"fixture-$version","published_at":"2026-01-01T00:00:00Z","assets":[{"id":${776+version},"name":"test.apk","size":${source.length()}}]}]""".byteInputStream()
             }
             override fun disconnect() {}
             override fun connect() {}
@@ -99,21 +100,27 @@ class AutoUpdateFlowTest {
         var saved: File?=null
         try {
             val r=cat.register(null,repo,true)
-            service.refresh(r, inspectApks = false); assertEquals(0,downloads)
+            val wifi = { NetworkState(true, true) }
+            service.refreshOnNetwork(r, network = { NetworkState(true, false, uncertain = true) })
+            assertEquals(0, downloads)
+            service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
+            assertEquals(1, downloads)
+            assertEquals(info, cat.get(repo)!!.inspected.values.single())
+            assertNull(service.saved(cat.get(repo)!!, cat.get(repo)!!.visible.single().assets.single()))
+            version = 2
             StoreService.CheckedDownload().use { checked ->
-                service.refresh(cat.get(repo)!!, checked = checked)
-                assertEquals(1, downloads)
+                service.refreshOnNetwork(cat.get(repo)!!, checked = checked, network = wifi)
+                assertEquals("fixture-2", cat.get(repo)!!.visible.single().tag)
+                assertEquals(2, downloads)
                 assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {})
             }
-            assertEquals(1,downloads)
-            service.refresh(cat.get(repo)!!)
-            assertEquals(3,metadataRequests)
-            service.refresh(cat.get(repo)!!, inspectApks = false)
-            assertEquals(4,metadataRequests)
+            service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
+            assertEquals(4, metadataRequests)
+            assertEquals(2, downloads)
             saved=SavedShelf(context).verified(repo,asset)
             assertNotNull(saved)
             assertEquals("保存済み",service.prepareUpdate(cat.get(repo)!!){fail("must use saved APK offline")})
-            assertEquals(1,downloads)
+            assertEquals(2,downloads)
             assertEquals(info,cat.get(repo)!!.inspected[asset.identity()])
             assertTrue(SavedShelf(context).describe(saved!!).contains("インストール待ち"))
             SavedShelf(context).pin(saved!!)

@@ -22,6 +22,21 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
     }.map { it.first }
 }
 
+internal fun installedForUninspected(r: Registration, installed: (String) -> ApkInfo?): ApkInfo? {
+    val identity = r.appIdentity ?: return null
+    val assets = r.visible.firstOrNull()?.assets.orEmpty()
+    if (identity.pkg.isBlank() || identity.signer.isBlank() || assets.size != 1 ||
+        assets.single().identity() in r.inspected) return null
+    val sources = r.sources.filter { it.approved }
+    if (sources.any { source ->
+        source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.assets.orEmpty().size > 1
+    }) return null
+    val inspected = r.inspected.values + sources.flatMap { it.inspected.values }
+    if (inspected.any { it.pkg != identity.pkg || it.signer != identity.signer }) return null
+    return runCatching { installed(identity.pkg) }.getOrNull()
+        ?.takeIf { it.pkg == identity.pkg && it.signer == identity.signer }
+}
+
 internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, installed: (String) -> ApkInfo?): StoreRow {
     val assets = r.visible.firstOrNull()?.assets.orEmpty()
     val metadata = assets.mapNotNull { r.inspected[it.identity()] }
@@ -34,7 +49,7 @@ internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, instal
     val local = try { pkg?.let(installed) } catch (_: Exception) { queryFailed=true; null }
     // versionCode remains the comparison key and is available on the detail screen.
     fun version(info: ApkInfo) = info.version.ifBlank { "名称不明" }
-    val left = local?.let(::version) ?: if (pkg != null && absenceKnown && !queryFailed) "未導入" else "未確認"
+    val left = (local ?: installedForUninspected(r, installed))?.let(::version) ?: if (pkg != null && absenceKnown && !queryFailed) "未導入" else "未確認"
     val right = displayed?.let(::version) ?: "未確認"
     val comparison = when {
         !currentSelection && r.sourceNotice.startsWith("全配布元の確認成功") -> "配布なし"

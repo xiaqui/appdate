@@ -225,6 +225,9 @@ class StoreActivity : Activity() {
         val packages = infos.map { it.pkg }.distinct()
         return buildString {
             appendLine(names.ifBlank { "アプリ名未確認" } + " · " + r.repo)
+            installedForUninspected(r) { Installation.installed(this@StoreActivity, it) }?.let {
+                appendLine("導入 ${it.version.ifBlank { "名称不明" }} (${it.code})")
+            }
             if (packages.size > 1) appendLine("複数パッケージ")
             if (latest != null) {
                 appendLine((if (r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent)) "最新APK" else "保存済み取得情報") + " · ${latest.tag} ${if (latest.preview) "（プレリリース）" else "（正式版）"}")
