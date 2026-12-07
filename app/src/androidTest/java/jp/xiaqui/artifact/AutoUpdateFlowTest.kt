@@ -100,8 +100,10 @@ class AutoUpdateFlowTest {
         var saved: File?=null
         try {
             val r=cat.register(null,repo,true)
-            val wifi = { NetworkState(true, true) }
-            service.refreshOnNetwork(r, network = { NetworkState(true, false, uncertain = true) })
+            val wifi = { classifyNetwork(true, true, false, false, true, allowVpnWifi = true) { true } }
+            service.refreshOnNetwork(r, network = {
+                classifyNetwork(true, true, false, false, true, allowVpnWifi = false) { true }
+            })
             assertEquals(0, downloads)
             service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
             assertEquals(1, downloads)
@@ -112,7 +114,9 @@ class AutoUpdateFlowTest {
                 service.refreshOnNetwork(cat.get(repo)!!, checked = checked, network = wifi)
                 assertEquals("fixture-2", cat.get(repo)!!.visible.single().tag)
                 assertEquals(2, downloads)
-                assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {})
+                assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {
+                    assertTrue(downloadAllowed(wifi(), wifiOnly = true, override = false))
+                })
             }
             service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
             assertEquals(4, metadataRequests)
@@ -169,13 +173,13 @@ class AutoUpdateFlowTest {
         } }
         try {
             val r=cat.register(null,repo,true)
-            StoreService(context,cat,api).refresh(r,inspectApks=true) {
-                if(++guards>3) throw UpdateDeferred("fixture Wi-Fi lost")
-            }
+            StoreService(context,cat,api).refreshOnNetwork(r, network = {
+                classifyNetwork(true, true, false, false, true, allowVpnWifi = true) { ++guards <= 3 }
+            })
             val saved=cat.get(repo)!!
             assertTrue(guards>3)
             assertFalse(saved.inspected.containsKey(asset.identity()))
-            assertTrue(saved.error.contains("fixture Wi-Fi lost"))
+            assertTrue(saved.error.contains("既定の通信経路がWi-Fiか確認できません"))
             assertTrue(File(context.cacheDir,"store-imports").listFiles().orEmpty().isEmpty())
         } finally { cat.remove(repo) }
     }
@@ -319,6 +323,21 @@ class AutoUpdateFlowTest {
             val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
+    }
+    @Test fun vpnWifiPreferenceDefaultsOffAndPersistsIndependently() {
+        val settings = AutoSettings(context)
+        val original = settings.vpnWifiAllowed
+        val old = Triple(settings.startupEnabled, settings.periodicEnabled, settings.downloadEnabled)
+        try {
+            settings.prefs.edit().remove("vpn-wifi-allowed").commit()
+            assertFalse(AutoSettings(context).vpnWifiAllowed)
+            settings.vpnWifiAllowed = true
+            val recreated = AutoSettings(context)
+            assertTrue(recreated.vpnWifiAllowed)
+            assertEquals(old, Triple(recreated.startupEnabled, recreated.periodicEnabled, recreated.downloadEnabled))
+            recreated.vpnWifiAllowed = false
+            assertFalse(AutoSettings(context).vpnWifiAllowed)
+        } finally { settings.vpnWifiAllowed = original }
     }
     @Test fun periodicJobIsPersistedAndIndependentSwitchCancelsIt() {
         val settings=AutoSettings(context)
