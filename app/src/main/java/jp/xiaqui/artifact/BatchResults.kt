@@ -40,7 +40,8 @@ internal data class BatchCounts(
     val ok: Int = 0,
     val updates: Int = 0,
     val same: Int = 0,
-    val failed: Int = 0
+    val failed: Int = 0,
+    val held: Int = 0
 )
 
 internal class BatchAccumulator(private val total: Int) {
@@ -49,10 +50,13 @@ internal class BatchAccumulator(private val total: Int) {
     private var updates = 0
     private var same = 0
     private var failed = 0
+    private var held = 0
 
     fun record(outcome: String?) {
         checked++
-        if (outcome == null || outcome == "失敗") failed++ else {
+        if (outcome == null || outcome == "失敗") failed++
+        else if (outcome in setOf("確認保留", "APK要確認", "複数APK", "未確認", "判定不能")) held++
+        else {
             ok++
             when (outcome) {
                 "更新候補" -> updates++
@@ -61,7 +65,7 @@ internal class BatchAccumulator(private val total: Int) {
         }
     }
 
-    fun counts() = BatchCounts(total, checked, ok, updates, same, failed)
+    fun counts() = BatchCounts(total, checked, ok, updates, same, failed, held)
 }
 
 internal fun batchCounts(repos: List<String>, check: (String) -> StoreRow?): BatchCounts {
@@ -75,7 +79,7 @@ internal fun batchCounts(repos: List<String>, check: (String) -> StoreRow?): Bat
 }
 
 internal fun countSummary(counts: BatchCounts) =
-    "成功 ${counts.ok}（更新 ${counts.updates}・同一 ${counts.same}）／失敗 ${counts.failed}"
+    "成功 ${counts.ok}（更新 ${counts.updates}・同一 ${counts.same}）／失敗 ${counts.failed}" + if (counts.held > 0) "／保留 ${counts.held}" else ""
 
 internal fun formatBatchResult(
     method: CheckMethod,
@@ -88,7 +92,7 @@ internal fun formatBatchResult(
     append(method.label).append(" · ")
     append(when (phase) {
         CheckPhase.RUNNING -> "確認中 ${counts.checked}/${counts.total}"
-        CheckPhase.COMPLETE -> if (counts.failed > 0) "完了（一部失敗）" else "完了"
+        CheckPhase.COMPLETE -> if (counts.failed > 0) "完了（一部失敗）" else if (counts.held > 0) "完了（保留あり）" else "完了"
         CheckPhase.INTERRUPTED -> "未完了"
         CheckPhase.FAILED -> "失敗"
     })
@@ -136,6 +140,7 @@ internal class BatchResults(context: Context) {
             .putInt("updates", counts.updates)
             .putInt("same", counts.same)
             .putInt("failed", counts.failed)
+            .putInt("held", counts.held)
             .putString("summary", summary)
         if (phase == CheckPhase.RUNNING) edit.putString("process", batchProcessId)
         else edit.remove("process")
@@ -156,7 +161,8 @@ internal class BatchResults(context: Context) {
             prefs.getInt("ok",0),
             prefs.getInt("updates",0),
             prefs.getInt("same",0),
-            prefs.getInt("failed",0)
+            prefs.getInt("failed",0),
+            prefs.getInt("held",0)
         )
         val now=System.currentTimeMillis()
         val summary=formatBatchResult(method,CheckPhase.INTERRUPTED,StoreTime.local(now),counts,
