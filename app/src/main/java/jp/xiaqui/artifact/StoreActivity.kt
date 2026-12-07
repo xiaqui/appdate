@@ -60,6 +60,14 @@ internal fun forgejoApprovalDialog(activity: Activity, report: ForgejoDiscoveryR
     return dialog
 }
 
+internal fun manualDownloadTitle(count: Int) = "未取得の更新を一括ダウンロード（${count}件）"
+
+internal fun manualDownloadSummary(candidates: List<ManualUpdate>) = candidates.joinToString("\n") {
+    val installed = it.installed.version.ifBlank { it.installed.code.toString() }
+    val latest = it.candidate.version.ifBlank { it.candidate.code.toString() }
+    "${it.candidate.label.ifBlank { it.repo }}　$installed → $latest　${decimalMb(it.asset.size)}"
+} + "\n\n合計 約${decimalMb(candidates.sumOf { it.asset.size })}"
+
 class StoreActivity : Activity() {
     private lateinit var catalog: Catalog
     private lateinit var service: StoreService
@@ -492,7 +500,7 @@ class StoreActivity : Activity() {
             val candidates = AutoUpdates.manualCandidates(this)
             runOnUiThread {
                 if (isDestroyed || isFinishing || download.parent !== panel) return@runOnUiThread
-                download.text = "未取得の更新を一括ダウンロード（${candidates.size}件）"
+                download.text = manualDownloadTitle(candidates.size)
                 download.isEnabled = candidates.isNotEmpty() && !AutoUpdates.running.get()
                 download.setOnClickListener {
                     if (AutoUpdates.running.get()) return@setOnClickListener
@@ -762,11 +770,9 @@ class StoreActivity : Activity() {
     private fun confirmManualUpdates(candidates: List<ManualUpdate>) {
         val state = networkState(this)
         val approved = candidates.associateBy { it.repo }
-        val summary = candidates.joinToString("\n") {
-            "${it.candidate.label.ifBlank { it.repo }}　${it.installed.version} → ${it.candidate.version}　${decimalMb(it.asset.size)}"
-        } + "\n\n合計 約${decimalMb(candidates.sumOf { it.asset.size })}"
+        val summary = manualDownloadSummary(candidates)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("未取得の更新を一括ダウンロード（${candidates.size}件）")
+            .setTitle(manualDownloadTitle(candidates.size))
             .setMessage(if (state.wifi) summary else "$summary\n\n${state.description}")
             .setNegativeButton("戻る", null)
         if (state.connected) dialog.setPositiveButton(if (state.wifi) "ダウンロード" else "今回のみ許可") { _, _ ->

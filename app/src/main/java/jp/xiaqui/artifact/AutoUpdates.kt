@@ -57,12 +57,19 @@ internal fun migrateAutoPreferences(paused: Boolean, download: Boolean) =
 internal enum class AutoTrigger { STARTUP, PERIODIC, MANUAL }
 
 internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val tag: String,
-    val candidate: ApkInfo, val installed: ApkInfo)
+    val candidate: ApkInfo, val installed: ApkInfo) {
+    fun matches(approved: ManualUpdate?) = approved != null && copy(asset = asset.copy(
+        downloadUrl = approved.asset.downloadUrl,
+        checksumDownloadUrl = approved.asset.checksumDownloadUrl,
+        needsReleaseCheck = approved.asset.needsReleaseCheck
+    )) == approved
+}
 
 internal fun manualUpdate(r: Registration, api: Int, installed: (String) -> ApkInfo?): ManualUpdate? {
     if (r.fetched == 0L || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
     val release = r.visible.firstOrNull() ?: return null
     val asset = release.assets.singleOrNull() ?: return null
+    if (asset.size !in 1..MAX_INPUT) return null
     val candidate = r.inspected[asset.identity()] ?: return null
     val local = runCatching { installed(candidate.pkg) }.getOrNull() ?: return null
     if (!updateEligible(candidate, local, api)) return null
@@ -70,7 +77,7 @@ internal fun manualUpdate(r: Registration, api: Int, installed: (String) -> ApkI
 }
 
 internal fun approvedManualCandidates(rows: List<ManualUpdate>, approved: Map<String,ManualUpdate>) =
-    rows.filter { approved[it.repo] == it }
+    rows.filter { it.matches(approved[it.repo]) }
 
 internal fun unchangedRegistration(initial: Registration, current: Registration?) =
     current != null && (current.refreshBaseRevision ?: current.revision) ==

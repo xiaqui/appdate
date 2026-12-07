@@ -451,7 +451,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, approval: ManualUpdate? = null,
         allowed: () -> Unit): String = synchronized(transferLock) {
         fun stillApproved(): Boolean = approval == null || catalog.get(r.repo)?.let {
-            manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed) == approval
+            manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed)?.matches(approval) == true
         } == true
         if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
         if (r.error.isNotEmpty()) return@synchronized "保留（更新確認失敗）"
@@ -496,6 +496,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         }
         allowed()
         fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {
+            if (!stillApproved()) return "保留（承認した更新対象が変わりました）"
             validate(info)
             return if (!updateEligible(info,local(info),android.os.Build.VERSION.SDK_INT)) "対象なし（導入状態・署名・対応OS）"
             else {

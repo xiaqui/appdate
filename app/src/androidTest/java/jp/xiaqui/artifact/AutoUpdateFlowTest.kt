@@ -190,6 +190,46 @@ class AutoUpdateFlowTest {
             assertFalse(AutoUpdates.manualCandidates(context).any { it.repo==repo })
         } finally { cat.remove(repo) }
     }
+    @Test fun bulkApprovalStopsBeforeTransferWhenInstalledVersionOrAssetChanges() {
+        val catalog = Catalog(context)
+        val repo = "update-fixture/approval"
+        val apk = File(context.applicationInfo.sourceDir)
+        val info = Installation.describe(context, apk)
+        var local = info.copy(code = info.code - 1)
+        val asset = ReleaseApk(784, "app.apk", apk.length(), null, releaseId = 45)
+        val release = StoreRelease(45, "current", "2026", false, listOf(asset))
+        val reg = catalog.register(null, repo, true)
+        val api = GitHubReleases(SessionAuth()) { throw AssertionError("Candidate checks must not transfer APKs") }
+        val service = StoreService(context, catalog, api) { local }
+        try {
+            catalog.update(reg) { it.copy(fetched = 1, history = listOf(release),
+                inspected = mapOf(asset.identity() to info)) }
+            val approved = service.manualCandidates().single { it.repo == repo }
+            local = local.copy(code = local.code - 1)
+            assertTrue(service.prepareUpdate(catalog.get(repo)!!, approval = approved) { fail("no download") }.startsWith("保留"))
+            local = approved.installed
+            catalog.update(reg) { it.copy(history = listOf(release.copy(assets = listOf(asset.copy(name = "replacement.apk"))))) }
+            assertTrue(service.prepareUpdate(catalog.get(repo)!!, approval = approved) { fail("no download") }.startsWith("保留"))
+            catalog.update(reg) { it.copy(history = listOf(release)) }
+            var transfers = 0
+            val transferring = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
+                override fun getResponseCode() = 200
+                override fun getInputStream(): java.io.InputStream {
+                    transfers++
+                    local = approved.installed.copy(code = approved.installed.code - 1)
+                    return apk.inputStream()
+                }
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun connect() {}
+            } }
+            val saving = StoreService(context, catalog, transferring) { local }
+            assertTrue(saving.prepareUpdate(catalog.get(repo)!!, approval = approved) {}.startsWith("保留"))
+            assertEquals(1, transfers)
+            assertNull(saving.saved(catalog.get(repo)!!, asset))
+        } finally { catalog.remove(repo) }
+    }
+
     @Test fun notificationTapOpensConfirmationAndBootRestoresEligibility() {
         val inst=InstrumentationRegistry.getInstrumentation()
         if (android.os.Build.VERSION.SDK_INT >= 33)
