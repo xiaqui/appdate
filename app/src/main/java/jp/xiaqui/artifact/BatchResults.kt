@@ -58,6 +58,11 @@ internal data class BatchCounts(
     val held: Int = 0
 )
 
+internal fun checkIsHeld(outcome: String?) = when (outcome) {
+    "確認保留", "APK要確認", "複数APK", "未確認", "判定不能", "判定不能（署名を取得できません）", "署名不一致の可能性" -> true
+    else -> false
+}
+
 internal class BatchAccumulator(private val total: Int) {
     private var checked = 0
     private var ok = 0
@@ -69,7 +74,7 @@ internal class BatchAccumulator(private val total: Int) {
     fun record(outcome: String?) {
         checked++
         if (outcome == null || outcome == "失敗") failed++
-        else if (outcome in setOf("確認保留", "APK要確認", "複数APK", "未確認", "判定不能")) held++
+        else if (checkIsHeld(outcome)) held++
         else {
             ok++
             when (outcome) {

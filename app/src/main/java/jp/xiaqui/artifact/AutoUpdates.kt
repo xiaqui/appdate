@@ -167,7 +167,7 @@ internal object AutoUpdates {
         executor.submit {
             while (startupRequests.next()) {
                 runCatching { reconcile(app) }
-                if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP)
+                runCatching { if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP) }
             }
         }
     }
@@ -273,9 +273,16 @@ internal object AutoUpdates {
                     success=successBefore; held=heldBefore; failures=failuresBefore+1
                     outcome="登録が確認中に変更されました。"
                     if (!manual) batchRun?.record(null)
-                } else if (!manual) batchRun?.record(final?.let {
-                    rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
-                })
+                } else if (!manual) {
+                    val row = final?.let {
+                        rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
+                    }
+                    batchRun?.record(row)
+                    if (failures == failuresBefore && held == heldBefore && checkIsHeld(row?.outcome)) {
+                        held++
+                        outcome = requireNotNull(row).status
+                    }
+                }
                 prefs.edit().putString("repo:$repo",outcome)
                     .putString("repo-asset:$repo", final?.visible?.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
                 inspected++
