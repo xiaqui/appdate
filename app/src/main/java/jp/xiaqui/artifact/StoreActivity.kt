@@ -215,10 +215,7 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun refreshFromUi(r: Registration) {
-        val wifi = networkState(this).wifi
-        service.refresh(r, inspectApks = wifi, progress = ::publishStage) { requireApkNetwork(this, "APK解析") }
-    }
+    private fun refreshFromUi(r: Registration) = service.refreshOnNetwork(r, progress = ::publishStage)
 
     private fun latestSummary(r: Registration): String {
         val latest = r.visible.firstOrNull()
@@ -351,8 +348,8 @@ class StoreActivity : Activity() {
             label("自動更新", true)
             option("起動時の自動更新確認", automatic.startupEnabled) { automatic.startupEnabled = it }
             option("バックグラウンドの定期更新確認（約6時間ごと）", automatic.periodicEnabled) { automatic.periodicEnabled = it }
-            option("Wi-Fi接続時のAPK自動取得", automatic.downloadEnabled) { automatic.downloadEnabled = it }
-            label("3項目は独立して動作します。自動取得をOFFにしても更新確認・一覧・手動取得は利用できます。自動取得はWi-Fi接続時だけ実行し、インストールは必ずOSの確認画面で操作します。")
+            option("Wi-Fi接続時の更新APK自動保存", automatic.downloadEnabled) { automatic.downloadEnabled = it }
+            label("3項目は独立して動作します。自動保存をOFFにしても、Wi-Fi接続時は更新確認に必要なAPKを一時取得して解析します。手動取得も利用でき、インストールは必ずOSの確認画面で操作します。")
             label("自動整理は、自動取得分のうち導入完了済みの古い世代だけ。手動保存・インストール待ち・唯一の互換復旧APK・履歴は削除しません。安全な整理対象がなければ保留します。")
             label(if (AutoUpdates.notificationsEnabled(this)) "更新通知は有効です。" else "更新通知は無効です。保存APKは一覧から開けます。")
             button("通知を許可 / 通知設定") {

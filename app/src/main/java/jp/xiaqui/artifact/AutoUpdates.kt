@@ -139,9 +139,6 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
 }
 
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifi || override)
-internal fun automaticInspectionAllowed(downloadEnabled: Boolean, network: NetworkState) =
-    downloadEnabled && downloadAllowed(network, wifiOnly = true, override = false)
-
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
@@ -169,12 +166,10 @@ internal object AutoUpdates {
     private fun startStartupWorker(app: Context) {
         executor.submit {
             try {
-                while (startupRequests.consume()) {
-                    runCatching { reconcile(app) }
-                    if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP)
-                }
+                runCatching { reconcile(app) }
+                if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP)
             } finally {
-                if (startupRequests.releaseAndReacquireIfPending()) startStartupWorker(app)
+                startupRequests.complete()
             }
         }
     }
@@ -243,11 +238,8 @@ internal object AutoUpdates {
                 }
                 val successBefore=success; val failuresBefore=failures; val heldBefore=held
                 if(!manual) {
-                    val inspectApks=automaticInspectionAllowed(settings.downloadEnabled,networkState(context))
-                    service.refresh(initial, inspectApks, checked = checked, startup = trigger == AutoTrigger.STARTUP) {
+                    service.refreshOnNetwork(initial, checked = checked.takeIf { settings.downloadEnabled }) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
-                        if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
-                        requireApkNetwork(context, "APK解析")
                     }
                 }
                 val r=catalog.get(repo)

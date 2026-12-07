@@ -90,10 +90,6 @@ class AutoUpdateTest {
         assertTrue(downloadAllowed(NetworkState(true,false),true,true))
         assertTrue(downloadAllowed(NetworkState(true,true),true,false))
         assertFalse(downloadAllowed(NetworkState(false,false),false,true))
-        assertTrue(automaticInspectionAllowed(true,NetworkState(true,true)))
-        assertFalse(automaticInspectionAllowed(false,NetworkState(true,true)))
-        assertFalse(automaticInspectionAllowed(true,NetworkState(true,false)))
-        assertFalse(automaticInspectionAllowed(true,NetworkState(false,false)))
     }
     @Test fun independentSwitchMigrationPreservesExplicitLegacyOffs() {
         assertEquals(AutoPreferences(true,false,true),migrateAutoPreferences(paused=false,download=true))
@@ -110,18 +106,13 @@ class AutoUpdateTest {
         gate.stopped(changingConfiguration=true)
         assertFalse(gate.started())
     }
-    @Test fun startupRequestsCoalesceButNeverLoseARequestDuringWork() {
-        val requests=CoalescedRequests()
+    @Test fun startupRequestsCoalesceUntilTheCurrentCheckCompletes() {
+        val requests = CoalescedRequests()
         assertTrue(requests.request())
         assertFalse(requests.request())
-        assertTrue(requests.consume())
-        assertFalse(requests.consume())
-        assertFalse(requests.request())
-        assertTrue(requests.consume())
-        assertFalse(requests.releaseAndReacquireIfPending())
+        requests.complete()
         assertTrue(requests.request())
-        assertFalse(requests.request())
-        assertTrue(requests.releaseAndReacquireIfPending())
+        requests.complete()
     }
     @Test fun renamedLabelsRemainSamePackageButNewPackageNeverUpdates() {
         val changed=installed.copy(label="New Label",code=3)

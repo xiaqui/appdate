@@ -8,14 +8,9 @@ internal val updateCheckLock = Any()
 internal val batchProcessId: String = UUID.randomUUID().toString()
 
 internal class CoalescedRequests {
-    private val requested = AtomicBoolean(false)
-    private val worker = AtomicBoolean(false)
-    fun request(): Boolean { requested.set(true); return worker.compareAndSet(false,true) }
-    fun consume(): Boolean = requested.getAndSet(false)
-    fun releaseAndReacquireIfPending(): Boolean {
-        worker.set(false)
-        return requested.get() && worker.compareAndSet(false,true)
-    }
+    private val running = AtomicBoolean(false)
+    fun request(): Boolean = running.compareAndSet(false, true)
+    fun complete() { running.set(false) }
 }
 
 internal val appForeground = ForegroundGate()
