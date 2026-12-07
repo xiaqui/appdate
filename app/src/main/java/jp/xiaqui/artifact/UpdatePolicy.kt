@@ -8,8 +8,12 @@ internal data class RetainedApk(val name: String, val pkg: String, val code: Lon
 internal fun retainedPackage(fileName: String, recordedPackage: String) =
     recordedPackage.ifBlank { fileName.substringBefore('~',"") }
 
+internal const val MAX_SHELF_BYTES = 512L * 1024 * 1024
+
+internal fun decimalMb(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
+
 internal fun storageFits(rows: List<RetainedApk>, pkg: String, bytes: Long) =
-    rows.size < 24 && rows.sumOf { it.bytes } + bytes <= 512L*1024*1024 && rows.count { it.pkg == pkg } < 3
+    rows.size < 24 && rows.sumOf { it.bytes } + bytes <= MAX_SHELF_BYTES && rows.count { it.pkg == pkg } < 3
 
 /** Null means no safe plan. Always keep one compatible rollback file per installed package. */
 internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,

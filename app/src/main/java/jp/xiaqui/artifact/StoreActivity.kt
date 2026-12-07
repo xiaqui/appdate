@@ -482,20 +482,24 @@ class StoreActivity : Activity() {
         action("登録追加") { edit(null) }
         if (registrations.isNotEmpty()) action("一括更新確認") { checkAll(registrations) }
         panel.addView(actions)
-        panel.addView(Button(this).apply {
-            text = "未取得の更新を一括ダウンロード"
+        val download = Button(this).apply {
+            text = "未取得の更新を一括ダウンロード（確認中）"
             isAllCaps = false
-            val candidates = AutoUpdates.manualCandidates(this@StoreActivity)
-            isEnabled = candidates.isNotEmpty() && !AutoUpdates.running.get()
-            setOnClickListener {
-                val bytes = candidates.sumOf { it.visible.first().assets.single().size }
-                val approved = candidates.associate { it.repo to it.visible.first().assets.single().identity() }
-                fun begin(override: Boolean) = AutoUpdates.manual(this@StoreActivity, approved, override) {
-                    runOnUiThread { if (!isDestroyed) requestRedraw() }
+            isEnabled = false
+        }
+        panel.addView(download)
+        executor.execute {
+            val candidates = AutoUpdates.manualCandidates(this)
+            runOnUiThread {
+                if (isDestroyed || isFinishing || download.parent !== panel) return@runOnUiThread
+                download.text = "未取得の更新を一括ダウンロード（${candidates.size}件）"
+                download.isEnabled = candidates.isNotEmpty() && !AutoUpdates.running.get()
+                download.setOnClickListener {
+                    if (AutoUpdates.running.get()) return@setOnClickListener
+                    confirmManualUpdates(candidates)
                 }
-                confirmApkNetwork("最大約 ${bytes / 1024 / 1024 + 1} MiB（解析含む）を今回だけ取得しますか？", ::begin)
             }
-        })
+        }
         batch.display()?.let { label(it) }
         val downloadSummary = automatic.manualSummary()
         manualSummaryView = TextView(this).apply {
@@ -755,6 +759,26 @@ class StoreActivity : Activity() {
         }
     }
 
+    private fun confirmManualUpdates(candidates: List<ManualUpdate>) {
+        val state = networkState(this)
+        val approved = candidates.associateBy { it.repo }
+        val summary = candidates.joinToString("\n") {
+            "${it.candidate.label.ifBlank { it.repo }}　${it.installed.version} → ${it.candidate.version}　${decimalMb(it.asset.size)}"
+        } + "\n\n合計 約${decimalMb(candidates.sumOf { it.asset.size })}"
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("未取得の更新を一括ダウンロード（${candidates.size}件）")
+            .setMessage(if (state.wifi) summary else "$summary\n\n${state.description}")
+            .setNegativeButton("戻る", null)
+        if (state.connected) dialog.setPositiveButton(if (state.wifi) "ダウンロード" else "今回のみ許可") { _, _ ->
+            if (!AutoUpdates.running.get()) {
+                AutoUpdates.manual(this, approved, override = !state.wifi) {
+                    runOnUiThread { if (!isDestroyed) requestRedraw() }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun confirmApkNetwork(question: String, proceed: (Boolean) -> Unit) {
         val state = networkState(this)
         when {
@@ -824,7 +848,7 @@ class StoreActivity : Activity() {
     private fun open(file: File) = startActivity(Intent(this, SavedActivity::class.java).putExtra("saved", file.name))
     private fun library() {
         page("保存したAPK")
-        label("1パッケージ3世代、全24件・512 MiBまで。削除する世代は自分で選べます。")
+        label("1パッケージ3世代、全24件・約${decimalMb(MAX_SHELF_BYTES)}まで。削除する世代は自分で選べます。")
         val files = service.shelf.entries()
         if (files.isEmpty()) label("保存したAPKはありません。")
         files.forEach { file ->

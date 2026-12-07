@@ -179,7 +179,7 @@ class AutoUpdateFlowTest {
             assertTrue(File(context.cacheDir,"store-imports").listFiles().orEmpty().isEmpty())
         } finally { cat.remove(repo) }
     }
-    @Test fun metadataOnlyDetectionRemainsAvailableForManualDownload() {
+    @Test fun metadataOnlyDetectionDoesNotEnterManualDownload() {
         val cat=Catalog(context); val repo="update-fixture/manual-uninspected"; cat.remove(repo)
         val source=File(context.applicationInfo.sourceDir)
         val asset=ReleaseApk(780,"manual.apk",source.length(),null)
@@ -187,7 +187,7 @@ class AutoUpdateFlowTest {
             val r=cat.register(null,repo,true)
             cat.update(r) { it.copy(history=listOf(StoreRelease(1,"v-next","2026",false,listOf(asset))),fetched=1,checked=1) }
             assertEquals("APK要確認",rowFor(cat.get(repo)!!,true,android.os.Build.VERSION.SDK_INT){null}.status)
-            assertTrue(AutoUpdates.manualCandidates(context).any { it.repo==repo })
+            assertFalse(AutoUpdates.manualCandidates(context).any { it.repo==repo })
         } finally { cat.remove(repo) }
     }
     @Test fun notificationTapOpensConfirmationAndBootRestoresEligibility() {
@@ -241,7 +241,7 @@ class AutoUpdateFlowTest {
         var saved: File?=null
         try {
             val r=cat.register(null,repo,true)
-            cat.update(r) { it.copy(history=listOf(StoreRelease(1,"t","2026",false,listOf(a))),
+            cat.update(r) { it.copy(fetched = 1, history=listOf(StoreRelease(1,"t","2026",false,listOf(a))),
                 inspected=mapOf(a.identity() to info.copy(code=info.code+1,sdk=ApkSdk(),sdkChecked=true))) }
             val api=GitHubReleases(SessionAuth()) { throw AssertionError("Must not redownload inspected-unknown SDK") }
             assertTrue(StoreService(context,cat,api).prepareUpdate(cat.get(repo)!!){fail("no download")}.startsWith("保留"))
@@ -249,7 +249,6 @@ class AutoUpdateFlowTest {
             val staged=File.createTempFile("corrupt-",".apk",context.cacheDir)
             File(context.applicationInfo.sourceDir).copyTo(staged,overwrite=true)
             saved=SavedShelf(context).save(staged,"x.apk",info.copy(code=info.code+1),"fixture",repo,"t",a)
-            AutoUpdates.reconcile(context)
             assertFalse(AutoUpdates.manualCandidates(context).any { it.repo==repo })
             saved!!.writeBytes(byteArrayOf(1,2,3))
             assertTrue(AutoUpdates.manualCandidates(context).any { it.repo==repo })

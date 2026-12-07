@@ -72,18 +72,34 @@ class AutoUpdateTest {
         assertTrue(storageFits(rows,collidingPackage,100))
         assertFalse(storageFits(rows,longPackage,100))
     }
-    @Test fun cellularConsentIsBoundToTheApprovedRepoAndAssetSnapshot() {
-        val first=ReleaseApk(1,"one.apk",10,null)
-        val replacement=ReleaseApk(2,"two.apk",20,null)
-        fun registration(repo: String, asset: ReleaseApk) = Registration(repo,true,"",1,"",
-            listOf(StoreRelease(1,"v","2026",false,listOf(asset))))
-        val approved=mapOf("o/one" to first.identity())
-        assertEquals(listOf("o/one"),approvedManualCandidates(listOf(registration("o/one",first),registration("o/new",replacement)),approved).map { it.repo })
-        assertTrue(approvedManualCandidates(listOf(registration("o/one",replacement)),approved).isEmpty())
-        val preservedOnly = registration("o/one", first).copy(
+    @Test fun batchRequiresAnInspectedCompatibleUpdateAndRechecksConsent() {
+        val asset = ReleaseApk(1, "one.apk", 76_827_017, null, releaseId = 1)
+        val release = StoreRelease(1, "v3", "2026", false, listOf(asset))
+        val update = installed.copy(label = "New Name", version = "3", code = 3)
+        val registration = Registration("o/one", true, "", fetched = 1, history = listOf(release),
+            inspected = mapOf(asset.identity() to update))
+        fun eligible(r: Registration) = manualUpdate(r, 23) { installed }
+        val candidate = requireNotNull(eligible(registration))
+        val approved = mapOf(candidate.repo to candidate)
+        assertEquals(listOf(candidate), approvedManualCandidates(listOf(candidate), approved))
+        assertTrue(approvedManualCandidates(listOf(candidate.copy(asset = asset.copy(releaseId = 2))), approved).isEmpty())
+        assertTrue(approvedManualCandidates(listOf(candidate.copy(installed = installed.copy(code = 1))), approved).isEmpty())
+        assertNull(eligible(registration.copy(inspected = emptyMap())))
+        assertNull(eligible(registration.copy(error = "HTTP 403")))
+        assertNull(eligible(registration.copy(history = listOf(release.copy(assets = listOf(asset, asset.copy(id = 2))))))
+        assertNull(eligible(registration.copy(
             sources = listOf(DistributionSource("source", PROVIDER_GITHUB, "https://github.com", 1, "o/one", 0)),
-            sourceSelectionCurrent = false)
-        assertTrue(approvedManualCandidates(listOf(preservedOnly), approved).isEmpty())
+            sourceSelectionCurrent = false)))
+        assertNull(manualUpdate(registration, 22) { installed })
+        assertNull(manualUpdate(registration, 23) { null })
+        assertNull(manualUpdate(registration, 23) { throw SecurityException() })
+        for (local in listOf(update, update.copy(code = 4), installed.copy(signer = "different")))
+            assertNull(manualUpdate(registration, 23) { local })
+        assertEquals("76.8 MB", decimalMb(asset.size))
+        assertEquals("153.7 MB", decimalMb(asset.size * 2))
+        assertEquals("536.9 MB", decimalMb(MAX_SHELF_BYTES))
+        assertTrue(storageFits(emptyList(), installed.pkg, 536_870_912))
+        assertFalse(storageFits(emptyList(), installed.pkg, 536_870_913))
     }
     @Test fun wifiConsentAndThrottleAreExplicit() {
         assertFalse(downloadAllowed(NetworkState(true,false),true,false))
