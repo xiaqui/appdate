@@ -41,6 +41,7 @@ internal class InstallAttempt(val fileName: String, val requestCode: Int? = null
     private var expected = target
     private var leftForInstaller = requestCode != null
     private var awaitingSessionUi = false
+    private var foreground = true
     private var finished = false
     private var succeeded = false
 
@@ -56,6 +57,7 @@ internal class InstallAttempt(val fileName: String, val requestCode: Int? = null
         if (session.id != id || finished) return false
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             awaitingSessionUi = true
+            if (!foreground) leftForInstaller = true
             return false
         }
         finished = true
@@ -65,8 +67,9 @@ internal class InstallAttempt(val fileName: String, val requestCode: Int? = null
         return succeeded
     }
 
-    fun leftForeground() {
-        if (awaitingSessionUi) leftForInstaller = true
+    fun updateForeground(visible: Boolean) {
+        foreground = visible
+        if (!visible && awaitingSessionUi) leftForInstaller = true
     }
 
     fun takeLaunchTarget(foreground: Boolean): ApkInfo? {

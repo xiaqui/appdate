@@ -38,7 +38,7 @@ internal fun requestMarshmallowInstall(context: Context, file: File, attempt: In
     try {
         installer.openSession(id).use { session ->
             // API 23 requires a mutable result PendingIntent so PackageInstaller can supply status.
-            val callback = PendingIntent.getBroadcast(context, id, Intent(context, SessionResult::class.java).setAction(attempt.callbackAction),
+            val callback = PendingIntent.getBroadcast(context, id, sessionCallback(context, attempt.callbackAction),
                 PendingIntent.FLAG_UPDATE_CURRENT)
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             attempt.staged = staged
@@ -62,6 +62,9 @@ internal fun installStatus(status: Int) = when (status) {
     else -> "OSから詳しいインストール結果を取得できません。"
 }
 
+private fun sessionCallback(context: Context, action: String) =
+    Intent(context, SessionResult::class.java).setAction(action)
+
 class SessionResult : BroadcastReceiver() {
     companion object {
         // Accessed on the main thread. An Activity listens only while resumed.
@@ -69,10 +72,18 @@ class SessionResult : BroadcastReceiver() {
     }
 
     @Suppress("DEPRECATION")
+    @android.annotation.SuppressLint("UnspecifiedImmutableFlag")
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        val attempt = attempts[intent.action]?.takeIf { it.staged?.id == id }
+        val action = intent.action
+        if (action != null && status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            // Retire this callback on its first final result, including after process recreation.
+            val callback = PendingIntent.getBroadcast(context, id, sessionCallback(context, action),
+                PendingIntent.FLAG_NO_CREATE) ?: return
+            callback.cancel()
+        }
+        val attempt = attempts[action]?.takeIf { it.staged?.id == id }
         val success = attempt?.sessionResult(id, status, intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)) == true
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val prompt = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return

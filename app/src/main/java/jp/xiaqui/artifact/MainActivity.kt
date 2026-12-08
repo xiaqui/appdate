@@ -272,13 +272,14 @@ open class MainActivity : Activity() {
         super.onResume()
         resumed = true
         installAttempt?.onSuccess = ::offerInstalledApp
+        installAttempt?.updateForeground(hasWindowFocus())
         AutoUpdates.reconcileAsync(this)
         offerInstalledApp()
     }
 
     override fun onPause() {
         resumed = false
-        installAttempt?.leftForeground()
+        installAttempt?.updateForeground(false)
         installAttempt?.onSuccess = null
         launchDialog?.dismiss()
         super.onPause()
@@ -286,7 +287,8 @@ open class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) offerInstalledApp() else installAttempt?.leftForeground()
+        installAttempt?.updateForeground(resumed && hasFocus)
+        if (hasFocus) offerInstalledApp()
     }
 
     override fun onStop() {

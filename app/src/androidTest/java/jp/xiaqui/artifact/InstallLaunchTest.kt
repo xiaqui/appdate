@@ -59,7 +59,7 @@ class InstallLaunchTest {
             val attempt = InstallAttempt("saved.apk").apply { staged = StagedInstall(17, target) }
             assertFalse(attempt.sessionResult(17, PackageInstaller.STATUS_PENDING_USER_ACTION, null))
             assertNull(attempt.takeLaunchTarget(true))
-            attempt.leftForeground()
+            attempt.updateForeground(false)
             assertFalse(attempt.sessionResult(18, PackageInstaller.STATUS_SUCCESS, target.pkg))
             assertNull(attempt.takeLaunchTarget(!successBeforeReturn))
             assertTrue(attempt.sessionResult(17, PackageInstaller.STATUS_SUCCESS, target.pkg))
@@ -70,6 +70,15 @@ class InstallLaunchTest {
         }
     }
 
+    @Test fun sessionCanRequestUserActionAfterTheOriginLeavesTheForeground() {
+        val attempt = InstallAttempt("saved.apk").apply { staged = StagedInstall(17, target) }
+        attempt.updateForeground(false)
+        attempt.sessionResult(17, PackageInstaller.STATUS_PENDING_USER_ACTION, null)
+        assertTrue(attempt.sessionResult(17, PackageInstaller.STATUS_SUCCESS, target.pkg))
+        assertNull(attempt.takeLaunchTarget(false))
+        assertEquals(target, attempt.takeLaunchTarget(true))
+    }
+
     @Test fun sessionFailureOrWrongPackageDoesNotOfferLaunch() {
         for ((status, pkg) in listOf(
             PackageInstaller.STATUS_FAILURE_ABORTED to target.pkg,
@@ -77,7 +86,7 @@ class InstallLaunchTest {
         )) {
             val attempt = InstallAttempt("saved.apk").apply { staged = StagedInstall(17, target) }
             attempt.sessionResult(17, PackageInstaller.STATUS_PENDING_USER_ACTION, null)
-            attempt.leftForeground()
+            attempt.updateForeground(false)
             assertFalse(attempt.sessionResult(17, status, pkg))
             assertFalse(attempt.sessionResult(17, PackageInstaller.STATUS_SUCCESS, target.pkg))
             assertNull(attempt.takeLaunchTarget(true))
@@ -92,5 +101,10 @@ class InstallLaunchTest {
         assertNull(installed.copy(signer = "").launchIntent(context))
         assertNull(installed.copy(signer = "different").launchIntent(context))
         assertNull(installed.copy(pkg = "example.uninstalled").launchIntent(context))
+
+        val tests = InstrumentationRegistry.getInstrumentation().context
+        val withoutLauncher = Installation.describe(tests, File(tests.applicationInfo.sourceDir))
+        assertTrue(withoutLauncher.matchesInstalled(Installation.installed(context, withoutLauncher.pkg)))
+        assertNull(withoutLauncher.launchIntent(context))
     }
 }
