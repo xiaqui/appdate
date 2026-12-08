@@ -1,6 +1,7 @@
 package jp.xiaqui.artifact
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +24,12 @@ open class MainActivity : Activity() {
     private var saved: File? = null
     private var protectedApk: File? = null
     private var details = ""
+    private var installAttempt: InstallAttempt? = null
+    private var lastInstallRequest = INSTALL_REQUEST_BASE
+    private var pendingInstallRequest = 0
+    private var resumed = false
+    private var confirmationShown = false
+    private var launchDialog: AlertDialog? = null
     private var reading: android.os.CancellationSignal? = null
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
@@ -30,6 +37,9 @@ open class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        installAttempt = lastNonConfigurationInstance as? InstallAttempt
+        lastInstallRequest = state?.getInt("lastInstallRequest", INSTALL_REQUEST_BASE) ?: INSTALL_REQUEST_BASE
+        pendingInstallRequest = state?.getInt("pendingInstallRequest") ?: 0
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val root = File(cacheDir, "imports")
         if (!started) {
@@ -66,12 +76,17 @@ open class MainActivity : Activity() {
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
+        state.putInt("lastInstallRequest", lastInstallRequest)
+        state.putInt("pendingInstallRequest", pendingInstallRequest)
         state.putString("apk", saved?.name)
         state.putString("diagnostic", diagnostic)
         state.putParcelable("source", source?.takeIf { it.scheme == "content" })
     }
 
+    override fun onRetainNonConfigurationInstance(): Any? = installAttempt
+
     private fun page(title: String) {
+        confirmationShown = false
         panel.removeAllViews()
         panel.addView(TextView(this).apply { text = title; textSize = 22f })
     }
@@ -85,6 +100,7 @@ open class MainActivity : Activity() {
     }
 
     private fun home(message: String = "") {
+        clearInstallAttempt()
         saved = null
         page("Release APK Installer")
         text(message)
@@ -252,7 +268,29 @@ open class MainActivity : Activity() {
         super.onStart()
         if (appForeground.started()) AutoUpdates.startup(this)
     }
-    override fun onResume() { super.onResume(); AutoUpdates.reconcileAsync(this) }
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        installAttempt?.onSuccess = ::offerInstalledApp
+        installAttempt?.updateForeground(hasWindowFocus())
+        AutoUpdates.reconcileAsync(this)
+        offerInstalledApp()
+    }
+
+    override fun onPause() {
+        resumed = false
+        installAttempt?.updateForeground(false)
+        installAttempt?.onSuccess = null
+        launchDialog?.dismiss()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        installAttempt?.updateForeground(resumed && hasFocus)
+        if (hasFocus) offerInstalledApp()
+    }
+
     override fun onStop() {
         appForeground.stopped(isChangingConfigurations)
         super.onStop()
@@ -275,32 +313,92 @@ open class MainActivity : Activity() {
         saved = file
         details = metadata
         page("保存済みAPKの確認")
+        confirmationShown = true
         text(metadata)
         text(file.name)
         text(message)
         button("標準インストーラで開く") {
+            clearInstallAttempt()
             val settings = Installation.permissionSettings(this)
             when {
-                android.os.Build.VERSION.SDK_INT == 23 -> work("標準インストーラに転送中…", {
-                    requestMarshmallowInstall(this, file)
-                }) { confirm(file, metadata) }
+                android.os.Build.VERSION.SDK_INT == 23 -> {
+                    val attempt = InstallAttempt(file.name)
+                    installAttempt = attempt
+                    if (resumed) attempt.onSuccess = ::offerInstalledApp
+                    SessionResult.attempts[attempt.callbackAction] = attempt
+                    work("標準インストーラに転送中…", {
+                        requestMarshmallowInstall(this, file, attempt)
+                    }) { confirm(file, metadata) }
+                }
                 settings != null -> work("保存したAPKを再照合中…", {
                     shelf.forInstall(file) { settings }
                 }) { launch(it, SETTINGS) }
                 else -> work("保存したAPKを再照合中…", {
-                    shelf.forInstall(file) { Installation.installer(this, file) }
-                }) { launch(it, INSTALL) }
+                    shelf.forInstall(file) { target -> Installation.installer(this, file) to target }
+                }) { (installer, target) ->
+                    val request = ++lastInstallRequest
+                    pendingInstallRequest = request
+                    installAttempt = InstallAttempt(file.name, request, target)
+                    if (!launch(installer, request)) clearInstallAttempt()
+                }
             }
         }
         button("他のファイルを開く") { source = null; home() }
         text(diagnostic)
+        offerInstalledApp()
     }
 
-    private fun launch(intent: Intent, code: Int) {
-        try { startActivityForResult(intent, code) }
-        catch (_: RuntimeException) {
+    private fun clearInstallAttempt() {
+        installAttempt?.let {
+            it.onSuccess = null
+            SessionResult.attempts.remove(it.callbackAction)
+        }
+        installAttempt = null
+        pendingInstallRequest = 0
+    }
+
+    private fun offerInstalledApp() {
+        if (!resumed || !hasWindowFocus() || isFinishing || !confirmationShown) return
+        val attempt = installAttempt ?: return
+        if (saved?.name != attempt.fileName) return
+        val target = attempt.takeLaunchTarget(foreground = true) ?: return
+        clearInstallAttempt()
+        if (runCatching { target.launchIntent(this) }.getOrNull() == null) {
+            Toast.makeText(this, installStatus(android.content.pm.PackageInstaller.STATUS_SUCCESS), Toast.LENGTH_LONG).show()
+            return
+        }
+        val version = target.version.ifBlank { target.code.toString() }
+        val label = target.label.ifBlank { target.pkg }
+        launchDialog = AlertDialog.Builder(this)
+            .setTitle("インストール完了")
+            .setMessage("$label $version\nアプリを起動しますか？")
+            .setNegativeButton("閉じる", null)
+            .setPositiveButton("起動する") { _, _ ->
+                if (resumed && !isFinishing) {
+                    try {
+                        val next = target.launchIntent(this)
+                        if (next == null) showAppLaunchFailure() else startActivity(next)
+                    } catch (_: RuntimeException) {
+                        showAppLaunchFailure()
+                    }
+                }
+            }
+            .show()
+            .also { it.setOnDismissListener { launchDialog = null } }
+    }
+
+    private fun showAppLaunchFailure() {
+        Toast.makeText(this, "アプリを起動できません。導入状態を確認してください。", Toast.LENGTH_LONG).show()
+    }
+
+    private fun launch(intent: Intent, code: Int): Boolean {
+        try {
+            startActivityForResult(intent, code)
+            return true
+        } catch (_: RuntimeException) {
             val message = "対応するシステム画面を開けません。端末の設定を確認してください。"
             saved?.let { confirm(it, details, message) } ?: home(message)
+            return false
         }
     }
 
@@ -309,27 +407,26 @@ open class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK && resultCode == RESULT_OK && data?.data != null)
             receive(Intent(Intent.ACTION_VIEW).setDataAndType(data.data, data.type))
-        else if (requestCode == SETTINGS || requestCode == INSTALL) {
+        else if (requestCode == SETTINGS) {
             saved?.let {
-                val result = if (requestCode == SETTINGS) "提供元の許可設定から戻りました。" else if (data?.hasExtra(android.content.pm.PackageInstaller.EXTRA_STATUS) == true)
-                    installStatus(data.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, 1))
-                else when (data?.getIntExtra("android.intent.extra.INSTALL_RESULT", 0)) {
-                    -4 -> "インストール先の容量が不足しています。"
-                    -7 -> "既存パッケージと署名が一致しません。"
-                    -25 -> "OSが旧版への更新を拒否しました。"
-                    else -> when (resultCode) {
-                    RESULT_OK -> "インストール完了。"
-                    RESULT_CANCELED -> "OS画面を閉じました（キャンセルまたは結果通知なし）。"
-                    else -> "OSがインストールを拒否しました。署名・容量・端末互換性を確認してください。"
-                    }
-                }
-                android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "提供元の許可設定から戻りました。", Toast.LENGTH_LONG).show()
                 confirm(it, details, "保存済みAPKは再度開けます。")
             }
+        } else if (pendingInstallRequest != 0 && requestCode == pendingInstallRequest) {
+            pendingInstallRequest = 0
+            val result = InstallerResult(resultCode, data)
+            val attempt = installAttempt
+            val success = attempt?.activityResult(requestCode, result.succeeded, result.packageName) == true
+            if (!success) {
+                clearInstallAttempt()
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+            }
+            saved?.let { confirm(it, details, "保存済みAPKは再度開けます。") }
         }
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations) clearInstallAttempt()
         protectedApk?.let(shelf::release); protectedApk=null
         generation++
         task?.cancel(true)
@@ -345,7 +442,7 @@ open class MainActivity : Activity() {
         private var started = false
         private const val PICK = 1
         private const val SETTINGS = 2
-        private const val INSTALL = 3
+        private const val INSTALL_REQUEST_BASE = 100
     }
 }
 

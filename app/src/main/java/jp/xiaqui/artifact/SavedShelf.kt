@@ -82,7 +82,7 @@ internal class SavedShelf(private val context: Context) {
         return actual
     }
 
-    fun <T> forInstall(file: File, use: () -> T): T = synchronized(lock) {
+    fun <T> forInstall(file: File, use: (ApkInfo) -> T): T = synchronized(lock) {
         if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile)
             throw ImportFailure("保存APKの実体を確認できません。")
         val r = record(file)
@@ -97,7 +97,7 @@ internal class SavedShelf(private val context: Context) {
         val installed = Installation.installed(context, info.pkg)
         if (installed != null && installed.signer != info.signer)
             throw ImportFailure("導入済みアプリとAPKの署名が異なります。")
-        use()
+        use(info)
     }
 
     fun verified(repo: String, asset: ReleaseApk, expected: String? = asset.digest, binding: ReleaseBinding? = null,
