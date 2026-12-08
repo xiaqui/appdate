@@ -11,12 +11,14 @@ private const val LEGACY_RESULT = "android.intent.extra.INSTALL_RESULT"
 internal class InstallerResult(private val code: Int, data: Intent?) {
     private val status = data?.takeIf { it.hasExtra(PackageInstaller.EXTRA_STATUS) }
         ?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-    private val legacy = data?.takeIf { it.hasExtra(LEGACY_RESULT) }?.getIntExtra(LEGACY_RESULT, 0)
+    private val legacy = data?.takeIf { it.hasExtra(LEGACY_RESULT) }?.getIntExtra(LEGACY_RESULT, Int.MIN_VALUE)
 
     val packageName = data?.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
 
+    // Android 7 puts the public status (0) in this extra. Other installers use INSTALL_SUCCEEDED (1).
     val succeeded = code == Activity.RESULT_OK &&
-        (status == null || status == PackageInstaller.STATUS_SUCCESS) && (legacy == null || legacy == 1)
+        (status == null || status == PackageInstaller.STATUS_SUCCESS) &&
+        (legacy == null || legacy == PackageInstaller.STATUS_SUCCESS || legacy == 1)
 
     val message: String get() = when {
         succeeded -> installStatus(PackageInstaller.STATUS_SUCCESS)

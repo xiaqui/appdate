@@ -37,6 +37,11 @@ class InstallLaunchTest {
         val pendingStatus = Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
         val failedStatus = Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_STORAGE)
         assertTrue(InstallerResult(Activity.RESULT_OK, successStatus).succeeded)
+        for (success in listOf(0, 1)) {
+            val result = Intent().putExtra("android.intent.extra.INSTALL_RESULT", success)
+            assertTrue(InstallerResult(Activity.RESULT_OK, result).succeeded)
+            assertFalse(InstallerResult(Activity.RESULT_FIRST_USER, result).succeeded)
+        }
         assertFalse(InstallerResult(Activity.RESULT_OK, failure).succeeded)
         assertFalse(InstallerResult(Activity.RESULT_OK, pendingStatus).succeeded)
         assertFalse(InstallerResult(Activity.RESULT_OK, failedStatus).succeeded)
