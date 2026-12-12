@@ -162,3 +162,13 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 
 - 親相談 appdate.rin、基点main `784d3984d253ceae649bb42d4551410c822fb87d`、branch `work/ordered-refresh-ui`。現行TASK.mdの唯一の実行対象を参照。
 - 倫による発注準備のみ。製品実装・試験・独立レビュー・配送は未着手。元発注コメントID・開始headとTASK版は論君が実際の起動時に記録する。
+
+### 2026-12-12 PR #27 AppDate Auto Dev完了
+
+- 元発注コメントID `7648981323`、開始head `7a8f85039c9279bab0ffa32ba7edc6ce844740fa`、基点main・TASK版 `784d3984d253ceae649bb42d4551410c822fb87d`。同一発注の開始・完了記録がないことを確認して着手した。
+- 0.9.14/code31へ更新。手動、起動・外部復帰、定期の全件確認で、一覧と同じ表示名順を開始時に一度確定する。確認中はその順序を一覧表示にも保持し、途中の名前変更や20件ページ境界で順序を組み替えない。登録の消失・revision変更は失敗として数え、新規登録は確認対象へ割り込ませない。
+- 手動一括確認をアプリケーション単位の既存workerへ移し、専用処理画面へ切り替えず一覧・BatchResults・行状態を再描画する。一括確認・一括取得の重複を既存 `AutoUpdates.running` と `updateCheckLock` で止め、開始・進捗・完了・中断でボタン状態を更新する。詳細へ移っても一覧へ強制復帰せず、ページとスクロール位置を再描画・画面再生成で保持する。手動確認はAPKを自動保存しない。
+- API23対応の既存ScrollViewへ一覧先頭からの下スワイプを追加。同じ手動一括確認入口だけを呼び、成立時は子ViewへCANCELを送り、行・ボタンの同時作動を防ぐ。他画面には適用しない。READMEと `RELEASE.md` に変更内容・実機検収項目を記載した。
+- 独立レビューで、確認中の名前変更により一覧だけが再整列する問題、自動確認開始時のボタン再描画、無効化済み定期jobによる偽の未完了表示、下スワイプと子View操作の重複を指摘され修正。再レビューで未解決P0・P1・P2なし。修正コードhead `16c2b375729ce5069344e8036dc1df8f73897944`。
+- 軽量検証は、Android 35 stubsによるmain Kotlin全ソースと追加instrumentation sourceのコンパイル、表示順・途中名前変更/20件境界・pull gesture・集計の選択回帰4件、配送Python回帰35件、`py_compile`、actionlint、配送shellの `bash -n`、`git diff --check` に成功。Gradle 8.9はAGP 8.7.3を解決できず、正式なunit/lint/build・API23/24/29/34 instrumentationは未実施で、倫の意図審査後の重いCIへ集約する。
+- 自己承認、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft PR #27を倫へ返す。
