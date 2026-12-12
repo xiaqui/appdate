@@ -152,7 +152,6 @@ def run_link(api, event):
     require(run["id"] == run_id and run["repository"]["id"] == repo_id
             and run["head_repository"]["id"] == repo_id and run["head_repository"]["fork"] is False
             and run["event"] == envelope["event"] == "pull_request"
-            and run["name"] == envelope["name"] == WORKFLOW_NAME
             and run["path"] == WORKFLOW_PATH and run["status"] == envelope["status"] == "completed"
             and run["head_sha"] == envelope["head_sha"] and sha(run["head_sha"]),
             "Verification run identity, repository, or event differs")
@@ -170,7 +169,23 @@ def run_link(api, event):
                 and sha(item["base"]["sha"]) and item["base"]["sha"] == linked[0]["base"]["sha"]
                 and all(item[ref]["repo"]["id"] == repo_id for ref in ("head", "base")),
                 "Verification run PR linkage is incomplete or mismatched")
-    return run, linked[0]["number"], linked[0]["base"]["sha"]
+    pr_number = linked[0]["number"]
+    base = linked[0]["base"]["sha"]
+    return run, pr_number, base
+
+
+def verify_run_name(event, run, pr_number, base):
+    expected = (f"AppDate keyless pull_request labeled label=verify-preview "
+                f"pr={pr_number} head={run['head_sha']} base={base}")
+    envelope = event["workflow_run"]
+    # GitHub's run API replaces `name` with the evaluated run-name while the
+    # workflow API retains the declared workflow name. The main workflow has
+    # not yet received this event type, so accept only those two verified
+    # representations for the envelope and require the live title exactly.
+    require(run.get("name") == run.get("display_title") == expected
+            and envelope.get("name") in (expected, WORKFLOW_NAME)
+            and envelope.get("display_title", expected) == expected,
+            "Verification run name or display title differs")
 
 
 def current_main(api):
@@ -222,6 +237,7 @@ def verify_product_diff(base, head):
 
 def inspect(api, event, trusted, run, pr_number, base, comments, release_id):
     head = run["head_sha"]
+    verify_run_name(event, run, pr_number, base)
     approved = exact_comment(comments, APPROVAL, pr_number, head, timestamp(run["created_at"]))
     if approved is None:
         return None

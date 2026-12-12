@@ -34,12 +34,13 @@ class Fixture:
         repo = {"id": REPO, "full_name": self.repo, "fork": False, "default_branch": "main", "archived": False}
         head = {"ref": "work/product", "sha": HEAD, "repo": repo.copy()}
         base = {"ref": "main", "sha": BASE, "repo": repo.copy()}
-        run = {"id": RUN, "name": gate.WORKFLOW_NAME, "workflow_id": WORKFLOW, "path": gate.WORKFLOW_PATH,
+        run_name = f"AppDate keyless pull_request labeled label=verify-preview pr={PR} head={HEAD} base={BASE}"
+        run = {"id": RUN, "name": run_name, "workflow_id": WORKFLOW, "path": gate.WORKFLOW_PATH,
                "run_attempt": 1, "event": "pull_request", "status": "completed", "conclusion": "success",
                "head_sha": HEAD, "head_branch": head["ref"], "created_at": START, "actor": OWNER.copy(),
                "repository": repo.copy(), "head_repository": repo.copy(),
                "pull_requests": [{"number": PR, "head": copy.deepcopy(head), "base": copy.deepcopy(base)}],
-               "display_title": f"AppDate keyless pull_request labeled label=verify-preview pr={PR} head={HEAD} base={BASE}"}
+               "display_title": run_name}
         self.event = {"action": "completed", "repository": repo.copy(), "workflow_run": copy.deepcopy(run)}
         self.run_path = f"/actions/runs/{RUN}"
         self.pr_path = f"/pulls/{PR}"
@@ -163,7 +164,7 @@ class TestGate(unittest.TestCase):
 
     def test_run_identity_mismatches(self):
         for field, value in {
-            "id": RUN + 1, "head_sha": OTHER, "name": "other workflow", "path": ".github/workflows/other.yml",
+            "id": RUN + 1, "head_sha": OTHER, "path": ".github/workflows/other.yml",
             "workflow_id": WORKFLOW + 1, "event": "workflow_dispatch", "pull_requests": [],
             "head_repository": {"id": REPO + 1},
         }.items():
@@ -174,6 +175,31 @@ class TestGate(unittest.TestCase):
                     self.run_gate()
                 self.assertFalse(self.api.posts)
         self.assertEqual(self.output.read_text(), "")
+
+    def test_run_and_workflow_names_follow_the_real_api(self):
+        run = self.api.data[self.api.run_path]
+        self.assertEqual(run["name"], run["display_title"])
+        self.assertNotEqual(run["name"], gate.WORKFLOW_NAME)
+        self.run_gate()
+
+        # The workflow_run envelope has the same schema as a run today. Keep
+        # compatibility with a fixed workflow name without weakening the live
+        # run-name or workflow-detail checks.
+        self.api = Fixture()
+        self.api.event["workflow_run"]["name"] = gate.WORKFLOW_NAME
+        self.run_gate()
+
+        self.api = Fixture()
+        self.api.data[self.api.run_path]["name"] = "unexpected"
+        with self.assertRaisesRegex(gate.GateError, "name or display title"):
+            self.run_gate()
+
+        for field, value in (("name", "unexpected"), ("display_title", "unexpected")):
+            with self.subTest(field=field):
+                self.api = Fixture()
+                self.api.event["workflow_run"][field] = value
+                with self.assertRaisesRegex(gate.GateError, "name or display title"):
+                    self.run_gate()
 
     def test_stale_base_head_closed_and_fork(self):
         for field in ("base", "head", "state", "fork", "main", "title"):
