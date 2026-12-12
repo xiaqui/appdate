@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from delivery_release import ReleaseClient, ReleaseError, from_environment, publish
+from delivery_release import MAX_NOTES_BYTES, ReleaseClient, ReleaseError, from_environment, publish, release_notes
 
 
 SHA = "a" * 40
@@ -251,6 +251,79 @@ class PublicationTest(unittest.TestCase):
             for update in ({"GITHUB_REF": "refs/heads/product"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
                 with patch.dict(os.environ, update), self.assertRaisesRegex(ReleaseError, "trusted main"):
                     from_environment("github")
+
+    def test_gate_rechecks_before_the_first_public_write(self):
+        with ReleaseServer("github") as f, patch.dict(os.environ, f.env):
+            with patch("delivery_release.verify_apk", return_value=b"APK"):
+                def stopped(release_id):
+                    raise ReleaseError("Approval was cancelled")
+
+                with self.assertRaisesRegex(ReleaseError, "cancelled"):
+                    publish(f.client(), Path("test.apk"), Path("tools"), SIGNER, authorize=stopped)
+                self.assertFalse(any(method == "POST" for method, _ in f.calls))
+
+    def test_cancellation_before_apk_preserves_checksum_only_and_stops(self):
+        with ReleaseServer("github") as f, patch.dict(os.environ, f.env):
+            with patch("delivery_release.verify_apk", return_value=b"APK"):
+                def authorize(release_id):
+                    if release_id is not None:
+                        raise ReleaseError("Approval was cancelled")
+
+                with self.assertRaisesRegex(ReleaseError, "cancelled"):
+                    publish(f.client(), Path("test.apk"), Path("tools"), SIGNER, authorize=authorize)
+                self.assertEqual(list(f.contents), ["SHA256SUMS"])
+
+    def test_reviewed_git_blob_is_transferred_as_data_and_verified(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder)
+            subprocess.run(["git", "init", "-q", tree], check=True)
+            notes = '## Version 0.3.2\n変更内容「日本語」 \u2603 `$(touch unsafe)`\n\n- 実機検収: "更新"\n'
+            path = tree / "RELEASE.md"
+            path.write_bytes(notes.encode("utf-8"))
+            self.git_commit(tree)
+            approved = subprocess.check_output(["git", "-C", tree, "rev-parse", "HEAD"], text=True).strip()
+            path.write_text("Other revision", encoding="utf-8")
+            self.git_commit(tree)
+            with ReleaseServer("github", sha=approved) as f, patch.dict(os.environ, GIT_DIR=str(tree / ".git")):
+                digest = self.publish(f)
+                expected = (f"Source: {approved}\n\nPackage: jp.xiaqui.artifact.store.preview\n"
+                            f"Version code: 4\n\nAPK SHA-256: {digest}\n"
+                            f"\n## リリースノート\n\n{notes}")
+                self.assertEqual(f.release["body"], expected)
+                self.assertFalse((tree / "unsafe").exists())
+                f.release_override = {"body": expected.replace("変更内容", "変造")}
+                with patch.dict(os.environ, f.env), self.assertRaisesRegex(ReleaseError, "Release identity"):
+                    f.client().verify_release(f.client().request("GET", "/releases/11"), 11,
+                                              list(f.assets.values()), expected)
+
+    def test_missing_empty_invalid_large_and_non_regular_notes_are_omitted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder)
+            subprocess.run(["git", "init", "-q", tree], check=True)
+            path = tree / "RELEASE.md"
+            for data in (None, b" \n", b"invalid \xff", b"binary\x00", b"a" * (MAX_NOTES_BYTES + 1), "link"):
+                with self.subTest(data=data if not isinstance(data, bytes) else len(data)):
+                    path.unlink(missing_ok=True)
+                    if data == "link":
+                        path.symlink_to("outside")
+                    elif data is not None:
+                        path.write_bytes(data)
+                    self.git_commit(tree)
+                    source = subprocess.check_output(["git", "-C", tree, "rev-parse", "HEAD"], text=True).strip()
+                    with patch.dict(os.environ, GIT_DIR=str(tree / ".git")):
+                        self.assertIsNone(release_notes(source))
+                        if data == b"invalid \xff":
+                            with ReleaseServer("github", sha=source) as f:
+                                self.publish(f)
+                                self.assertNotIn("リリースノート", f.release["body"])
+            with patch.dict(os.environ, GIT_DIR=str(tree / ".git")):
+                self.assertIsNone(release_notes(SHA))
+
+    @staticmethod
+    def git_commit(tree):
+        subprocess.run(["git", "-C", tree, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", tree, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                        "commit", "-qm", "Fixture", "--allow-empty"], check=True)
 
     def test_github_public_repo_is_supported(self):
         with ReleaseServer("github") as f:

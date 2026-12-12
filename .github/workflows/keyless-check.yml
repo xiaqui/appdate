@@ -1,6 +1,6 @@
 name: AppDate keyless check
 # Record the event base immutably in Actions metadata as well as in the job.
-run-name: AppDate keyless ${{ github.event_name }} ${{ github.event.action }} pr=${{ github.event.pull_request.number }} head=${{ github.event.pull_request.head.sha || github.sha }} base=${{ github.event.pull_request.base.sha || github.sha }}
+run-name: AppDate keyless ${{ github.event_name }} ${{ github.event.action }} label=${{ github.event.label.name }} pr=${{ github.event.pull_request.number }} head=${{ github.event.pull_request.head.sha || github.sha }} base=${{ github.event.pull_request.base.sha || github.sha }}
 on:
   pull_request:
     branches: ['main']
@@ -52,7 +52,7 @@ jobs:
             product=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                .github/*|tools/*|docs/*|*.md) ;;
+                .github/*|tools/*|docs/*|README.md|AGENTS.md|TASK.md|RELEASE.md) ;;
                 *) product=true ;;
               esac
             done < "$RUNNER_TEMP/appdate-paths"
@@ -62,6 +62,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools
           bash -n tools/delivery_sign.sh
+          bash -n tools/delivery_recheck.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

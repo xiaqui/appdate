@@ -3,23 +3,36 @@ on:
   push:
     branches: [main]
     paths: ['.github/release/request.json']
+  workflow_run:
+    workflows: [AppDate keyless check]
+    types: [completed]
 permissions:
   contents: read
 env:
   APPDATE_SIGNER_SHA256: dcfd2c8122274ec4148473c96b1853989c8d22e58e445d6ec4889ad5b34dffb2
-# A request is issued by Rin after review. Mode/version/product merges do not ship.
-concurrency:
-  group: appdate-github-delivery
-  cancel-in-progress: false
+# Automatic delivery requires the exact approval and completed verification.
+# The main push route remains available for an explicit recovery request.
 jobs:
   select:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' ||
+      github.event.workflow_run.event == 'pull_request')
+    concurrency:
+      group: appdate-delivery-select-${{ github.event.workflow_run.head_sha || github.sha }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-latest
     outputs:
-      allowed: ${{ steps.request.outputs.allowed }}
-      head: ${{ steps.request.outputs.head }}
-      version_code: ${{ steps.version.outputs.version_code }}
-      version_name: ${{ steps.version.outputs.version_name }}
+      allowed: ${{ steps.request.outputs.allowed || steps.auto.outputs.allowed }}
+      pr: ${{ steps.request.outputs.pr || steps.auto.outputs.pr }}
+      head: ${{ steps.request.outputs.head || steps.auto.outputs.head }}
+      verification_run: ${{ steps.auto.outputs.verification_run }}
+      approval: ${{ steps.auto.outputs.approval }}
+      version_code: ${{ steps.version.outputs.version_code || steps.auto.outputs.version_code }}
+      version_name: ${{ steps.version.outputs.version_name || steps.auto.outputs.version_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,25 +40,89 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: request
+        if: github.event_name == 'push'
         run: python3 tools/delivery_control.py select github
+      - id: auto
+        if: github.event_name == 'workflow_run'
+        env:
+          AUTO_DELIVERY_TOKEN: ${{ github.token }}
+        run: python3 tools/auto_delivery.py select
       - id: version
         if: steps.request.outputs.allowed == 'true'
         env:
           SOURCE_SHA: ${{ steps.request.outputs.head }}
         run: python3 tools/delivery_version.py "$SOURCE_SHA"
-      - name: Check only the target release and tag
-        if: steps.request.outputs.allowed == 'true'
+  build:
+    needs: select
+    if: needs.select.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Build reviewed release source without signing credentials
         env:
-          SOURCE_SHA: ${{ steps.request.outputs.head }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          RELEASE_TOKEN: ${{ github.token }}
-        run: python3 tools/delivery_release.py check github
+          SOURCE_SHA: ${{ needs.select.outputs.head }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          gradle :app:assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-release
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  deliver:
+    needs: [select, build]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: appdate-github-delivery
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    outputs:
+      release_url: ${{ steps.publish.outputs.release_url }}
+    env:
+      DELIVERY_PR: ${{ needs.select.outputs.pr }}
+      VERIFICATION_RUN: ${{ needs.select.outputs.verification_run }}
+      APPROVAL_ID: ${{ needs.select.outputs.approval }}
+      SOURCE_SHA: ${{ needs.select.outputs.head }}
+      VERSION_CODE: ${{ needs.select.outputs.version_code }}
+      VERSION_NAME: ${{ needs.select.outputs.version_name }}
+    steps:
+      # This fresh job executes only trusted main tooling. The build hands over one APK.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-release
+          path: ${{ runner.temp }}/handoff
       - name: Check update compatibility with latest normal AppDate APK
-        if: steps.request.outputs.allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
         shell: bash
         run: |
           set -euo pipefail
@@ -65,67 +142,21 @@ jobs:
           prior_code=$(sed -n "s/^package: .*versionCode='\([0-9][0-9]*\)'.*/\1/p" "$RUNNER_TEMP/prior-badging")
           [[ "$prior_code" =~ ^[0-9]+$ ]]
           test "$VERSION_CODE" -gt "$prior_code"
-  build:
-    needs: select
-    if: needs.select.outputs.allowed == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.select.outputs.head }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-          cache-read-only: true
-      - name: Build reviewed release source without signing credentials
-        env:
-          SOURCE_SHA: ${{ needs.select.outputs.head }}
+      - name: Confirm single unsigned APK handoff
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-          gradle :app:assembleRelease --no-daemon
-          test -s app/build/outputs/apk/release/app-release-unsigned.apk
-      - uses: actions/upload-artifact@v7
-        with:
-          name: unsigned-release
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 1
-  deliver:
-    needs: [select, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      SOURCE_SHA: ${{ needs.select.outputs.head }}
-      VERSION_CODE: ${{ needs.select.outputs.version_code }}
-      VERSION_NAME: ${{ needs.select.outputs.version_name }}
-    steps:
-      # This fresh job executes only trusted main tooling. The build hands over one APK.
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: actions/download-artifact@v8
-        with:
-          name: unsigned-release
-          path: ${{ runner.temp }}/handoff
-      - name: Recheck target before signing
+          apk="$RUNNER_TEMP/handoff/app-release-unsigned.apk"
+          test -f "$apk"
+          test ! -L "$apk"
+          test "$(find "$RUNNER_TEMP/handoff" -mindepth 1 -printf .)" = .
+      - name: Recheck target and authorization before signing
         env:
+          AUTO_DELIVERY_TOKEN: ${{ github.token }}
           RELEASE_TOKEN: ${{ github.token }}
-        run: python3 tools/delivery_release.py check github
+        run: |
+          set -euo pipefail
+          python3 tools/delivery_release.py check github
+          bash tools/delivery_recheck.sh
       - name: Sign APK using existing key
         id: sign
         env:
@@ -135,8 +166,37 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEY_ALIAS' || 'STORE_PREVIEW_KEY_ALIAS'] }}
           ANDROID_KEY_PASSWORD: ${{ secrets[secrets.KEYSTORE_BASE64 != '' && 'KEY_PASSWORD' || 'STORE_PREVIEW_KEY_PASSWORD'] }}
         run: bash tools/delivery_sign.sh "$RUNNER_TEMP/handoff/app-release-unsigned.apk" "$RUNNER_TEMP/signed.apk"
-      - name: Publish normal release with APK last
+      - name: Recheck authorization and publish normal release with APK last
+        id: publish
         env:
+          AUTO_DELIVERY_TOKEN: ${{ github.token }}
           EXPECTED_SIGNER_SHA256: ${{ steps.sign.outputs.signer }}
           RELEASE_TOKEN: ${{ github.token }}
         run: python3 tools/delivery_release.py publish github --apk "$RUNNER_TEMP/signed.apk"
+  notify:
+    needs: [select, build, deliver]
+    if: always() && needs.select.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record verified outcome on the PR
+        env:
+          AUTO_DELIVERY_TOKEN: ${{ github.token }}
+          DELIVERY_STATUS: ${{ needs.deliver.result == 'success' && 'success' || 'failure' }}
+          DELIVERY_PR: ${{ needs.select.outputs.pr }}
+          SOURCE_SHA: ${{ needs.select.outputs.head }}
+          VERSION_CODE: ${{ needs.select.outputs.version_code }}
+          VERSION_NAME: ${{ needs.select.outputs.version_name }}
+          VERIFICATION_RUN: ${{ needs.select.outputs.verification_run || '0' }}
+          APPROVAL_ID: ${{ needs.select.outputs.approval || '0' }}
+          RELEASE_URL: ${{ needs.deliver.outputs.release_url }}
+        run: |
+          python3 tools/auto_delivery.py notify --pr "$DELIVERY_PR" --head "$SOURCE_SHA" \
+            --code "$VERSION_CODE" --name "$VERSION_NAME" --run "$VERIFICATION_RUN" \
+            --approval "$APPROVAL_ID" --status "$DELIVERY_STATUS" --url "$RELEASE_URL"
