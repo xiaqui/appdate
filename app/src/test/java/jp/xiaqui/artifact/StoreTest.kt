@@ -114,6 +114,69 @@ class StoreTest {
         assertEquals(listOf("a/pkg", "z/pkg"), displayOrder(tied).map { it.repo })
         val unknown = Registration("b/fallback", true, "rev")
         assertEquals(unknown, displayOrder(listOf(row("a/known", "Zebra"), unknown)).first())
+        val fixedRefresh = refreshOrder(listOf(last, first))
+        assertEquals(listOf(first.repo, last.repo), fixedRefresh)
+        assertEquals(fixedRefresh, fixedRefresh.toList())
+        assertEquals(listOf(last.repo, first.repo), refreshOrder(listOf(
+            row(last.repo, "あ"), row(first.repo, "わ")
+        )))
+        val initial = listOf(first) + fillers + last
+        val snapshot = refreshOrder(initial)
+        val renamed = initial.map { item -> when (item.repo) {
+            first.repo -> row(first.repo, "わ")
+            last.repo -> row(last.repo, "あ")
+            else -> item
+        } }
+        val duringRefresh = activeDisplayOrder(snapshot, renamed)
+        assertEquals(snapshot, duringRefresh.map { it.repo })
+        assertEquals(snapshot.take(20), duringRefresh.take(20).map { it.repo })
+        assertNotEquals(snapshot, activeDisplayOrder(null, renamed).map { it.repo })
+    }
+
+    @Test fun pullRefreshRequiresAFullDownwardGestureStartingAndEndingAtTop() {
+        val gesture = PullRefreshGesture(72f)
+        gesture.start(true, 10f)
+        assertFalse(gesture.release(true, 81f))
+        gesture.start(true, 10f)
+        assertTrue(gesture.release(true, 82f))
+        assertFalse(gesture.release(true, 200f))
+        gesture.start(false, 10f)
+        assertFalse(gesture.release(true, 200f))
+        gesture.start(true, 10f)
+        assertFalse(gesture.release(false, 200f))
+        gesture.start(true, 10f)
+        gesture.cancel()
+        assertFalse(gesture.release(true, 200f))
+    }
+
+    @Test fun manualRefreshAdmissionStaysHeldAcrossQueuedAndRunningStates() {
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val automatic = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertTrue(acceptManualRefresh(accepted))
+        assertFalse(acceptManualRefresh(accepted))
+        val staleRunning = automatic.get()
+        assertTrue(automatic.compareAndSet(false, true))
+        assertFalse(staleRunning)
+        assertFalse(acceptManualRefresh(accepted))
+        assertTrue(manualRefreshBusy(accepted,automatic))
+        automatic.set(false)
+        assertTrue(manualRefreshBusy(accepted,automatic))
+        assertTrue(automatic.compareAndSet(false, true))
+        assertFalse(acceptManualRefresh(accepted))
+        automatic.set(false)
+        assertTrue(manualRefreshBusy(accepted,automatic))
+        accepted.set(false)
+        assertFalse(manualRefreshBusy(accepted,automatic))
+    }
+
+    @Test fun manualRefreshAdmissionCanBeReleasedAfterFailure() {
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val running = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertTrue(acceptManualRefresh(accepted))
+        accepted.set(false)
+        assertTrue(acceptManualRefresh(accepted))
+        accepted.set(false)
+        assertFalse(manualRefreshBusy(accepted,running))
     }
 
     @Test fun versionCodeAndSignerDetermineStatus() {

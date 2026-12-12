@@ -44,11 +44,11 @@ internal class AutoSettings(context: Context) {
         set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit() }
     fun state(): String {
         val summary=prefs.getString("summary","自動確認は未実行").orEmpty()
-        val status=if (AutoUpdates.running.get()) "確認中・キャッシュを表示" else "最終処理"
+        val status=if (AutoUpdates.busy()) "確認中・キャッシュを表示" else "最終処理"
         return "$status · $summary\n最終確認 ${StoreTime.local(prefs.getLong("attempt",0))} / 最終成功 ${StoreTime.local(prefs.getLong("success",0))}"
     }
     fun manualSummary(): String = prefs.getString("manual-summary", "").orEmpty().let { summary ->
-        if (!AutoUpdates.running.get() && summary.startsWith("一括ダウンロード：取得中"))
+        if (!AutoUpdates.busy() && summary.startsWith("一括ダウンロード：取得中"))
             summary.replaceFirst("取得中", "中断・再試行可能") else summary
     }
 }
@@ -191,16 +191,25 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
 }
 
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifiAllowed || override)
+
+internal fun acceptManualRefresh(accepted: AtomicBoolean): Boolean =
+    accepted.compareAndSet(false, true)
+
+internal fun manualRefreshBusy(accepted: AtomicBoolean, running: AtomicBoolean): Boolean =
+    accepted.get() || running.get()
+
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
+    private val manualRefreshAccepted=AtomicBoolean(false)
     private val startupRequests=CoalescedRequests()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
+    fun busy(): Boolean = manualRefreshBusy(manualRefreshAccepted,running)
     fun schedule(context: Context) {
         val manager=context.getSystemService(JobScheduler::class.java)
         val settings=AutoSettings(context)
@@ -236,6 +245,58 @@ internal object AutoUpdates {
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
 
+    fun manualRefresh(context: Context): Boolean {
+        if (!acceptManualRefresh(manualRefreshAccepted)) return false
+        val app=context.applicationContext
+        return try {
+            executor.submit {
+                var report: BatchRun? = null
+                var acquired = false
+                try {
+                    if (!running.compareAndSet(false,true)) return@submit
+                    acquired = true
+                    synchronized(updateCheckLock) {
+                        val catalog=Catalog(app)
+                        val service=StoreService(app,catalog)
+                        val repos=refreshOrder(catalog)
+                        report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
+                        for (repo in repos) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            val initial=catalog.get(repo)
+                            if (initial == null) {
+                                report?.record(null)
+                                continue
+                            }
+                            service.refreshOnNetwork(initial) {
+                                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            }
+                            val current=catalog.get(repo)
+                            val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
+                                rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
+                                    Installation.installed(app,pkg)
+                                }
+                            }
+                            report?.record(row)
+                        }
+                        catalog.convergeSources()
+                        report?.complete()
+                    }
+                } catch(e: Exception) {
+                    report?.fail(e)
+                } finally {
+                    if (acquired) running.set(false)
+                    manualRefreshAccepted.set(false)
+                    AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                }
+            }
+            true
+        } catch (_: RuntimeException) {
+            manualRefreshAccepted.set(false)
+            AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+            false
+        }
+    }
+
     fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {
         try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() }
     }
@@ -252,6 +313,7 @@ internal object AutoUpdates {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
             return
         }
+        prefs.edit().putLong("running-redraw",System.currentTimeMillis()).commit()
         var success=0; var failures=0; var held=0; var inspected=0
         var total = 0
         fun manualProgress(result: String) {
@@ -261,14 +323,15 @@ internal object AutoUpdates {
         try {
             synchronized(updateCheckLock) {
             if (!enabled(settings,trigger)) return
-            prefs.edit().putLong("attempt",System.currentTimeMillis()).putString("summary","前回処理は未完了・再試行可能").commit()
+            prefs.edit().putLong("attempt",System.currentTimeMillis())
+                .putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
             val repos=if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
-                else catalog.names()
+                else refreshOrder(catalog)
             total = repos.size
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
-                if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size)
+                if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size, repos)
             for (repo in repos) StoreService.CheckedDownload().use { checked ->
                 if(Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                 val initial=catalog.get(repo)
@@ -355,7 +418,8 @@ internal object AutoUpdates {
             manualProgress("未完了")
             prefs.edit().putString("summary","未完了 · 取得 $success / 失敗 $failures / 保留 $held\n"+
                 if(e is InterruptedException) "中断しました。保存済みAPKは保持します。" else storeError(e)).commit()
-        } finally { running.set(false); prefs.edit().putLong("finished",System.currentTimeMillis()).commit() }
+        } finally { running.set(false); prefs.edit().remove("running-redraw")
+            .putLong("finished",System.currentTimeMillis()).commit() }
     }
     fun notificationsEnabled(context: Context): Boolean {
         if(!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false

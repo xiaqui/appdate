@@ -18,9 +18,12 @@ class AutoUpdateFlowTest {
         try {
             val results=BatchResults(context)
             assertTrue(results.display()!!.startsWith("前回の確認結果"))
-            val run=results.begin(CheckMethod.STARTUP,7)
+            val order=listOf("z/first","a/second")
+            val run=results.begin(CheckMethod.STARTUP,7,order)
+            assertEquals(order,results.runningOrder())
             run.record(StoreRow("demo","","","同一版"))
             run.fail(InterruptedException())
+            assertNull(results.runningOrder())
             val current=results.display()!!
             assertTrue(current.contains("自動確認（起動時） · 未完了"))
             assertTrue(current.contains("前回の確認結果"))
@@ -39,6 +42,7 @@ class AutoUpdateFlowTest {
             .putString("phase",CheckPhase.RUNNING.name)
             .putString("method",CheckMethod.MANUAL.name)
             .putString("process","dead-process")
+            .putString("order","a/first\nb/second")
             .putInt("total",7).putInt("checked",3).putInt("ok",2)
             .putInt("updates",1).putInt("same",1).putInt("failed",1)
             .putString("last-complete","手動確認 · 完了 · previous")
@@ -51,6 +55,7 @@ class AutoUpdateFlowTest {
             assertTrue(display.contains("前回の確認結果 · 手動確認 · 完了 · previous"))
             assertEquals(CheckPhase.INTERRUPTED.name,prefs.getString("phase",null))
             assertFalse(prefs.contains("process"))
+            assertFalse(prefs.contains("order"))
         } finally { prefs.edit().clear().commit() }
     }
     @Test fun archiveSdkAndActualInstalledVersionOnOldAndNewAndroid() {
