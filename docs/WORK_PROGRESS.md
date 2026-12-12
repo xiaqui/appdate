@@ -144,3 +144,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 正式鍵なしのPython回帰33件、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。実APKの最小fixtureをSDK35のAAPT2で生成し、既存署名スクリプトと使い捨て鍵でpackage・版・minSdk23・非debuggable、v1/v2署名を検証した。製品の `assembleRelease` はローカルのGradleがAGP 8.7.3を解決できず未完了。
 - 別担当の独立レビューで可変PR差分、取消・競合の再照合、手動配送通知、製品パスの分類を指摘。固定SHAのGit差分と、最新PR・コメントの再取得、APK添付直前の再照合、通知の共通化、文書判定の修正を反映した。別担当が33件と静的検査を再実行し、未解決P0〜P2なし。
 - 移行前のPR作成・更新起動を避けるため、発火制御を最初に独立コミットし、実装と資料をすべてpushしてからDraft PRを開く。重いActions、正式署名、Release公開、実機検収、mergeは本Workで実施しない。倫の意図審査後に基盤PRの鍵なしGradle CIを行う。AppDateのopen PRにおけるラベル付きrunのPR linkage・run-name、正式配送と通知は次の製品PRで本番確認する。
+
+### 2026-12-12 PR #26 倫のP1指摘修正
+
+- 基盤CI [run 48952929091](https://github.com/xiaqui/appdate/actions/runs/48952929091) はhead `0a6c1e1d3e68ad0a0afc0100bfdc67935b4f9073`、base `e372f5029ff6a84b7c82d27bd910fa0c1d15f598`、attempt 1で成功。実REST応答ではrunの `name` と `display_title` が厳密な動的run-nameであり、workflow詳細APIはID `440654689`、固定name `AppDate keyless check`、path `.github/workflows/keyless-check.yml` だった。
+- 配送gateを実応答へ合わせ、live runの `name` と `display_title` はPR番号・head・baseを含むrun-nameとの完全一致を必須にした。workflow詳細の固定ID・name・path、run/envelopeのrepo・event・head/base・単一PR linkageも維持する。基盤merge前でworkflow_run envelopeの実nameは未取得のため、既に照合した動的run-nameまたは固定workflow名の2値だけを許可し、それ以外は停止する。
+- 正常2形式と、live run名・envelope名・display titleの改変拒否をfixtureへ追加した。Python回帰34件、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。実run JSONを使った読み取り確認でも正常2形式を受理し、未知名を拒否した。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `efb4e941c37ce491916fd6798610805e66f6363d`。重いCIの再起動、正式配送、mergeは実施していない。
