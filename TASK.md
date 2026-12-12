@@ -1,31 +1,48 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：Release更新内容・実機検収項目の表示（2026-12-09、社長承認）
+## 現在のWork実行対象（唯一）：意図審査後CI・自動配送とRELEASE.md転記の先行基盤改修（2026-12-12 社長承認）
 
 repo: xiaqui/appdate
 parent: appdate.rin
+推奨モデル: Sol中（XIKING実証済み機構とAppDate既存配送の適応。新規解法探索ではない）。
+基点: 0.9.13/code30・PR #25統合済み。main 727310ccec028890490f5b6301c20c546dfe6e35を確認。着手時最新main・PR・規約を再確認。PR #16は独立調査のまま保持。新規branch/Draft PRで基盤だけ変更。最初の発注は通常のWork指示で行い、未設定のAuto Devを前提にしない。
 
-0.9.13/code30はPR #25で実機検収・merge済み。基点main `434fcb074240c027efd355a0ae61bdfec7fdd323`（着手時に最新mainを再確認）。社長から論君への実装指示を受けて着手する。推奨モデルはSol中。既存独立TODO・PR #16および他repoの変更は対象外。
+### 目的と参照
 
-### 目的・共通契約
+XIKINGの審査後CI→成功時自動配送をAppDateへ適応し、Workの利用枠と社長の操作を節約する。既存の隔離署名・通常Releaseを再利用する。従来のReleaseノート工程Aもこの基盤PRに統合する。製品コード・版番号を変えない。
 
-実機検収時に、AppDateのRelease詳細画面で何が変わり何を確認するか分かるようにする。既存のRelease本文（body）を利用する。各開発repoのルートに置く `RELEASE.md` をその版の短い更新内容と実機検収項目の正本とする。論君が対象版に合わせて更新し、倫がコードとともに品質審査する。版名、見出し「変更内容」「実機検収項目」、数行の具体的な日本語箇条書きを基本とする。PR本文と矛盾させない。履歴台帳や新たな認証は作らない。将来のGitHub/会社Forgejo双方の配送へ同じ形式を適用できることを意識するが、今回実装する配送元はAppDateの既存GitHub経路のみ。他repo・会社Forgejoの配送側への横展開は別指示を待つ。
+- XIKING最新mainの [CI_WORKFLOW.md](https://github.com/xiaqui/xiking/blob/main/docs/CI_WORKFLOW.md)、[XIKING_DELIVERY.md](https://github.com/xiaqui/xiking/blob/main/docs/XIKING_DELIVERY.md)、.github/workflows/android.yml、release-android-apk.yml、tools/auto_delivery.py、test_auto_delivery.py、および最新成功run/PRを確認して必要範囲だけ流用する。403対策後の権限を確認する。XIKINGの固定repo名、package、版規則、Forgejo主系・ゲーム固有の試験を持ち込まない。
+- AppDateの [意図審査先行案](docs/REVIEW_BEFORE_HEAVY_CI_PROPOSAL_JA.md) と現行keyless-check.yml、release-android-apk.yml、device-checks.sh、tools、AGENTS/READMEを基準にする。
 
-### 工程A（最初に実施）：既存配送処理への本文転記
+### 必須仕様
 
-- 最新mainから配送ツール・workflow・fixture・必要な運用文書だけの小さなDraft PRを作成する。製品APKのコード・版番号は変えない。既存 `.github/release/request.json` の4項目と発火条件、正式鍵なしのPR検証、承認済みソースの未署名ビルド、信頼済みmainでの隔離署名・通常Release公開を維持する。
-- 現行 `tools/delivery_release.py` が作る本文に、既存Source/Package/Version code/APK SHA-256を残したまま、承認済みSOURCE_SHAの `RELEASE.md` の内容を追記する。取得は信頼済みmainのコードで指定SHAからファイルをデータとして読み出す（例：必要な履歴を取得して `git show <SHA>:RELEASE.md`）。mainの別版のノートや可変PR本文を代用しない。PR側のスクリプト・Markdown内の文字列を実行しない。既存APIのJSON本文生成を使い、シェル展開・workflow出力への注入、秘密のログ出力を避ける。短いUTF-8テキストとして有界に扱う。ノートの不存在・空・過大・読取不能等で任意情報のために配送を停止させない（既存の正式メタデータだけにフォールバックし、理由だけを記録）。必須のAPK・署名・版・Release同一性検査と本文の一致確認は弱めない。
-- `tools/test_delivery_release.py` 等の既存fixtureで、指定SHAの日本語・改行・記号入りノートの正確な追記、mainとの差、欠損/不正/過大時のフォールバック、既存本文・APK最後添付・重複公開防止・公開後照合が維持されることを検証する。既存workflowの正式鍵なし検証と独立レビュー、段階保存を実施。既存の署名Secrets・配布済みRelease・タグ・APK・配送指示は変更しない。
-- **先行統合が必要な理由**：現行deliver jobは信頼済みmainのスクリプトのみ実行する。製品PRに同梱した配送ツールは、そのPRのマージ前配送では動かない。正式鍵をPR側へ渡す方式に変更せず、工程AのDraft PRを倫の品質審査と社長の明示merge承認に返して停止する。工程Aは製品変更なしのため実機検収APK・版上げ・配送を行わない。倫が統合してTASKの実行工程を更新してから工程Bへ進む。論君は自分でmergeしない。
+1. 重いCIはPR作成・push/synchronize・再open・通常コメント・文書更新では自動実行しない。verify-previewラベルを新たに付けた時（必要時手動dispatchも可）だけ検証を開始。現行配送workflowのPR変更時validateも同じ審査後の制御に合わせ、基盤PR用のPython回帰・使い捨て鍵によるrelease variant検証を失わない。基盤PRだけなら製品の合格済み4OS試験を不必要に繰り返さない。製品PRは現行verifyの単体/lint/debug/計装APK検査とAPI23/24/29/34各device-checksの全成功を必須。全jobの実行対象SHAを明示・照合し、同じrunの鍵なしAPKで端末試験する。明示的なhead checkoutを基本とし、base/mainの整合も検証する。ラベル付与者・PRの同一repo/main等の境界も確認。
+2. 倫が意図審査済みheadに厳密な承認コメントを投稿してからCIを起動する。形式案は本文完全一致の3行 `APPDATE_RELEASE_APPROVED\npr=<番号>\nhead=<小文字40桁SHA>`、取消は `APPDATE_RELEASE_CANCELLED` に置換した3行。XIKINGと同じactor（xiaquiのUser）、未編集、発行時刻・取消の判定を適応し文書化する。CI成功だけ、ラベルだけ、手動dispatchだけでは配送しない。
+3. 信頼済みmainのworkflow_run: completedで、GitHub APIの実データから想定workflow ID/path/name、pull_requestイベント、単一同一repo・非fork・open/main PR、CI時のhead/baseと現在head/base/main、正規の承認と非取消、版上げ、workflow/配送基盤差分なし、同版Release・手動指示との競合なしを照合する。必須のverifyとdevice (23)/(24)/(29)/(34)の全jobおよび必要stepを漏れなく成功判定し、APIのページングやjob名、attemptの実値を確認する。欠落・skip・failure・cancelled・古い/別head/base・取得不能は停止。基盤のみのPRや未承認PRは配送しない。承認単位で開始を予約し、別run・再実行・並行手動指示の二重配送を防ぐ。XIKINGの予約・停止・再確認を再利用し、追加台帳・PAT・Secrets・必須変数を増やさない。
+4. workflow_runの検証runのコード・Artifact・cacheを信頼jobに取り込まない。既存の鍵なし読取り専用buildで承認SHAから未署名release APKを作成し、同一配送runの短期Artifactで一つだけ渡す。署名jobは信頼済みmainのコードのみ、既存正式鍵のみ。署名前・公開前に承認、CI、予約、head、競合、対象Releaseを再照合。既存最新通常APKのpackage・固定署名指紋・版互換検査、minSdk23、非debuggable、SHA256SUMS、APK最後添付、公開後照合を維持する。自動gate済み試験の無駄な再実行はしない。select/notifyのPRコメントにpull-requests: write、必要なAPI read権限を明示し、署名jobのPR権限はread、Release書込みは必要jobだけ。手動復旧用のmain request.json（4項目・変更時のみ発火）と既存配送を残し、自動と競合させない。製品mergeや文書変更では配送しない。
+5. 正常公開・照合後のみPRに「AppDateの実機検収準備完了」と対象head/Release URLを通知。失敗・成否不明・通知失敗時は停止理由/runを残し、既存Releaseの上書き、無条件再試行、mergeは禁止。PR特定不能・通知API拒否時はrun失敗として可視化する。
+6. RELEASE.mdの転記：既存Source/Package/Version code/APK SHA-256を残し、信頼済みmainツールで承認SOURCE_SHAのルートRELEASE.mdをデータとして読み、通常Release本文に正確に追記。自動・手動双方に共通適用。可変PR本文や別版mainのノートを代用しない。短い有界UTF-8、JSONで安全に渡し、欠損・空・不正・過大・読取不能は理由を記録し従来のメタデータのみで配送。PRコード・ノートを実行しない。公開後の本文照合を維持する。版名・変更内容・実機検収項目を正本とし、論君が製品更新時に記載、倫が審査する。
 
-### 工程B（A統合後の実行対象）：AppDate Release詳細表示、0.9.14/code31候補
+### 検証・終了地点
 
-- 工程Aがmainに統合されたことを確認し、最新mainから新規branch・製品Draft PRを作成する。未使用の版番号を確認し、ルートの `RELEASE.md` を当該版の変更内容・実機検収項目に更新する。READMEとAGENTSに必要最小限の更新ノート運用を記載する（工程Aと重複させない）。
+- Python fixtureで正常4OS全成功、各OS/verify/step失敗・skip・欠落、別head/base/run/workflow、承認なし/別actor/編集/取消、fork/closed、workflow変更・版据え置き、dispatch、重複予約/再実行、手動経路競合、403/通信断/通知失敗、公開照合失敗を検証。実際のGitHub job API応答形式とfixtureを照合する。署名前・公開前の再検査、並行性、権限境界を重点レビュー。RELEASE.mdの指定SHA・日本語/記号/改行・欠損等・注入防止・既存メタデータ/公開照合を検証。既存配布fixtureと使い捨て鍵の検証を維持。
+- README/AGENTS・必要な運用docsを新方式へ同期。段階commit/push、独立レビューと指摘修正、WORK_PROGRESSへ証拠・最終head・試験実施/未実施を記録しDraft PRで倫へ返す。論君は重いActionsを起動しない。移行前workflowがpushで発火し得るため、着手前に発火条件と最小の変更・push順を確認し、不要runを避ける。不可避に発火したrunは事実を記録し、勝手に繰り返さない。倫が審査後に必要な鍵なし基盤CIを実行・確認する。
+- 基盤PRは製品版上げ・正式鍵・正式配送・実機APK不要。社長の明示「まじおk」後、倫が先行mergeする。実際の自動配送は次の製品PRで実証し、fixtureのみで本番成功と称しない。既存Secrets、request.json、公開済みRelease・タグ・APK・製品コード・PR #16・他repo・既存自動化設定を変更しない。Auto Devの常設設定は基盤merge後に別途行う。
+
+## 後続計画（未発注、現在のWork実行対象外）
+
+基盤merge→AppDate Auto DevをXIKING同等のrepo限定・xiaquiの新規完全一致WORK_PILOT_STARTコメントで設定（実装・軽量試験・独立レビュー・完了記録/通知のみ、重いCI/自己承認/配送/merge禁止、重複防止）→軽量UI製品PRで本番実証→Release詳細表示→Python検収→恋ちゃんUI。各段階は倫が現行状態を確認してTASKを切替。製品PRではRELEASE.md、意図審査、全4OS CI、自動通常配送、通知、AppDate自己更新・既存データ保持、社長まじおk、倫merge、再配送なしを確認する。
+
+軽量UI候補：一覧のdisplayOrderを手動・起動/復帰・定期の確認順と共用（開始時順を固定し重複/飛ばしを防ぐ）。手動一括確認は一覧を維持して進捗反映、処理中ボタン無効、重複排除、完了/失敗で復帰、スクロール維持。手動確認と自動取得の既存動作差は保つ。下スワイプ更新も候補（正式範囲は次のTASK確定時）。Pythonはdocs/ROADMAP_PYTHON_ACCEPTANCE_JA.mdを参照、Download同名上書き・保存成功通知。以下の旧工程Bの仕様は後続として保全する。
+
+### 後続：AppDate Release詳細表示（未発注・版番号は着手時に確定）
+
+- 配送基盤統合と先行UI改修の検収・mergeを確認し、最新mainから新規branch・製品Draft PRを作成する。未使用の版番号を確認し、ルートの `RELEASE.md` を当該版の変更内容・実機検収項目に更新する。READMEとAGENTSに必要最小限の更新ノート運用を記載する（工程Aと重複させない）。
 - GitHubReleases.historyとForgejo側ReleaseProviders.historyが既に取得しているRelease JSONのbodyを、StoreReleaseの追加オプション項目に保持する。追加API要求や別ダウンロードを発生させない。CatalogCodecの保存/読込・旧データ移行・統合配布元の選択を通して、本文を実際に表示しているReleaseの配布元とIDに結び付ける。欠落・null・空・非文字列は本文なし。本文の更新があってもAPKの既存identity、検査結果、保存済み判定、優先配布元、更新可否に影響させない。
 - StoreActivity.assetsのRelease詳細のAPK一覧より上に「リリースノート」等の見出しと本文を表示する。日本語・改行・箇条書きの読みやすい簡潔なテキスト表示で十分。本文なしの旧Releaseも正常に開ける。Markdownはテキスト扱いとし、HTML/WebView、外部画像取得、スクリプト実行、新規Markdown依存ライブラリを導入しない。既存の操作ボタンとスクロールを維持する。
 - 本文は任意情報として有界に保存・表示する。1件あたりの上限と履歴全体の妥当な上限を小さく決め、新しいReleaseを優先し、省略時は表示で分かるようにする。GitHub履歴の既存512KiB制限等を確認し、本文の追加だけで従来成功した履歴取得・更新確認が失敗しないようにする。古い本文や巨大な第三者Release本文のために既存APK履歴を削除しない。既存通信量・データ互換・Wi-Fi制限・署名/SHA-256照合は維持する。
-- 既存fixtureを活用し、GitHub・Forgejoの本文取得、旧Catalogの本文なしからの移行、保存/再起動、同じReleaseの本文更新、配布元の異なる同名タグ/ID、欠落/null/巨大/特殊文字、取得失敗時の既存情報保持、APK候補・一括取得・保存済みの判定不変を確認する。余分なAPIアクセスなしを確認する。正式鍵なし単体/lint/build・既存API23/24/29/34 CI、独立レビュー、段階commit/push、WORK_PROGRESSを記録してDraft PRで倫へ返す。
-- 倫の品質審査後の既存正式配送で当該headのノートが通常Release本文に掲載されることを確認する。実機検収はZ3TCと代表端末で、新版導入後、AppDate自身のRelease詳細で変更内容と検収項目が読めること、既存GitHub/Forgejoの本文なし・旧Release詳細の操作が維持されること。実機で会社Forgejoの本文ありReleaseを確認できる場合は確認し、なければfixtureと実機未確認を区別する。社長「まじおk」の後に倫が製品PRをmergeする。再build・再署名・再配送なし。
+- 既存fixtureを活用し、GitHub・Forgejoの本文取得、旧Catalogの本文なしからの移行、保存/再起動、同じReleaseの本文更新、配布元の異なる同名タグ/ID、欠落/null/巨大/特殊文字、取得失敗時の既存情報保持、APK候補・一括取得・保存済みの判定不変を確認する。余分なAPIアクセスなしを確認する。正式鍵なし軽量試験・独立レビュー、段階commit/push、WORK_PROGRESSを記録してDraft PRで倫へ返す。倫の意図審査後に全必須CIを起動する。
+- 倫の意図審査・全必須CI成功後の自動正式配送で当該headのノートが通常Release本文に掲載されることを確認する。実機検収はZ3TCと代表端末で、新版導入後、AppDate自身のRelease詳細で変更内容と検収項目が読めること、既存GitHub/Forgejoの本文なし・旧Release詳細の操作が維持されること。実機で会社Forgejoの本文ありReleaseを確認できる場合は確認し、なければfixtureと実機未確認を区別する。社長「まじおk」の後に倫が製品PRをmergeする。再build・再署名・再配送なし。
 
 ### 対象外・共通制約
 
