@@ -114,6 +114,28 @@ class StoreTest {
         assertEquals(listOf("a/pkg", "z/pkg"), displayOrder(tied).map { it.repo })
         val unknown = Registration("b/fallback", true, "rev")
         assertEquals(unknown, displayOrder(listOf(row("a/known", "Zebra"), unknown)).first())
+        val fixedRefresh = refreshOrder(listOf(last, first))
+        assertEquals(listOf(first.repo, last.repo), fixedRefresh)
+        assertEquals(fixedRefresh, fixedRefresh.toList())
+        assertEquals(listOf(last.repo, first.repo), refreshOrder(listOf(
+            row(last.repo, "あ"), row(first.repo, "わ")
+        )))
+    }
+
+    @Test fun pullRefreshRequiresAFullDownwardGestureStartingAndEndingAtTop() {
+        val gesture = PullRefreshGesture(72f)
+        gesture.start(true, 10f)
+        assertFalse(gesture.release(true, 81f))
+        gesture.start(true, 10f)
+        assertTrue(gesture.release(true, 82f))
+        assertFalse(gesture.release(true, 200f))
+        gesture.start(false, 10f)
+        assertFalse(gesture.release(true, 200f))
+        gesture.start(true, 10f)
+        assertFalse(gesture.release(false, 200f))
+        gesture.start(true, 10f)
+        gesture.cancel()
+        assertFalse(gesture.release(true, 200f))
     }
 
     @Test fun versionCodeAndSignerDetermineStatus() {

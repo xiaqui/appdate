@@ -22,6 +22,27 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
     }.map { it.first }
 }
 
+internal fun refreshOrder(registrations: List<Registration>): List<String> =
+    displayOrder(registrations).map { it.repo }
+
+internal fun refreshOrder(catalog: Catalog): List<String> =
+    refreshOrder(catalog.names().mapNotNull(catalog::get))
+
+internal class PullRefreshGesture(private val threshold: Float) {
+    private var startY = 0f
+    private var startedAtTop = false
+
+    fun start(atTop: Boolean, y: Float) {
+        startedAtTop = atTop
+        startY = y
+    }
+
+    fun release(atTop: Boolean, y: Float): Boolean =
+        startedAtTop.also { startedAtTop = false } && atTop && y - startY >= threshold
+
+    fun cancel() { startedAtTop = false }
+}
+
 internal fun installedForUninspected(r: Registration, installed: (String) -> ApkInfo?): ApkInfo? {
     val identity = r.appIdentity ?: return null
     val assets = r.visible.firstOrNull()?.assets.orEmpty()

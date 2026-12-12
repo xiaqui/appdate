@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.*
 import java.io.File
@@ -68,11 +69,28 @@ internal fun manualDownloadSummary(candidates: List<ManualUpdate>) = candidates.
     "${it.candidate.label.ifBlank { it.repo }}　$installed → $latest　${decimalMb(it.asset.size)}"
 } + "\n\n合計 約${decimalMb(candidates.sumOf { it.asset.size })}"
 
+internal class PullRefreshScrollView(context: android.content.Context) : ScrollView(context) {
+    private val gesture = PullRefreshGesture(72 * resources.displayMetrics.density)
+    var onPullRefresh: (() -> Unit)? = null
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> gesture.start(scrollY == 0, event.y)
+            MotionEvent.ACTION_UP -> if (gesture.release(scrollY == 0, event.y)) {
+                val refresh = onPullRefresh
+                if (refresh != null) post { refresh() }
+            }
+            MotionEvent.ACTION_CANCEL -> gesture.cancel()
+        }
+        return super.dispatchTouchEvent(event)
+    }
+}
+
 class StoreActivity : Activity() {
     private lateinit var catalog: Catalog
     private lateinit var service: StoreService
     private lateinit var panel: LinearLayout
-    private lateinit var scroller: ScrollView
+    private lateinit var scroller: PullRefreshScrollView
     private val executor = Executors.newSingleThreadExecutor()
     private var selected: String? = null
     private var releaseId: Long? = null
@@ -166,7 +184,7 @@ class StoreActivity : Activity() {
         manualSummaryView = null
         title = "Release Store"
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,pad,pad,pad) }
-        scroller = ScrollView(this).apply { addView(panel) }
+        scroller = PullRefreshScrollView(this).apply { addView(panel) }
         setContentView(scroller)
         label(heading, true)
     }
@@ -295,24 +313,8 @@ class StoreActivity : Activity() {
         return true
     }
 
-    private fun checkAll(repos: List<String>) {
-        work("一括更新を確認中…", {
-            synchronized(updateCheckLock) {
-                val report = batch.begin(CheckMethod.MANUAL, repos.size)
-                try {
-                    for (repo in repos) {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        catalog.get(repo)?.let(::refreshFromUi)
-                        report.record(catalog.get(repo)?.let(::row))
-                    }
-                    report.complete()
-                    catalog.convergeSources()
-                } catch (e: Exception) {
-                    report.fail(e)
-                    throw e
-                }
-            }
-        })
+    private fun checkAll() {
+        if (AutoUpdates.manualRefresh(this)) requestRedraw()
     }
 
     private fun <T> itemsPage(items: List<T>, draw: (T) -> Unit) {
@@ -485,14 +487,15 @@ class StoreActivity : Activity() {
             orientation = if (resources.configuration.fontScale > 1.4f ||
                 resources.configuration.screenWidthDp < 320) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         }
-        fun action(name: String, click: () -> Unit) {
+        fun action(name: String, enabled: Boolean = true, click: () -> Unit) {
             val control = Button(this).apply { text = name; isAllCaps = false; setOnClickListener { click() } }
+            control.isEnabled = enabled
             if (actions.orientation == LinearLayout.HORIZONTAL)
                 actions.addView(control, LinearLayout.LayoutParams(0, -2, 1f))
             else actions.addView(control)
         }
         action("登録追加") { edit(null) }
-        if (registrations.isNotEmpty()) action("一括更新確認") { checkAll(registrations) }
+        if (registrations.isNotEmpty()) action("一括更新確認", !AutoUpdates.running.get()) { checkAll() }
         panel.addView(actions)
         val download = Button(this).apply {
             text = "未取得の更新を一括ダウンロード（確認中）"
@@ -520,6 +523,8 @@ class StoreActivity : Activity() {
             panel.addView(this)
         }
         itemsPage(displayOrder(registrations.mapNotNull(catalog::get)), ::addRow)
+        if (registrations.isNotEmpty())
+            scroller.onPullRefresh = { if (!AutoUpdates.running.get()) checkAll() }
     }
 
     private fun renderPreservingScroll() {

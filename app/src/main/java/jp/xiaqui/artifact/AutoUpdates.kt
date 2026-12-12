@@ -236,6 +236,48 @@ internal object AutoUpdates {
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
 
+    fun manualRefresh(context: Context): Boolean {
+        if (!running.compareAndSet(false,true)) return false
+        val app=context.applicationContext
+        executor.submit {
+            var report: BatchRun? = null
+            try {
+                synchronized(updateCheckLock) {
+                    val catalog=Catalog(app)
+                    val service=StoreService(app,catalog)
+                    val repos=refreshOrder(catalog)
+                    report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size)
+                    for (repo in repos) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        val initial=catalog.get(repo)
+                        if (initial == null) {
+                            report?.record(null)
+                            continue
+                        }
+                        service.refreshOnNetwork(initial) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        }
+                        val current=catalog.get(repo)
+                        val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
+                            rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
+                                Installation.installed(app,pkg)
+                            }
+                        }
+                        report?.record(row)
+                    }
+                    catalog.convergeSources()
+                    report?.complete()
+                }
+            } catch(e: Exception) {
+                report?.fail(e)
+            } finally {
+                running.set(false)
+                AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+            }
+        }
+        return true
+    }
+
     fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {
         try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() }
     }
@@ -264,7 +306,7 @@ internal object AutoUpdates {
             prefs.edit().putLong("attempt",System.currentTimeMillis()).putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
             val repos=if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
-                else catalog.names()
+                else refreshOrder(catalog)
             total = repos.size
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
