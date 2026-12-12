@@ -192,42 +192,24 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
 
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifiAllowed || override)
 
-internal class PendingManualRefresh {
-    private val pending = AtomicBoolean(false)
-    fun reserve(running: Boolean): Boolean = !running && pending.compareAndSet(false, true)
-    fun start(running: AtomicBoolean, afterRunningClaimed: () -> Unit = {}): Boolean {
-        if (!pending.get()) return false
-        if (!running.compareAndSet(false, true)) {
-            pending.set(false)
-            return false
-        }
-        try {
-            afterRunningClaimed()
-        } catch (failure: Throwable) {
-            pending.set(false)
-            running.set(false)
-            throw failure
-        }
-        if (pending.compareAndSet(true, false)) return true
-        running.set(false)
-        return false
-    }
-    fun cancel() { pending.set(false) }
-    fun busy(running: Boolean): Boolean = running || pending.get()
-}
+internal fun acceptManualRefresh(accepted: AtomicBoolean): Boolean =
+    accepted.compareAndSet(false, true)
+
+internal fun manualRefreshBusy(accepted: AtomicBoolean, running: AtomicBoolean): Boolean =
+    accepted.get() || running.get()
 
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
-    private val manualRefreshRequest=PendingManualRefresh()
+    private val manualRefreshAccepted=AtomicBoolean(false)
     private val startupRequests=CoalescedRequests()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
-    fun busy(): Boolean = manualRefreshRequest.busy(running.get())
+    fun busy(): Boolean = manualRefreshBusy(manualRefreshAccepted,running)
     fun schedule(context: Context) {
         val manager=context.getSystemService(JobScheduler::class.java)
         val settings=AutoSettings(context)
@@ -264,16 +246,15 @@ internal object AutoUpdates {
         StoreService(context, Catalog(context)).manualCandidates()
 
     fun manualRefresh(context: Context): Boolean {
-        if (!manualRefreshRequest.reserve(running.get())) return false
+        if (!acceptManualRefresh(manualRefreshAccepted)) return false
         val app=context.applicationContext
         return try {
             executor.submit {
-                if (!manualRefreshRequest.start(running)) {
-                    AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
-                    return@submit
-                }
                 var report: BatchRun? = null
+                var acquired = false
                 try {
+                    if (!running.compareAndSet(false,true)) return@submit
+                    acquired = true
                     synchronized(updateCheckLock) {
                         val catalog=Catalog(app)
                         val service=StoreService(app,catalog)
@@ -303,13 +284,14 @@ internal object AutoUpdates {
                 } catch(e: Exception) {
                     report?.fail(e)
                 } finally {
-                    running.set(false)
+                    if (acquired) running.set(false)
+                    manualRefreshAccepted.set(false)
                     AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
                 }
             }
             true
         } catch (_: RuntimeException) {
-            manualRefreshRequest.cancel()
+            manualRefreshAccepted.set(false)
             AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
             false
         }

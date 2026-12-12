@@ -149,34 +149,34 @@ class StoreTest {
         assertFalse(gesture.release(true, 200f))
     }
 
-    @Test fun queuedManualRefreshDoesNotConsumeAnEarlierAutomaticRun() {
-        val request = PendingManualRefresh()
+    @Test fun manualRefreshAdmissionStaysHeldAcrossQueuedAndRunningStates() {
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
         val automatic = java.util.concurrent.atomic.AtomicBoolean(false)
-        assertTrue(request.reserve(false))
-        assertFalse(request.reserve(false))
+        assertTrue(acceptManualRefresh(accepted))
+        assertFalse(acceptManualRefresh(accepted))
+        val staleRunning = automatic.get()
         assertTrue(automatic.compareAndSet(false, true))
-        assertTrue(request.busy(automatic.get()))
+        assertFalse(staleRunning)
+        assertFalse(acceptManualRefresh(accepted))
+        assertTrue(manualRefreshBusy(accepted,automatic))
         automatic.set(false)
-        assertTrue(request.start(automatic) {
-            assertTrue(request.busy(automatic.get()))
-            assertFalse(request.reserve(automatic.get()))
-        })
-        assertTrue(request.busy(automatic.get()))
+        assertTrue(manualRefreshBusy(accepted,automatic))
+        assertTrue(automatic.compareAndSet(false, true))
+        assertFalse(acceptManualRefresh(accepted))
         automatic.set(false)
-        assertFalse(request.busy(automatic.get()))
-        assertFalse(request.start(automatic))
-        assertTrue(request.reserve(false))
-        request.cancel()
-        assertFalse(request.busy(false))
-        assertTrue(request.reserve(false))
-        assertTrue(request.start(automatic))
-        automatic.set(false)
-        assertTrue(request.reserve(false))
-        assertThrows(IllegalStateException::class.java) {
-            request.start(automatic) { throw IllegalStateException("handoff") }
-        }
-        assertFalse(automatic.get())
-        assertFalse(request.busy(false))
+        assertTrue(manualRefreshBusy(accepted,automatic))
+        accepted.set(false)
+        assertFalse(manualRefreshBusy(accepted,automatic))
+    }
+
+    @Test fun manualRefreshAdmissionCanBeReleasedAfterFailure() {
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val running = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertTrue(acceptManualRefresh(accepted))
+        accepted.set(false)
+        assertTrue(acceptManualRefresh(accepted))
+        accepted.set(false)
+        assertFalse(manualRefreshBusy(accepted,running))
     }
 
     @Test fun versionCodeAndSignerDetermineStatus() {
