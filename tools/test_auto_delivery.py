@@ -117,8 +117,7 @@ class TestGate(unittest.TestCase):
         self.select = Namespace(command="select")
         self.recheck = Namespace(command="recheck", pr=PR, run=RUN, head=HEAD,
                                  approval=11, code=31, name="0.9.14")
-        self.notice = Namespace(**(vars(self.recheck) | {"status": "success",
-                                "url": f"https://github.com/{self.api.repo}/releases/tag/v0.9.14"}))
+        self.notice = Namespace(**(vars(self.recheck) | {"status": "success"}))
 
     def run_gate(self, args=None):
         diff = Namespace(stdout="\0".join(self.api.changed_paths) + "\0")
@@ -132,9 +131,15 @@ class TestGate(unittest.TestCase):
         self.run_gate(self.recheck)
         gate.notify(self.api, self.notice)
         self.assertIn("AppDateの実機検収準備完了", self.api.posts[1])
-        self.assertIn(self.notice.url, self.api.posts[1])
+        self.assertIn(f"https://github.com/{self.api.repo}/releases/tag/v0.9.14", self.api.posts[1])
         gate.notify(self.api, self.notice)
         self.assertEqual(len(self.api.posts), 2)
+
+    def test_manual_notification_uses_canonical_release_url(self):
+        gate.notify(self.api, self.notice, manual=True)
+        self.assertIn("AppDateの実機検収準備完了", self.api.posts[0])
+        self.assertIn(f"https://github.com/{self.api.repo}/releases/tag/v0.9.14", self.api.posts[0])
+        self.assertNotIn("CI run:", self.api.posts[0])
 
     def test_every_required_job_and_step_must_pass(self):
         for index, job in enumerate(self.api.data[self.api.jobs_path]):
