@@ -150,3 +150,10 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 基盤CI [run 48952929091](https://github.com/xiaqui/appdate/actions/runs/48952929091) はhead `0a6c1e1d3e68ad0a0afc0100bfdc67935b4f9073`、base `e372f5029ff6a84b7c82d27bd910fa0c1d15f598`、attempt 1で成功。実REST応答ではrunの `name` と `display_title` が厳密な動的run-nameであり、workflow詳細APIはID `440654689`、固定name `AppDate keyless check`、path `.github/workflows/keyless-check.yml` だった。
 - 配送gateを実応答へ合わせ、live runの `name` と `display_title` はPR番号・head・baseを含むrun-nameとの完全一致を必須にした。workflow詳細の固定ID・name・path、run/envelopeのrepo・event・head/base・単一PR linkageも維持する。基盤merge前でworkflow_run envelopeの実nameは未取得のため、既に照合した動的run-nameまたは固定workflow名の2値だけを許可し、それ以外は停止する。
 - 正常2形式と、live run名・envelope名・display titleの改変拒否をfixtureへ追加した。Python回帰34件、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。実run JSONを使った読み取り確認でも正常2形式を受理し、未知名を拒否した。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `efb4e941c37ce491916fd6798610805e66f6363d`。重いCIの再起動、正式配送、mergeは実施していない。
+
+### 2026-12-12 PR #26 倫の簡素化指摘修正
+
+- `run_link` でworkflow・PR・head・baseを特定した後、まず完全一致の承認コメントを探索する。承認がないrunは正常終了し、承認があっても `verify-preview` 以外のラベルなら対象外として正常終了する。対象runの不正な表示名だけを停止対象とした。
+- 信頼根はworkflow詳細APIの固定ID・path・nameと、live runの厳密な `display_title` に整理した。可変な `run.name`、workflow_run envelopeの表示名、重複していたtitle照合は認可根から除外し、未知workflowと承認要件は厳格なまま維持した。
+- 初回選定では5ジョブ・必須ステップ、固定SHA差分、候補版を含む不変条件を一度だけ検査する。署名前・公開前の再照合は、同じ承認と予約、最新main・PR head/base、同じCI run/attempt/success、取消、手動request競合、対象Releaseの有無という可変条件に限定した。ジョブ一覧、固定差分、版を再取得しない回帰を追加した。
+- Python回帰35件、`py_compile`、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `4e4c38e327a5fa92ebba7c1c30a58a2b9160a7ed`。成功済みの基盤CI run 48952929091を再利用し、重いCI、正式署名、Release公開、mergeは実施していない。
