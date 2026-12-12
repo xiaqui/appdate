@@ -1,8 +1,24 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：なし
+## 現在のWork実行対象（唯一）：自動配送の完了通知修正（基盤PR、2026-12-13 社長発注）
 
-0.9.14のPR #27は社長の「まじおk」により2026-12-13にmerge済み。次は自動配送の通知だけに残った不具合の修正を優先候補とする。倫が次のTASKを確定するまで、製品・基盤の実装や新規発注は開始しない。
+repo: xiaqui/appdate
+parent: appdate.rin
+対象branch: `work/delivery-notify-url`（倫が作成するDraft PRのみ）
+
+### 目的・範囲
+
+0.9.14/code31（PR #27）は検収・merge済み。自動配送run [48999517388](https://github.com/xiaqui/appdate/actions/runs/48999517388) はselect/build/deliver成功、notifyのみ失敗。deliverの `release_url` job出力がGitHub Actionsのsecret判定で省略され、`tools/auto_delivery.py notify` の `Verified Release URL does not match this delivery` で停止した。今回の第一段はこの通知だけ直す基盤PR。次の製品PR（起動時・定期確認の重複排除）で本番の自動通知も実証する。両者を混ぜない。
+
+- 信頼済みGitHub repo名と既存の選定済みversion_nameから通知側で正規Release URLを構成する。通知の成否を、署名jobからの欠落し得るURL出力に依存させない。現行 `.github/workflows/release-android-apk.yml` のnotify、`tools/auto_delivery.py` のnotify/CLI、関連する既存試験に限定して最小構成を選ぶ。不要になったURL受け渡しを整理してよいが、公開側の実体照合・成功判定は変更しない。
+- deliverが公開照合まで成功した場合だけ「AppDateの実機検収準備完了」と正規Release URL、対象head、配送run、該当するCI runを記録する。失敗・未実行時は停止報告のみ。既存の信頼済みmain/イベント、選定情報、手動request照合、自動配送予約・重複防止・PR対象の条件を維持する。未検証のURLを新たな入力として信用しない。
+- 新しい秘密、マスク回避、台帳、認証、手動設定、追加のネットワーク照合は導入しない。成功済みの選定・CI承認・署名・ビルド・公開・APK照合を変更しない。製品コード、版、RELEASE.md、request.json、公開済みRelease/APK/tag、正式鍵、他repo/PR #16は対象外。
+
+### 検証・返却条件
+
+- 既存Python回帰（`python3 -m unittest discover -s tools`）、変更箇所の静的検査・actionlint（利用可能な既存環境）、差分確認を実施。URL出力を受け取れなくてもdeliver成功なら正規URLで一度だけ通知すること、deliver失敗/skip時に準備完了を出さないこと、既存予約なし・対象不一致・重複時の挙動、および手動復旧経路の通知契約を短いfixtureで確認。実PRへの試験コメント・本番配送の再実行は行わない。
+- 論君は段階commit/push、独立レビューと必要修正、docs/WORK_PROGRESS.mdに発注ID・開始head・基点main/TASK版・最終head・試験結果・未確認項目を記録し、同じDraft PRで完了通知して倫へ返す。自己承認、verify-preview、重いCI、正式署名、配送、mergeは行わない。対象headのcommitに[skip ci]を入れない。
+- 倫が差分・独立レビュー・軽量試験を意図審査し、必要な基盤用鍵なしCI（verify、4OSは製品PRで実行）を起動する。合格後、社長のmerge承認を受けて統合。製品APKの新規公開・既公開版の再配送はなし。本番通知成功は次の製品PRの配送まで未実証と明記する。
 
 ## 完了：0.9.14 更新確認の順序・一覧内進捗・下スワイプ（2026-12-13）
 
@@ -12,11 +28,11 @@
 - [自動配送 48999517388](https://github.com/xiaqui/appdate/actions/runs/48999517388) のselect/build/deliver成功。既存固定鍵・旧版互換・公開照合、[v0.9.14](https://github.com/xiaqui/appdate/releases/tag/v0.9.14) のtag/source、APK・SHA256SUMS、承認headのRELEASE.md全文転記を確認。APK SHA-256 `33d61a870f498633f701d32d12e477a5bfd87abd921bdca328669b254c723670`、1,801,072 bytes。
 - 社長の「まじおk」を総合実機検収・merge承認として受領、merged=trueとmain一致を確認。端末別の操作結果・データ保持などの個別実機結果は未記録。公開済みAPKは変更しない。再build・再署名・再配送なし。
 
-## 残課題：自動配送の完了通知（未発注）
+## 経緯：自動配送の完了通知（上記の現行TASKで対応）
 
 製品の正式配送・公開照合は成功したが、配送run 48999517388全体はnotify失敗でfailure。deliver jobのログに `Skip output 'release_url' since it may contain secret.`、notifyに `Verified Release URL does not match this delivery`。正常なRelease URLがjob間出力で欠落し、通知だけが停止した。PRには倫の手動確認・社長承認の記録済み（コメント7659413603）。自動通知の完全成功とは扱わない。
 
-次回は既存の成功した配送を変えず、通知処理だけを最小構成にする。信頼済みrepo名・確定版から通知側で正規Release URLを組み立て、公開照合成功・既存の配送予約・対象PR/head/版・重複防止を維持する方向。欠落し得るURLのjob出力に依存しない設計を優先し、無理なsecretマスク回避、新しい認証/台帳/手動設定、既公開v0.9.14の再配送は不要。具体実装と検証は次の承認済みTASKで決める。
+次回は既存の成功した配送を変えず、通知処理だけを最小構成にする。信頼済みrepo名・確定版から通知側で正規Release URLを組み立て、公開照合成功・既存の配送予約・対象PR/head/版・重複防止を維持する方向。欠落し得るURLのjob出力に依存しない設計を優先し、無理なsecretマスク回避、新しい認証/台帳/手動設定、既公開v0.9.14の再配送は不要。具体実装と検証は冒頭の現行TASKに従う。
 
 ## 完了：意図審査後CI・自動配送とRELEASE.md転記の先行基盤改修（2026-12-12）
 
@@ -27,9 +43,17 @@
 
 ## 後続計画（未発注、現在のWork実行対象外）
 
-軽量UI製品PRは検収・merge済み。通知不具合の最小修正を優先候補とし、その後はRelease詳細表示→Python検収→恋ちゃんUI。各段階は倫が現行状態を確認してTASKを切替。製品PRではRELEASE.md、意図審査、全4OS CI、自動通常配送、通知、AppDate自己更新・既存データ保持、社長まじおk、倫merge、再配送なしを確認する。
+軽量UI製品PRは検収・merge済み。通知不具合の最小修正（現行TASK）→起動時・定期確認の重複排除（次の製品PR、社長合意済み）→Release詳細表示→Python検収→恋ちゃんUI。各段階は倫が現行状態を確認してTASKを切替。製品PRではRELEASE.md、意図審査、全4OS CI、自動通常配送、通知、AppDate自己更新・既存データ保持、社長まじおk、倫merge、再配送なしを確認する。
 
 Pythonはdocs/ROADMAP_PYTHON_ACCEPTANCE_JA.mdを参照、Download同名上書き・保存成功通知。以下の旧工程Bの仕様は後続として保全する。
+
+### 後続：起動時・定期確認の重複排除（第二段、基盤merge後に倫が実行TASK化）
+
+- 2026-12-13 社長報告：0.9.13起動時、定期確認と起動時確認が連続実行された。0.9.13と0.9.14のAutoUpdates.ktを照合し、STARTUPとPERIODICが同一executorで直列化される一方、別経路で受け付けられrunに入るため、同一タイミングの連続確認を排除できない構造と確認。0.9.14での実機再現・具体的な時間差は未確認。
+- 通知修正の基盤PRの合格・merge後、最新mainから別の製品Draft PRを作る。0.9.15/code32を候補とし、未使用版を着手時に再確認する。現行TASKの対象ではないので、今回の論君はここを実装しない。
+- 起動/復帰と定期の同一タイミングの要求は一回の自動確認に集約し、同じ処理中や直後に既に満たされた重複確認を避ける。既存の単一executor、排他、起動要求集約を利用し、同一処理で代替可能な条件と短時間の近接判定を必要最小限にする。近接時間の具体値は第二段のTASK化で確定する。0.9.10で撤去した1時間の鮮度省略は復活させず、独立した起動/復帰・手動確認は維持する。
+- 失敗/中断/保留・登録/認証/設定等の変更により追加確認が必要な場合は省略しない。起動・定期・自動取得の独立スイッチ、6時間の定期動作、一覧順、一覧内進捗、手動確認の二重受付防止、手動確認での自動保存禁止、先行処理・手動取得、既存Wi-Fi・署名/ハッシュ・通信/データ互換を維持。手動確認を時間制限で抑制しない。新たな常駐基盤や設定は追加しない。
+- 近接する両順序、処理中と完了直後、独立した次回起動/定期、失敗・設定変更、手動確認と取得の競合を既存単体/端末fixtureで確認し、実際のRelease要求回数を確認する。必要なRELEASE.md更新、軽量試験、独立レビュー、倫の意図審査、全必須CI（verify/API23/24/29/34）、既存自動配送を経て、通常Releaseの公開照合と修正済みの検収準備完了通知を実証する。社長の実機検収・まじおk後に倫がmerge、再build・再署名・再配送なし。
 
 ### 後続：AppDate Release詳細表示（未発注・版番号は着手時に確定）
 
