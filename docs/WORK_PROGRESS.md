@@ -157,3 +157,8 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 信頼根はworkflow詳細APIの固定ID・path・nameと、live runの厳密な `display_title` に整理した。可変な `run.name`、workflow_run envelopeの表示名、重複していたtitle照合は認可根から除外し、未知workflowと承認要件は厳格なまま維持した。
 - 初回選定では5ジョブ・必須ステップ、固定SHA差分、候補版を含む不変条件を一度だけ検査する。署名前・公開前の再照合は、同じ承認と予約、最新main・PR head/base、同じCI run/attempt/success、取消、手動request競合、対象Releaseの有無という可変条件に限定した。ジョブ一覧、固定差分、版を再取得しない回帰を追加した。
 - Python回帰35件、`py_compile`、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `4e4c38e327a5fa92ebba7c1c30a58a2b9160a7ed`。成功済みの基盤CI run 48952929091を再利用し、重いCI、正式署名、Release公開、mergeは実施していない。
+
+## 2026-12-12 0.9.14 更新確認の軽量UI改修：発注準備
+
+- 親相談 appdate.rin、基点main `784d3984d253ceae649bb42d4551410c822fb87d`、branch `work/ordered-refresh-ui`。現行TASK.mdの唯一の実行対象を参照。
+- 倫による発注準備のみ。製品実装・試験・独立レビュー・配送は未着手。元発注コメントID・開始headとTASK版は論君が実際の起動時に記録する。
