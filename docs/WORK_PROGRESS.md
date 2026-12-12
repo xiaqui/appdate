@@ -189,3 +189,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - executor投入失敗ではcatch、worker開始後はCAS失敗・通常例外・中断を含めfinallyで受付を解除する。手動確認のAPK非自動保存、既存の単一executor、一覧内進捗、固定順、下スワイプは変更していない。
 - Android 35 stubsでmain Kotlin全ソースと単体試験ソースをコンパイル。古い `running=false` 読取後のworker移行、待機・実行中の重複拒否、失敗後の受付解除を含む対象回帰6件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。既存のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
 - 独立再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `91418edd46f06c158bf5d6843f498ccef9535b8b`。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
+
+### PR #27 倫のCI障害対応
+
+- 初回製品CI run 48987411875: verify成功、全4OSで69件中同一のRefreshUiTest 1件のみ失敗（childCancels=0、期待1）。配送run 48987892942はselectで停止し、署名・公開なし。
+- 試験修正 `c450af451f038ab39cb8d237d8f4f09bd7b215eb`: ScrollViewの子ViewにminimumHeightを与え、非空のhit areaとDOWN到達を確認し、密度に合わせたスワイプ距離を使用。製品コード・期待結果は不変。原因仮説は再試験で確認する。
+- 修正commitに倫が付けたskip指示により、再付与したverify-previewのlabeledイベント（2026-12-12T15:04:41Z）後も新規CIが生成されなかった。GitHubのpull_requestイベントはHEADのskip指示の対象。本記録commitにはskip指示を付けない。新headを審査・承認し、既存ラベルを再付与して新規runを起動する。workflow変更・旧run再実行・合格条件緩和は行わない。
