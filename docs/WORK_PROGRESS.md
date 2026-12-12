@@ -181,3 +181,11 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 stubsでmain Kotlin全ソースと単体試験ソースのコンパイルに成功。先行自動処理と手動予約、移行途中の重複拒否、例外復旧を含む対象回帰5件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。初回完了時のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
 - 独立再レビューで移行途中に `pending` と `running` がともにfalseとなる短い窓を指摘され、移行順と回帰試験を修正。再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `ae612302c9c5b765d573a24a3ef5fc70c8c72eb7`。
 - 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
+
+### 2026-12-12 PR #27 倫の再審査指摘：受付排他の簡素化
+
+- 倫の再審査コメントID `7651866253`、基点head `72b7c174b1cc81973988f9ae31cd2fbf1216b517`。前回の `PendingManualRefresh` は `running` の値を受付前に読み、workerのhandoff後に古いfalseで二件目を受理できる競合が残っていた。
+- handoff用class・callbackを削除し、手動確認専用の `manualRefreshAccepted` を受付CASからworker完了まで保持する構成へ簡素化した。受付判定はこのフラグだけを使い、既存 `running` はworker実行時の共用排他だけに使用する。UIのbusyは両フラグを含み、先行する起動・定期確認や承認済み手動取得を妨げず、待機中から完了まで手動確認の重複を拒否する。
+- executor投入失敗ではcatch、worker開始後はCAS失敗・通常例外・中断を含めfinallyで受付を解除する。手動確認のAPK非自動保存、既存の単一executor、一覧内進捗、固定順、下スワイプは変更していない。
+- Android 35 stubsでmain Kotlin全ソースと単体試験ソースをコンパイル。古い `running=false` 読取後のworker移行、待機・実行中の重複拒否、失敗後の受付解除を含む対象回帰6件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。既存のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
+- 独立再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `91418edd46f06c158bf5d6843f498ccef9535b8b`。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
