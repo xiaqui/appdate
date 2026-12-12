@@ -1,33 +1,15 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：意図審査後CI・自動配送とRELEASE.md転記の先行基盤改修（2026-12-12 社長承認）
+## 現在のWork実行対象（唯一）：なし
 
-repo: xiaqui/appdate
-parent: appdate.rin
-推奨モデル: Sol中（XIKING実証済み機構とAppDate既存配送の適応。新規解法探索ではない）。
-基点: 0.9.13/code30・PR #25統合済み。main 727310ccec028890490f5b6301c20c546dfe6e35を確認。着手時最新main・PR・規約を再確認。PR #16は独立調査のまま保持。新規branch/Draft PRで基盤だけ変更。最初の発注は通常のWork指示で行い、未設定のAuto Devを前提にしない。
+配送基盤PR #26は社長「まじおk」により統合済み。次はAppDate Auto Devの常設設定（製品実装の発注とは別工程）。倫による次のTASK確定までは製品改修を開始しない。
 
-### 目的と参照
+## 完了：意図審査後CI・自動配送とRELEASE.md転記の先行基盤改修（2026-12-12）
 
-XIKINGの審査後CI→成功時自動配送をAppDateへ適応し、Workの利用枠と社長の操作を節約する。既存の隔離署名・通常Releaseを再利用する。従来のReleaseノート工程Aもこの基盤PRに統合する。製品コード・版番号を変えない。
-
-- XIKING最新mainの [CI_WORKFLOW.md](https://github.com/xiaqui/xiking/blob/main/docs/CI_WORKFLOW.md)、[XIKING_DELIVERY.md](https://github.com/xiaqui/xiking/blob/main/docs/XIKING_DELIVERY.md)、.github/workflows/android.yml、release-android-apk.yml、tools/auto_delivery.py、test_auto_delivery.py、および最新成功run/PRを確認して必要範囲だけ流用する。403対策後の権限を確認する。XIKINGの固定repo名、package、版規則、Forgejo主系・ゲーム固有の試験を持ち込まない。
-- AppDateの [意図審査先行案](docs/REVIEW_BEFORE_HEAVY_CI_PROPOSAL_JA.md) と現行keyless-check.yml、release-android-apk.yml、device-checks.sh、tools、AGENTS/READMEを基準にする。
-
-### 必須仕様
-
-1. 重いCIはPR作成・push/synchronize・再open・通常コメント・文書更新では自動実行しない。verify-previewラベルを新たに付けた時（必要時手動dispatchも可）だけ検証を開始。現行配送workflowのPR変更時validateも同じ審査後の制御に合わせ、基盤PR用のPython回帰・使い捨て鍵によるrelease variant検証を失わない。基盤PRだけなら製品の合格済み4OS試験を不必要に繰り返さない。製品PRは現行verifyの単体/lint/debug/計装APK検査とAPI23/24/29/34各device-checksの全成功を必須。全jobの実行対象SHAを明示・照合し、同じrunの鍵なしAPKで端末試験する。明示的なhead checkoutを基本とし、base/mainの整合も検証する。ラベル付与者・PRの同一repo/main等の境界も確認。
-2. 倫が意図審査済みheadに厳密な承認コメントを投稿してからCIを起動する。形式案は本文完全一致の3行 `APPDATE_RELEASE_APPROVED\npr=<番号>\nhead=<小文字40桁SHA>`、取消は `APPDATE_RELEASE_CANCELLED` に置換した3行。XIKINGと同じactor（xiaquiのUser）、未編集、発行時刻・取消の判定を適応し文書化する。CI成功だけ、ラベルだけ、手動dispatchだけでは配送しない。
-3. 信頼済みmainのworkflow_run: completedで、GitHub APIの実データから想定workflow ID/path/name、pull_requestイベント、単一同一repo・非fork・open/main PR、CI時のhead/baseと現在head/base/main、正規の承認と非取消、版上げ、workflow/配送基盤差分なし、同版Release・手動指示との競合なしを照合する。必須のverifyとdevice (23)/(24)/(29)/(34)の全jobおよび必要stepを漏れなく成功判定し、APIのページングやjob名、attemptの実値を確認する。欠落・skip・failure・cancelled・古い/別head/base・取得不能は停止。基盤のみのPRや未承認PRは配送しない。承認単位で開始を予約し、別run・再実行・並行手動指示の二重配送を防ぐ。XIKINGの予約・停止・再確認を再利用し、追加台帳・PAT・Secrets・必須変数を増やさない。
-4. workflow_runの検証runのコード・Artifact・cacheを信頼jobに取り込まない。既存の鍵なし読取り専用buildで承認SHAから未署名release APKを作成し、同一配送runの短期Artifactで一つだけ渡す。署名jobは信頼済みmainのコードのみ、既存正式鍵のみ。署名前・公開前に承認、CI、予約、head、競合、対象Releaseを再照合。既存最新通常APKのpackage・固定署名指紋・版互換検査、minSdk23、非debuggable、SHA256SUMS、APK最後添付、公開後照合を維持する。自動gate済み試験の無駄な再実行はしない。select/notifyのPRコメントにpull-requests: write、必要なAPI read権限を明示し、署名jobのPR権限はread、Release書込みは必要jobだけ。手動復旧用のmain request.json（4項目・変更時のみ発火）と既存配送を残し、自動と競合させない。製品mergeや文書変更では配送しない。
-5. 正常公開・照合後のみPRに「AppDateの実機検収準備完了」と対象head/Release URLを通知。失敗・成否不明・通知失敗時は停止理由/runを残し、既存Releaseの上書き、無条件再試行、mergeは禁止。PR特定不能・通知API拒否時はrun失敗として可視化する。
-6. RELEASE.mdの転記：既存Source/Package/Version code/APK SHA-256を残し、信頼済みmainツールで承認SOURCE_SHAのルートRELEASE.mdをデータとして読み、通常Release本文に正確に追記。自動・手動双方に共通適用。可変PR本文や別版mainのノートを代用しない。短い有界UTF-8、JSONで安全に渡し、欠損・空・不正・過大・読取不能は理由を記録し従来のメタデータのみで配送。PRコード・ノートを実行しない。公開後の本文照合を維持する。版名・変更内容・実機検収項目を正本とし、論君が製品更新時に記載、倫が審査する。
-
-### 検証・終了地点
-
-- Python fixtureで正常4OS全成功、各OS/verify/step失敗・skip・欠落、別head/base/run/workflow、承認なし/別actor/編集/取消、fork/closed、workflow変更・版据え置き、dispatch、重複予約/再実行、手動経路競合、403/通信断/通知失敗、公開照合失敗を検証。実際のGitHub job API応答形式とfixtureを照合する。署名前・公開前の再検査、並行性、権限境界を重点レビュー。RELEASE.mdの指定SHA・日本語/記号/改行・欠損等・注入防止・既存メタデータ/公開照合を検証。既存配布fixtureと使い捨て鍵の検証を維持。
-- README/AGENTS・必要な運用docsを新方式へ同期。段階commit/push、独立レビューと指摘修正、WORK_PROGRESSへ証拠・最終head・試験実施/未実施を記録しDraft PRで倫へ返す。論君は重いActionsを起動しない。移行前workflowがpushで発火し得るため、着手前に発火条件と最小の変更・push順を確認し、不要runを避ける。不可避に発火したrunは事実を記録し、勝手に繰り返さない。倫が審査後に必要な鍵なし基盤CIを実行・確認する。
-- 基盤PRは製品版上げ・正式鍵・正式配送・実機APK不要。社長の明示「まじおk」後、倫が先行mergeする。実際の自動配送は次の製品PRで実証し、fixtureのみで本番成功と称しない。既存Secrets、request.json、公開済みRelease・タグ・APK・製品コード・PR #16・他repo・既存自動化設定を変更しない。Auto Devの常設設定は基盤merge後に別途行う。
+- PR #26、最終審査head `fd8768b423ff5543f8ed1e7309f8e30ac28a63cb`、merge `5e2edc0018e963304c892002fb6c9cfd22e33774`。社長の明示承認を受け倫がmerge。製品コード・版・正式鍵・既存Release・request.jsonは変更なし。最新通常版はv0.9.13/code30。
+- 基盤CI [48952929091](https://github.com/xiaqui/appdate/actions/runs/48952929091) 成功（head `0a6c1e1d3e68ad0a0afc0100bfdc67935b4f9073`、使い捨て鍵release variant成功、基盤のみのため4OS device試験は対象外）。後続の配送判定・簡素化修正は論君報告のPython35件・静的検査・独立再レビューと倫の差分審査で確認し、既存基盤CIを再利用。最新headでの重いCI再実行なし。
+- [配送運用](docs/APPDATE_DELIVERY_JA.md)、[作業記録](docs/WORK_PROGRESS.md)。正式自動配送・通知・4OS製品CIの本番実証は次回製品PR。実機検収用APKの公開なし。
+- 次のAuto Dev設定は未実施。先行UI改修・Release詳細・Python検収を順次別TASKで確定する。PR #16は独立調査として保持。
 
 ## 後続計画（未発注、現在のWork実行対象外）
 
