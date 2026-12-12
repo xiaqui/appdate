@@ -195,3 +195,8 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 初回製品CI run 48987411875: verify成功、全4OSで69件中同一のRefreshUiTest 1件のみ失敗（childCancels=0、期待1）。配送run 48987892942はselectで停止し、署名・公開なし。
 - 試験修正 `c450af451f038ab39cb8d237d8f4f09bd7b215eb`: ScrollViewの子ViewにminimumHeightを与え、非空のhit areaとDOWN到達を確認し、密度に合わせたスワイプ距離を使用。製品コード・期待結果は不変。原因仮説は再試験で確認する。
 - 修正commitに倫が付けたskip指示により、再付与したverify-previewのlabeledイベント（2026-12-12T15:04:41Z）後も新規CIが生成されなかった。GitHubのpull_requestイベントはHEADのskip指示の対象。本記録commitにはskip指示を付けない。新headを審査・承認し、既存ラベルを再付与して新規runを起動する。workflow変更・旧run再実行・合格条件緩和は行わない。
+
+## 2026-12-13 自動配送の完了通知修正：発注準備
+
+- 親相談 appdate.rin、基点main `ae58a4a2ea41b978846342eddbaabaa73b5ff3ce`、branch `work/delivery-notify-url`。現行TASK.mdの唯一の実行対象（通知のみの基盤PR）を参照。
+- 倫の発注準備のみ。実装・試験・独立レビューは未着手。発注ID・開始head・TASK版は論君が実際の起動時に記録する。第二段の起動時・定期確認の重複排除は基盤merge後まで実装しない。
