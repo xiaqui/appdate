@@ -69,7 +69,7 @@ internal fun manualDownloadSummary(candidates: List<ManualUpdate>) = candidates.
     "${it.candidate.label.ifBlank { it.repo }}　$installed → $latest　${decimalMb(it.asset.size)}"
 } + "\n\n合計 約${decimalMb(candidates.sumOf { it.asset.size })}"
 
-internal class PullRefreshScrollView(context: android.content.Context) : ScrollView(context) {
+internal open class PullRefreshScrollView(context: android.content.Context) : ScrollView(context) {
     private val gesture = PullRefreshGesture(72 * resources.displayMetrics.density)
     var onPullRefresh: (() -> Unit)? = null
 
@@ -78,7 +78,13 @@ internal class PullRefreshScrollView(context: android.content.Context) : ScrollV
             MotionEvent.ACTION_DOWN -> gesture.start(scrollY == 0, event.y)
             MotionEvent.ACTION_UP -> if (gesture.release(scrollY == 0, event.y)) {
                 val refresh = onPullRefresh
-                if (refresh != null) post { refresh() }
+                if (refresh != null) {
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    post { refresh() }
+                    return true
+                }
             }
             MotionEvent.ACTION_CANCEL -> gesture.cancel()
         }
@@ -100,7 +106,7 @@ class StoreActivity : Activity() {
     private val imports by lazy { getSharedPreferences("repo-import-result", MODE_PRIVATE) }
     private val automatic by lazy { AutoSettings(this) }
     private val manualListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "finished") requestRedraw()
+        if (key == "running-redraw" || key == "attempt" || key == "finished") requestRedraw()
         if (key == "manual-summary") runOnUiThread {
             manualSummaryView?.let { view ->
                 view.text = automatic.manualSummary()
@@ -128,13 +134,14 @@ class StoreActivity : Activity() {
         if (key == null || !key.startsWith("@")) requestRedraw()
     }
     private val batchListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "phase") requestRedraw()
+        if (key == "phase" || key == "checked" || key == "summary") requestRedraw()
     }
     private var busy = false
     private var operationStage: TextView? = null
     private var settings = false
     private var shelf = false
     private var offset = 0
+    private var restoredScrollY: Int? = null
     private val pad get() = (16 * resources.displayMetrics.density).toInt()
 
     override fun onCreate(state: Bundle?) {
@@ -145,12 +152,14 @@ class StoreActivity : Activity() {
         selected = state?.getString("repo")
         releaseId = state?.takeIf { it.containsKey("release") }?.getLong("release")
         offset = state?.getInt("offset") ?: 0
+        restoredScrollY = state?.takeIf { it.containsKey("scrollY") }?.getInt("scrollY")
         shelf = state?.getBoolean("shelf") ?: intent.getBooleanExtra("shelf", false)
         settings = state?.getBoolean("settings") ?: intent.getBooleanExtra("settings", false)
     }
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putInt("offset", offset)
+        if (::scroller.isInitialized) out.putInt("scrollY", scroller.scrollY)
         out.putString("repo", selected)
         releaseId?.let { out.putLong("release", it) }
         out.putBoolean("settings", settings)
@@ -522,13 +531,14 @@ class StoreActivity : Activity() {
             visibility = if (downloadSummary.isEmpty()) View.GONE else View.VISIBLE
             panel.addView(this)
         }
-        itemsPage(displayOrder(registrations.mapNotNull(catalog::get)), ::addRow)
+        itemsPage(activeDisplayOrder(batch.runningOrder(), registrations.mapNotNull(catalog::get)), ::addRow)
         if (registrations.isNotEmpty())
             scroller.onPullRefresh = { if (!AutoUpdates.running.get()) checkAll() }
     }
 
     private fun renderPreservingScroll() {
-        val oldY = if (::scroller.isInitialized) scroller.scrollY else 0
+        val oldY = restoredScrollY ?: if (::scroller.isInitialized) scroller.scrollY else 0
+        restoredScrollY = null
         render()
         scroller.post { if (!isDestroyed && !isFinishing) scroller.scrollTo(0, oldY) }
     }

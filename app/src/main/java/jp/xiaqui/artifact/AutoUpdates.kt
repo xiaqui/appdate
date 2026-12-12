@@ -246,7 +246,7 @@ internal object AutoUpdates {
                     val catalog=Catalog(app)
                     val service=StoreService(app,catalog)
                     val repos=refreshOrder(catalog)
-                    report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size)
+                    report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
                     for (repo in repos) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         val initial=catalog.get(repo)
@@ -294,6 +294,7 @@ internal object AutoUpdates {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
             return
         }
+        prefs.edit().putLong("running-redraw",System.currentTimeMillis()).commit()
         var success=0; var failures=0; var held=0; var inspected=0
         var total = 0
         fun manualProgress(result: String) {
@@ -303,14 +304,15 @@ internal object AutoUpdates {
         try {
             synchronized(updateCheckLock) {
             if (!enabled(settings,trigger)) return
-            prefs.edit().putLong("attempt",System.currentTimeMillis()).putString("summary","前回処理は未完了・再試行可能").commit()
+            prefs.edit().putLong("attempt",System.currentTimeMillis())
+                .putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
             val repos=if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
                 else refreshOrder(catalog)
             total = repos.size
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
-                if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size)
+                if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size, repos)
             for (repo in repos) StoreService.CheckedDownload().use { checked ->
                 if(Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                 val initial=catalog.get(repo)
@@ -397,7 +399,8 @@ internal object AutoUpdates {
             manualProgress("未完了")
             prefs.edit().putString("summary","未完了 · 取得 $success / 失敗 $failures / 保留 $held\n"+
                 if(e is InterruptedException) "中断しました。保存済みAPKは保持します。" else storeError(e)).commit()
-        } finally { running.set(false); prefs.edit().putLong("finished",System.currentTimeMillis()).commit() }
+        } finally { running.set(false); prefs.edit().remove("running-redraw")
+            .putLong("finished",System.currentTimeMillis()).commit() }
     }
     fun notificationsEnabled(context: Context): Boolean {
         if(!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false

@@ -25,8 +25,19 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
 internal fun refreshOrder(registrations: List<Registration>): List<String> =
     displayOrder(registrations).map { it.repo }
 
-internal fun refreshOrder(catalog: Catalog): List<String> =
-    refreshOrder(catalog.names().mapNotNull(catalog::get))
+internal fun refreshOrder(catalog: Catalog): List<String> {
+    val names = catalog.names()
+    val ordered = refreshOrder(names.mapNotNull(catalog::get))
+    return ordered + names.filterNot(ordered.toHashSet()::contains).sorted()
+}
+
+internal fun activeDisplayOrder(order: List<String>?, registrations: List<Registration>): List<Registration> {
+    if (order == null) return displayOrder(registrations)
+    val byRepo = registrations.associateBy { it.repo }
+    val fixed = order.mapNotNull(byRepo::get)
+    val fixedRepos = order.toHashSet()
+    return fixed + displayOrder(registrations.filterNot { it.repo in fixedRepos })
+}
 
 internal class PullRefreshGesture(private val threshold: Float) {
     private var startY = 0f

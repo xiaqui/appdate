@@ -120,6 +120,17 @@ class StoreTest {
         assertEquals(listOf(last.repo, first.repo), refreshOrder(listOf(
             row(last.repo, "あ"), row(first.repo, "わ")
         )))
+        val initial = listOf(first) + fillers + last
+        val snapshot = refreshOrder(initial)
+        val renamed = initial.map { item -> when (item.repo) {
+            first.repo -> row(first.repo, "わ")
+            last.repo -> row(last.repo, "あ")
+            else -> item
+        } }
+        val duringRefresh = activeDisplayOrder(snapshot, renamed)
+        assertEquals(snapshot, duringRefresh.map { it.repo })
+        assertEquals(snapshot.take(20), duringRefresh.take(20).map { it.repo })
+        assertNotEquals(snapshot, activeDisplayOrder(null, renamed).map { it.repo })
     }
 
     @Test fun pullRefreshRequiresAFullDownwardGestureStartingAndEndingAtTop() {

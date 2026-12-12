@@ -131,16 +131,23 @@ internal class BatchResults(context: Context) {
         return if (prefs.getInt("schema", 0) >= 2) summary else "前回の確認結果 · $summary"
     }
 
-    fun begin(method: CheckMethod, total: Int): BatchRun {
+    fun begin(method: CheckMethod, total: Int, order: List<String> = emptyList()): BatchRun {
         recoverInterrupted()
         val legacy = prefs.getInt("schema", 0) < 2
         val current = prefs.getString("summary", null).orEmpty()
         val previous = prefs.getString("last-complete", null)
             ?: current.takeIf { legacy || prefs.getString("phase", "") == CheckPhase.COMPLETE.name }.orEmpty()
         if (legacy && current.isNotBlank()) prefs.edit().putString("last-complete", current).commit()
-        val run = BatchRun(this, method, System.currentTimeMillis(), BatchAccumulator(total), previous)
+        val run = BatchRun(this, method, System.currentTimeMillis(), BatchAccumulator(total), previous, order)
         save(run, CheckPhase.RUNNING)
         return run
+    }
+
+    fun runningOrder(): List<String>? {
+        recoverInterrupted()
+        if (prefs.getString("phase","") != CheckPhase.RUNNING.name ||
+            prefs.getString("process","") != batchProcessId) return null
+        return prefs.getString("order","").orEmpty().split('\n').filter { it.isNotEmpty() }
     }
 
     private fun save(run: BatchRun, phase: CheckPhase, reason: String = "") {
@@ -162,7 +169,8 @@ internal class BatchResults(context: Context) {
             .putInt("held", counts.held)
             .putString("summary", summary)
         if (phase == CheckPhase.RUNNING) edit.putString("process", batchProcessId)
-        else edit.remove("process")
+            .putString("order", run.order.joinToString("\n"))
+        else edit.remove("process").remove("order")
         if (phase == CheckPhase.COMPLETE) edit.putString("last-complete", summary)
         edit.commit()
     }
@@ -188,7 +196,7 @@ internal class BatchResults(context: Context) {
             "前回処理はプロセス終了により中断しました。登録・履歴・保存APKは保持しています。",
             prefs.getString("last-complete",null).orEmpty())
         prefs.edit().putString("phase",CheckPhase.INTERRUPTED.name).putLong("finished",now)
-            .remove("process").putString("summary",summary).commit()
+            .remove("process").remove("order").putString("summary",summary).commit()
     }
 
     internal fun progress(run: BatchRun) = save(run, CheckPhase.RUNNING)
@@ -202,7 +210,8 @@ internal class BatchRun(
     internal val method: CheckMethod,
     internal val started: Long,
     internal val accumulator: BatchAccumulator,
-    internal val previous: String
+    internal val previous: String,
+    internal val order: List<String>
 ) {
     fun record(row: StoreRow?) { accumulator.record(row?.outcome); results.progress(this) }
     fun complete() = results.finish(this)
