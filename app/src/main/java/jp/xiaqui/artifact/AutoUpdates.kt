@@ -44,11 +44,11 @@ internal class AutoSettings(context: Context) {
         set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit() }
     fun state(): String {
         val summary=prefs.getString("summary","自動確認は未実行").orEmpty()
-        val status=if (AutoUpdates.running.get()) "確認中・キャッシュを表示" else "最終処理"
+        val status=if (AutoUpdates.busy()) "確認中・キャッシュを表示" else "最終処理"
         return "$status · $summary\n最終確認 ${StoreTime.local(prefs.getLong("attempt",0))} / 最終成功 ${StoreTime.local(prefs.getLong("success",0))}"
     }
     fun manualSummary(): String = prefs.getString("manual-summary", "").orEmpty().let { summary ->
-        if (!AutoUpdates.running.get() && summary.startsWith("一括ダウンロード：取得中"))
+        if (!AutoUpdates.busy() && summary.startsWith("一括ダウンロード：取得中"))
             summary.replaceFirst("取得中", "中断・再試行可能") else summary
     }
 }
@@ -191,16 +191,43 @@ private fun networkDiagnostic(manager: ConnectivityManager, active: Network?, ca
 }
 
 internal fun downloadAllowed(network: NetworkState, wifiOnly: Boolean, override: Boolean) = network.connected && (!wifiOnly || network.wifiAllowed || override)
+
+internal class PendingManualRefresh {
+    private val pending = AtomicBoolean(false)
+    fun reserve(running: Boolean): Boolean = !running && pending.compareAndSet(false, true)
+    fun start(running: AtomicBoolean, afterRunningClaimed: () -> Unit = {}): Boolean {
+        if (!pending.get()) return false
+        if (!running.compareAndSet(false, true)) {
+            pending.set(false)
+            return false
+        }
+        try {
+            afterRunningClaimed()
+        } catch (failure: Throwable) {
+            pending.set(false)
+            running.set(false)
+            throw failure
+        }
+        if (pending.compareAndSet(true, false)) return true
+        running.set(false)
+        return false
+    }
+    fun cancel() { pending.set(false) }
+    fun busy(running: Boolean): Boolean = running || pending.get()
+}
+
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHANNEL="prepared-updates"
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
+    private val manualRefreshRequest=PendingManualRefresh()
     private val startupRequests=CoalescedRequests()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
+    fun busy(): Boolean = manualRefreshRequest.busy(running.get())
     fun schedule(context: Context) {
         val manager=context.getSystemService(JobScheduler::class.java)
         val settings=AutoSettings(context)
@@ -237,45 +264,55 @@ internal object AutoUpdates {
         StoreService(context, Catalog(context)).manualCandidates()
 
     fun manualRefresh(context: Context): Boolean {
-        if (!running.compareAndSet(false,true)) return false
+        if (!manualRefreshRequest.reserve(running.get())) return false
         val app=context.applicationContext
-        executor.submit {
-            var report: BatchRun? = null
-            try {
-                synchronized(updateCheckLock) {
-                    val catalog=Catalog(app)
-                    val service=StoreService(app,catalog)
-                    val repos=refreshOrder(catalog)
-                    report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
-                    for (repo in repos) {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        val initial=catalog.get(repo)
-                        if (initial == null) {
-                            report?.record(null)
-                            continue
-                        }
-                        service.refreshOnNetwork(initial) {
-                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        }
-                        val current=catalog.get(repo)
-                        val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
-                            rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
-                                Installation.installed(app,pkg)
-                            }
-                        }
-                        report?.record(row)
-                    }
-                    catalog.convergeSources()
-                    report?.complete()
+        return try {
+            executor.submit {
+                if (!manualRefreshRequest.start(running)) {
+                    AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                    return@submit
                 }
-            } catch(e: Exception) {
-                report?.fail(e)
-            } finally {
-                running.set(false)
-                AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                var report: BatchRun? = null
+                try {
+                    synchronized(updateCheckLock) {
+                        val catalog=Catalog(app)
+                        val service=StoreService(app,catalog)
+                        val repos=refreshOrder(catalog)
+                        report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
+                        for (repo in repos) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            val initial=catalog.get(repo)
+                            if (initial == null) {
+                                report?.record(null)
+                                continue
+                            }
+                            service.refreshOnNetwork(initial) {
+                                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            }
+                            val current=catalog.get(repo)
+                            val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
+                                rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
+                                    Installation.installed(app,pkg)
+                                }
+                            }
+                            report?.record(row)
+                        }
+                        catalog.convergeSources()
+                        report?.complete()
+                    }
+                } catch(e: Exception) {
+                    report?.fail(e)
+                } finally {
+                    running.set(false)
+                    AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                }
             }
+            true
+        } catch (_: RuntimeException) {
+            manualRefreshRequest.cancel()
+            AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+            false
         }
-        return true
     }
 
     fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {

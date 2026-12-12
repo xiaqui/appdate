@@ -504,7 +504,7 @@ class StoreActivity : Activity() {
             else actions.addView(control)
         }
         action("登録追加") { edit(null) }
-        if (registrations.isNotEmpty()) action("一括更新確認", !AutoUpdates.running.get()) { checkAll() }
+        if (registrations.isNotEmpty()) action("一括更新確認", !AutoUpdates.busy()) { checkAll() }
         panel.addView(actions)
         val download = Button(this).apply {
             text = "未取得の更新を一括ダウンロード（確認中）"
@@ -517,9 +517,9 @@ class StoreActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed || isFinishing || download.parent !== panel) return@runOnUiThread
                 download.text = manualDownloadTitle(candidates.size)
-                download.isEnabled = candidates.isNotEmpty() && !AutoUpdates.running.get()
+                download.isEnabled = candidates.isNotEmpty() && !AutoUpdates.busy()
                 download.setOnClickListener {
-                    if (AutoUpdates.running.get()) return@setOnClickListener
+                    if (AutoUpdates.busy()) return@setOnClickListener
                     confirmManualUpdates(candidates)
                 }
             }
@@ -533,7 +533,7 @@ class StoreActivity : Activity() {
         }
         itemsPage(activeDisplayOrder(batch.runningOrder(), registrations.mapNotNull(catalog::get)), ::addRow)
         if (registrations.isNotEmpty())
-            scroller.onPullRefresh = { if (!AutoUpdates.running.get()) checkAll() }
+            scroller.onPullRefresh = { if (!AutoUpdates.busy()) checkAll() }
     }
 
     private fun renderPreservingScroll() {
@@ -795,7 +795,7 @@ class StoreActivity : Activity() {
             .setMessage(if (state.wifiAllowed) summary else "$summary\n\n${state.description}")
             .setNegativeButton("戻る", null)
         if (state.connected) dialog.setPositiveButton(if (state.wifiAllowed) "ダウンロード" else "今回のみ許可") { _, _ ->
-            if (!AutoUpdates.running.get()) {
+            if (!AutoUpdates.busy()) {
                 AutoUpdates.manual(this, approved, override = !state.wifiAllowed) {
                     runOnUiThread { if (!isDestroyed) requestRedraw() }
                 }

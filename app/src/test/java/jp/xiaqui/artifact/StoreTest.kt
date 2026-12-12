@@ -149,6 +149,36 @@ class StoreTest {
         assertFalse(gesture.release(true, 200f))
     }
 
+    @Test fun queuedManualRefreshDoesNotConsumeAnEarlierAutomaticRun() {
+        val request = PendingManualRefresh()
+        val automatic = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertTrue(request.reserve(false))
+        assertFalse(request.reserve(false))
+        assertTrue(automatic.compareAndSet(false, true))
+        assertTrue(request.busy(automatic.get()))
+        automatic.set(false)
+        assertTrue(request.start(automatic) {
+            assertTrue(request.busy(automatic.get()))
+            assertFalse(request.reserve(automatic.get()))
+        })
+        assertTrue(request.busy(automatic.get()))
+        automatic.set(false)
+        assertFalse(request.busy(automatic.get()))
+        assertFalse(request.start(automatic))
+        assertTrue(request.reserve(false))
+        request.cancel()
+        assertFalse(request.busy(false))
+        assertTrue(request.reserve(false))
+        assertTrue(request.start(automatic))
+        automatic.set(false)
+        assertTrue(request.reserve(false))
+        assertThrows(IllegalStateException::class.java) {
+            request.start(automatic) { throw IllegalStateException("handoff") }
+        }
+        assertFalse(automatic.get())
+        assertFalse(request.busy(false))
+    }
+
     @Test fun versionCodeAndSignerDetermineStatus() {
         assertEquals("更新候補", compareInstalled(apk, apk.copy(version="v100",code=1),true))
         assertEquals("同一版", compareInstalled(apk,apk,true))
