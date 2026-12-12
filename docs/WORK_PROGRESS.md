@@ -172,3 +172,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 独立レビューで、確認中の名前変更により一覧だけが再整列する問題、自動確認開始時のボタン再描画、無効化済み定期jobによる偽の未完了表示、下スワイプと子View操作の重複を指摘され修正。再レビューで未解決P0・P1・P2なし。修正コードhead `16c2b375729ce5069344e8036dc1df8f73897944`。
 - 軽量検証は、Android 35 stubsによるmain Kotlin全ソースと追加instrumentation sourceのコンパイル、表示順・途中名前変更/20件境界・pull gesture・集計の選択回帰4件、配送Python回帰35件、`py_compile`、actionlint、配送shellの `bash -n`、`git diff --check` に成功。Gradle 8.9はAGP 8.7.3を解決できず、正式なunit/lint/build・API23/24/29/34 instrumentationは未実施で、倫の意図審査後の重いCIへ集約する。
 - 自己承認、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft PR #27を倫へ返す。
+
+### 2026-12-12 PR #27 倫のP2差戻し修正
+
+- 倫の指摘コメントID `7649362315`、差戻し基点head `689da100e328890ae8c216b227b829a330370e7e`。手動一括確認がexecutor投入前に共用 `running` を確保し、同じ単一executorで先行待機していた起動・定期確認または承認済み手動取得をCAS失敗で捨てる競合を修正した。
+- 手動確認の待機予約 `pending` と実行中 `running` を分離した。予約はボタン・下スワイプ・一括取得を直ちに無効化して重複受付を防ぐが、先行処理の `running` 取得を妨げない。FIFOの先行処理が完了してから手動確認が実行へ移り、手動確認でAPKを自動保存しない既存条件も維持する。
+- 待機から実行への移行は `running` を先に確保してから `pending` を解除し、移行途中も `busy` が途切れない。executor投入失敗、移行中の例外、通常実行の失敗・中断で予約・実行状態を解除して再試行可能にする。
+- Android 35 stubsでmain Kotlin全ソースと単体試験ソースのコンパイルに成功。先行自動処理と手動予約、移行途中の重複拒否、例外復旧を含む対象回帰5件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。初回完了時のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
+- 独立再レビューで移行途中に `pending` と `running` がともにfalseとなる短い窓を指摘され、移行順と回帰試験を修正。再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `ae612302c9c5b765d573a24a3ef5fc70c8c72eb7`。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
