@@ -135,3 +135,25 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - [run 47299266364](https://github.com/xiaqui/appdate/actions/runs/47299266364)、head `074e8db955748054cc024fa1fd53440461476e9d`。verify成功（Gradle unit/lint/本体・計装APK組立、Android Debug署名、0.9.6/code23、applicationId/minSdk23確認）。API23/29/34はすべて56件中2件失敗。
 - 3 APIで同じ2件：`PostPhaseTest.sortsDisplayNamesBeforeSplittingPages` は表示名順自体が一致しているが、期待値が既存の「 · Android 要確認」表示を欠いていた。`sevenRowsAndDetails` は同じ接尾表示を考慮せず対象行を特定できなかった。UIの既存表示は正しい。両試験の期待値と対象行を実際の既存タイトルに揃え、順序・20件/21件・詳細表示の検証を保持する。製品コード・workflowは変更しない。
 - 修正後の鍵なしCIを再実行する。再試験の合格までは品質・配送承認保留。旧CI、正式鍵、Release、mergeは未実施。
+
+## 2026-12-12 意図審査後CI・自動配送とReleaseノート転記
+
+- 基点main `e372f5029ff6a84b7c82d27bd910fa0c1d15f598`。GitHub上の実装・試験対象 `ff5dca8508e368ac4e880706171da9a1f1825a35`。最終headはDraft PRの記載を参照。実装後の差分はREADME、AGENTS、配送運用、作業記録のみ。
+- CIは明示的なラベル付与から開始。基盤PRではPython回帰と使い捨て鍵でのrelease variant検証、製品PRでは従来のverifyと4OSの試験を行う。信頼済みmainの配送はGitHub APIと固定head/baseのGit差分から条件を照合する。既存の隔離署名、通常Releaseと手動request経路に接続し、承認SHAの `RELEASE.md` を公開本文へ追加する。手順は [AppDateのCIと正式配送](APPDATE_DELIVERY_JA.md)。
+- AppDate PR #25の [run 48108997004](https://github.com/xiaqui/appdate/actions/runs/48108997004) で、GitHub RESTのworkflow ID 440654689、attempt 1、`verify` と `device (23/24/29/34)` のジョブ名、およびジョブの `run_id`・`run_attempt`・`head_sha`・ステップ構造を確認した。XIKING PR #24でCI成功後のbot予約・通常Release・通知、およびPR #23の403修正で付与した権限を確認した。
+- 正式鍵なしのPython回帰33件、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。実APKの最小fixtureをSDK35のAAPT2で生成し、既存署名スクリプトと使い捨て鍵でpackage・版・minSdk23・非debuggable、v1/v2署名を検証した。製品の `assembleRelease` はローカルのGradleがAGP 8.7.3を解決できず未完了。
+- 別担当の独立レビューで可変PR差分、取消・競合の再照合、手動配送通知、製品パスの分類を指摘。固定SHAのGit差分と、最新PR・コメントの再取得、APK添付直前の再照合、通知の共通化、文書判定の修正を反映した。別担当が33件と静的検査を再実行し、未解決P0〜P2なし。
+- 移行前のPR作成・更新起動を避けるため、発火制御を最初に独立コミットし、実装と資料をすべてpushしてからDraft PRを開く。重いActions、正式署名、Release公開、実機検収、mergeは本Workで実施しない。倫の意図審査後に基盤PRの鍵なしGradle CIを行う。AppDateのopen PRにおけるラベル付きrunのPR linkage・run-name、正式配送と通知は次の製品PRで本番確認する。
+
+### 2026-12-12 PR #26 倫のP1指摘修正
+
+- 基盤CI [run 48952929091](https://github.com/xiaqui/appdate/actions/runs/48952929091) はhead `0a6c1e1d3e68ad0a0afc0100bfdc67935b4f9073`、base `e372f5029ff6a84b7c82d27bd910fa0c1d15f598`、attempt 1で成功。実REST応答ではrunの `name` と `display_title` が厳密な動的run-nameであり、workflow詳細APIはID `440654689`、固定name `AppDate keyless check`、path `.github/workflows/keyless-check.yml` だった。
+- 配送gateを実応答へ合わせ、live runの `name` と `display_title` はPR番号・head・baseを含むrun-nameとの完全一致を必須にした。workflow詳細の固定ID・name・path、run/envelopeのrepo・event・head/base・単一PR linkageも維持する。基盤merge前でworkflow_run envelopeの実nameは未取得のため、既に照合した動的run-nameまたは固定workflow名の2値だけを許可し、それ以外は停止する。
+- 正常2形式と、live run名・envelope名・display titleの改変拒否をfixtureへ追加した。Python回帰34件、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。実run JSONを使った読み取り確認でも正常2形式を受理し、未知名を拒否した。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `efb4e941c37ce491916fd6798610805e66f6363d`。重いCIの再起動、正式配送、mergeは実施していない。
+
+### 2026-12-12 PR #26 倫の簡素化指摘修正
+
+- `run_link` でworkflow・PR・head・baseを特定した後、まず完全一致の承認コメントを探索する。承認がないrunは正常終了し、承認があっても `verify-preview` 以外のラベルなら対象外として正常終了する。対象runの不正な表示名だけを停止対象とした。
+- 信頼根はworkflow詳細APIの固定ID・path・nameと、live runの厳密な `display_title` に整理した。可変な `run.name`、workflow_run envelopeの表示名、重複していたtitle照合は認可根から除外し、未知workflowと承認要件は厳格なまま維持した。
+- 初回選定では5ジョブ・必須ステップ、固定SHA差分、候補版を含む不変条件を一度だけ検査する。署名前・公開前の再照合は、同じ承認と予約、最新main・PR head/base、同じCI run/attempt/success、取消、手動request競合、対象Releaseの有無という可変条件に限定した。ジョブ一覧、固定差分、版を再取得しない回帰を追加した。
+- Python回帰35件、`py_compile`、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `4e4c38e327a5fa92ebba7c1c30a58a2b9160a7ed`。成功済みの基盤CI run 48952929091を再利用し、重いCI、正式署名、Release公開、mergeは実施していない。

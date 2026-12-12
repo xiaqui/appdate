@@ -52,7 +52,7 @@ Forgejoの新しい自動配送を使う場合、対象アプリの配布元詳�
 
 ## 配送・署名
 
-GitHub Actionsの通常検証は正式鍵なしで単体テスト・lint・debug APK・計装APKを生成し、API 23/24/29/34の端末試験を行います。品質審査後の正式配送は別の信頼済みmain workflowで、指定SHAを鍵なしでrelease buildし、別jobで既存鍵を用いて署名します。正式署名済みAPKは通常Releaseで配布し、実機上書き検収を行います。
+倫の意図審査後、`verify-preview` ラベルを新たに付けると GitHub Actions の鍵なし検証が始まります。製品PRは単体テスト・lint・debug APK・計装APKとAPI 23/24/29/34の端末試験、配送基盤PRはPython回帰と使い捨て鍵でのrelease variant検証を行います。[CIと配送の手順](docs/APPDATE_DELIVERY_JA.md)
 
 配送は既存の固定鍵・alias `xiaqui` を必須とし、0.4.1の証明書SHA-256とも照合します。Secrets未設定や指紋不一致なら配送は失敗します。同一IDでも以前の一時debug鍵ビルドとは署名が異なります。
 
@@ -79,7 +79,7 @@ Release・更新確認・保存日時は表示時に端末のタイムゾーン�
 
 ## 正式Release
 
-倫が品質審査に合格したPRの完全headを main の `.github/release/request.json` に指定すると、信頼済みworkflowが既存正式鍵で署名し、通常Release（従来の `v<versionName>`、`ReleaseStore-<versionName>.apk` と `SHA256SUMS`）を公開します。旧版とのapplicationId・署名・版の互換を確認し、既存Releaseを上書きしません。AppDate通常更新で実機検収後に社長が承認し、倫が製品PRをマージします。マージ後の再build・再署名・再公開・昇格は不要です。
+審査コメントで承認された製品PRの完全headが必須CIを通過すると、信頼済みmainの別workflowが同じheadを鍵なしでrelease buildし、隔離したjobで署名・通常Release公開・公開照合を行います。照合後、PRへ「AppDateの実機検収準備完了」が届きます。手動復旧は既存の `.github/release/request.json` を使います。製品更新時の変更内容と実機検収項目はルートの `RELEASE.md` に記載し、その承認SHAの内容を通常Releaseへ転記します。AppDate通常更新で実機検収後、社長の「まじおk」で倫が製品PRをマージします。
 
 ## 自動更新確認・通知（0.8.3検収版）
 

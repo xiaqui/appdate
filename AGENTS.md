@@ -10,6 +10,6 @@ Android 6（API 23）以降のAPI境界を確認し、ファイル処理や取�
 
 ## APKのバージョンと配送（必須）
 
-正式鍵なしの実装・自動試験・独立レビューを行い、Draft PRで倫へ返す。倫の品質審査合格後は main の `.github/release/request.json`（pr・head・host=github・issuedの4項目）だけを発行し、既存正式鍵で署名した通常Releaseへ自動配送する。製品PRのGradle・スクリプトに正式鍵を渡さない。旧preview・昇格方式は退役済み。実機検収と社長「まじおk」の後に倫が製品PRをマージする。マージ後の再配送・昇格は不要。
+論君は正式鍵なしの実装・軽量試験・別担当の独立レビューを終え、Draft PRで倫へ返す。倫が意図審査後に製品PRの完全headへ機械承認コメントを投稿し、`verify-preview` ラベルを新たに付ける。同一headの必須CIが通れば、信頼済みmainが隔離署名・通常Release公開・公開照合・PR通知まで進める。手動復旧は既存のmain上の `.github/release/request.json`（pr・head・host=github・issued）を使う。手順は [CIと配送](docs/APPDATE_DELIVERY_JA.md) を参照。実機検収と社長「まじおk」の後に倫が製品PRをマージする。製品更新時は論君がルートの `RELEASE.md` に版名・変更内容・実機検収項目を記載し、倫が審査する。
 
 新しいAPKは既存版よりversionCodeを増加。applicationId、正式署名、minSdk23、端末データ互換を維持し、既存Releaseやタグを上書きしない。最新通常APKの実体と署名・版を確認し、審査時に既存配送版も確認する。新たな履歴台帳や必須設定を追加しない。配送先は当面GitHubのみ。既存署名Secrets（KEYSTORE_* または STORE_PREVIEW_* の一式）を維持する。

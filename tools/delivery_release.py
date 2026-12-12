@@ -18,6 +18,9 @@ import urllib.request
 from delivery_apk import check_signer, verify_identity
 
 
+MAX_NOTES_BYTES = 8 * 1024
+
+
 class ReleaseError(Exception):
     pass
 
@@ -150,11 +153,48 @@ def verify_apk(client, apk, build_tools, certificate):
     return apk.read_bytes()
 
 
-def publish(client, apk, build_tools, certificate):
+def release_notes(source):
+    """Read a small regular UTF-8 blob at the reviewed commit; do not check it out."""
+    reason = "cannot read the reviewed commit"
+    try:
+        entry = subprocess.check_output(["git", "ls-tree", "-z", source, "--", "RELEASE.md"],
+                                        stderr=subprocess.DEVNULL)
+        if not entry:
+            reason = "file is missing"
+        elif not re.fullmatch(rb"100(?:644|755) blob [0-9a-f]{40}\tRELEASE\.md\x00", entry):
+            reason = "expected a regular file"
+        else:
+            obj = source + ":RELEASE.md"
+            size = int(subprocess.check_output(["git", "cat-file", "-s", obj], stderr=subprocess.DEVNULL))
+            if size > MAX_NOTES_BYTES:
+                reason = "file exceeds 8192 bytes"
+            else:
+                data = subprocess.check_output(["git", "cat-file", "blob", obj], stderr=subprocess.DEVNULL)
+                notes = data.decode("utf-8")
+                if not notes.strip():
+                    reason = "file is empty"
+                elif len(data) != size or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", notes):
+                    reason = "file contains invalid data"
+                else:
+                    return notes
+    except UnicodeDecodeError:
+        reason = "file is not UTF-8"
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        pass
+    print(f"RELEASE.md omitted: {reason}")
+    return None
+
+
+def publish(client, apk, build_tools, certificate, authorize=None):
     data = verify_apk(client, apk, build_tools, certificate)
     digest = hashlib.sha256(data).hexdigest()
     client.check()
     body = f"Source: {client.source}\n\nPackage: jp.xiaqui.artifact.store.preview\nVersion code: {client.code}\n\nAPK SHA-256: {digest}\n"
+    notes = release_notes(client.source)
+    if notes is not None:
+        body += "\n## リリースノート\n\n" + notes
+    if authorize is not None:
+        authorize(None)
     release = client.request("POST", "/releases", json.dumps({
         "tag_name": client.tag, "target_commitish": client.source, "name": f"AppDate {client.name}",
         "body": body, "draft": False, "prerelease": False,
@@ -168,6 +208,8 @@ def publish(client, apk, build_tools, certificate):
     for name, contents in (("SHA256SUMS", f"{digest}  {client.apk_name}\n".encode()), (client.apk_name, data)):
         client.tag_target(required=True)
         client.verify_release(client.request("GET", f"/releases/{rid}"), rid, uploaded, body)
+        if name == client.apk_name and authorize is not None:
+            authorize(rid)
         content_type = "application/octet-stream"
         payload = contents
         asset = client.request("POST", f"/releases/{rid}/assets?name={urllib.parse.quote(name)}",
@@ -188,8 +230,9 @@ def publish(client, apk, build_tools, certificate):
 
 
 def from_environment(host):
-    if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") != "push":
-        raise ReleaseError("Release requires the trusted main push workflow")
+    if (os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_run")):
+        raise ReleaseError("Release requires the trusted main delivery workflow")
     server = os.environ["GITHUB_SERVER_URL"]
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     return ReleaseClient(host, server, api, os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_TOKEN"],
@@ -210,7 +253,13 @@ def main():
             if args.apk is None:
                 parser.error("publish requires --apk")
             sdk = os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]
-            publish(client, args.apk, Path(sdk) / "build-tools/35.0.0", os.environ["EXPECTED_SIGNER_SHA256"])
+            publish(client, args.apk, Path(sdk) / "build-tools/35.0.0",
+                    os.environ["EXPECTED_SIGNER_SHA256"],
+                    authorize=lambda rid: subprocess.run(
+                        ["bash", "tools/delivery_recheck.sh"] + ([str(rid)] if rid is not None else []), check=True))
+            if os.environ.get("GITHUB_OUTPUT"):
+                with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                    print(f"release_url={client.server}/{client.repo}/releases/tag/{client.tag}", file=output)
     except (ReleaseError, KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Delivery stopped: {error}") from None
 
