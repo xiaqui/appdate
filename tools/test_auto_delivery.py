@@ -176,30 +176,42 @@ class TestGate(unittest.TestCase):
                 self.assertFalse(self.api.posts)
         self.assertEqual(self.output.read_text(), "")
 
-    def test_run_and_workflow_names_follow_the_real_api(self):
+    def test_display_title_selects_only_verify_preview(self):
         run = self.api.data[self.api.run_path]
         self.assertEqual(run["name"], run["display_title"])
         self.assertNotEqual(run["name"], gate.WORKFLOW_NAME)
         self.run_gate()
 
-        # The workflow_run envelope has the same schema as a run today. Keep
-        # compatibility with a fixed workflow name without weakening the live
-        # run-name or workflow-detail checks.
+        # REST run/envelope names are presentation fields. The fixed workflow
+        # identity and exact display_title remain the authorization evidence.
         self.api = Fixture()
-        self.api.event["workflow_run"]["name"] = gate.WORKFLOW_NAME
+        self.api.data[self.api.run_path]["name"] = "different presentation"
+        self.api.event["workflow_run"]["name"] = "another presentation"
+        self.api.event["workflow_run"]["display_title"] = "another presentation"
         self.run_gate()
 
+        self.output.write_text("")
         self.api = Fixture()
-        self.api.data[self.api.run_path]["name"] = "unexpected"
-        with self.assertRaisesRegex(gate.GateError, "name or display title"):
-            self.run_gate()
+        run = self.api.data[self.api.run_path]
+        run["display_title"] = run["display_title"].replace("verify-preview", "unrelated-label")
+        self.api.data[self.api.comments_path].append(
+            comment(command=gate.CANCEL, created=AFTER, cid=12))
+        self.run_gate()
+        self.assertFalse(self.api.posts)
+        self.assertEqual(self.output.read_text(), "")
 
-        for field, value in (("name", "unexpected"), ("display_title", "unexpected")):
-            with self.subTest(field=field):
-                self.api = Fixture()
-                self.api.event["workflow_run"][field] = value
-                with self.assertRaisesRegex(gate.GateError, "name or display title"):
-                    self.run_gate()
+        self.api = Fixture()
+        self.api.data[self.api.run_path]["display_title"] = "malformed"
+        with self.assertRaisesRegex(gate.GateError, "display title"):
+            self.run_gate()
+        self.assertIn("停止", self.api.posts[0])
+
+        self.output.write_text("")
+        self.api = Fixture()
+        self.api.data[self.api.comments_path] = []
+        self.api.data[self.api.run_path]["display_title"] = "malformed"
+        self.run_gate()
+        self.assertFalse(self.api.posts)
 
     def test_stale_base_head_closed_and_fork(self):
         for field in ("base", "head", "state", "fork", "main", "title"):
@@ -245,11 +257,17 @@ class TestGate(unittest.TestCase):
 
     def test_cancellation_arriving_during_recheck_is_observed(self):
         self.run_gate()
-        first_read = self.api.comments(PR)
-        second_read = first_read + [comment(command=gate.CANCEL, created=AFTER, cid=12)]
-        with patch.object(self.api, "comments", side_effect=[first_read, second_read]):
-            with self.assertRaisesRegex(gate.GateError, "Approval changed"):
+        latest = self.api.comments(PR) + [comment(command=gate.CANCEL, created=AFTER, cid=12)]
+        with patch.object(self.api, "comments", return_value=latest):
+            with self.assertRaisesRegex(gate.GateError, "cancelled"):
                 self.run_gate(self.recheck)
+
+    def test_recheck_does_not_repeat_fixed_diff_versions_or_job_steps(self):
+        self.run_gate()
+        self.api.denied_path = self.api.jobs_path
+        self.api.changed_paths = [gate.WORKFLOW_PATH]
+        self.api.head_version = "not a static version"
+        self.run_gate(self.recheck)
 
     def test_final_apk_gate_only_accepts_release_created_by_this_publication(self):
         self.run_gate()
@@ -309,7 +327,7 @@ class TestGate(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateError, "reservation"):
                 self.run_gate(self.recheck)
         self.api.data["/branches/main"]["commit"]["sha"] = OTHER
-        with self.assertRaisesRegex(gate.GateError, "current main"):
+        with self.assertRaisesRegex(gate.GateError, "Current main"):
             self.run_gate(self.recheck)
 
     def test_manual_must_still_target_latest_issued_request(self):

@@ -174,18 +174,13 @@ def run_link(api, event):
     return run, pr_number, base
 
 
-def verify_run_name(event, run, pr_number, base):
-    expected = (f"AppDate keyless pull_request labeled label=verify-preview "
-                f"pr={pr_number} head={run['head_sha']} base={base}")
-    envelope = event["workflow_run"]
-    # GitHub's run API replaces `name` with the evaluated run-name while the
-    # workflow API retains the declared workflow name. The main workflow has
-    # not yet received this event type, so accept only those two verified
-    # representations for the envelope and require the live title exactly.
-    require(run.get("name") == run.get("display_title") == expected
-            and envelope.get("name") in (expected, WORKFLOW_NAME)
-            and envelope.get("display_title", expected) == expected,
-            "Verification run name or display title differs")
+def target_label(run, pr_number, base):
+    prefix = "AppDate keyless pull_request labeled label="
+    suffix = f" pr={pr_number} head={run['head_sha']} base={base}"
+    title = run.get("display_title", "")
+    require(title.startswith(prefix) and title.endswith(suffix),
+            "Verification display title differs")
+    return title[len(prefix):-len(suffix)] == "verify-preview"
 
 
 def current_main(api):
@@ -235,20 +230,38 @@ def verify_product_diff(base, head):
             "PR changes verification or delivery infrastructure")
 
 
-def inspect(api, event, trusted, run, pr_number, base, comments, release_id):
+def approved_comment(comments, run, pr_number):
     head = run["head_sha"]
-    verify_run_name(event, run, pr_number, base)
-    approved = exact_comment(comments, APPROVAL, pr_number, head, timestamp(run["created_at"]))
-    if approved is None:
-        return None
+    return exact_comment(comments, APPROVAL, pr_number, head, timestamp(run["created_at"]))
+
+
+def require_active_approval(comments, run, pr_number, approved):
+    head = run["head_sha"]
     cancellation = exact_comment(comments, CANCEL, pr_number, head)
     require(cancellation is None or cancellation[0] < approved[0], "Approval was cancelled")
+
+
+def successful_run(event, run):
     require(run["run_attempt"] == event["workflow_run"]["run_attempt"] == 1
             and run["conclusion"] == event["workflow_run"]["conclusion"] == "success",
             "Verification must succeed on the original attempt")
-    title = f"AppDate keyless pull_request labeled label=verify-preview pr={pr_number} head={head} base={base}"
-    require(run["display_title"] == title and run["actor"]["login"] == "xiaqui"
-            and run["actor"]["type"] == "User", "Verification label or original source metadata differs")
+
+
+def check_release(api, name, head, release_id):
+    release = api.request("GET", f"/releases/tags/v{name}", missing=True)
+    if release_id is None:
+        require(release is None, "Target version already has a Release")
+    else:
+        require(release is not None and release.get("id") == release_id
+                and release.get("target_commitish") == head,
+                "Target Release changed before the final APK upload")
+
+
+def inspect_select(api, event, trusted, run, pr_number, base, approval):
+    head = run["head_sha"]
+    successful_run(event, run)
+    require(run["actor"]["login"] == "xiaqui" and run["actor"]["type"] == "User",
+            "Verification actor differs")
     repo_id, main = current_main(api)
     require(repo_id == event["repository"]["id"] and main == base == trusted,
             "Verification base or trusted checkout differs from current main")
@@ -262,13 +275,8 @@ def inspect(api, event, trusted, run, pr_number, base, comments, release_id):
     manual = parse_request(api.contents(REQUEST, main))
     require((manual["pr"], manual["head"]) != (pr_number, head),
             "Manual delivery request already targets this PR head")
-    release = api.request("GET", f"/releases/tags/v{name}", missing=True)
-    if release_id is None:
-        require(release is None, "Target version already has a Release")
-    else:
-        require(release is not None and release.get("id") == release_id
-                and release.get("target_commitish") == head, "Target Release changed before the final APK upload")
-    return approved[1], code, name
+    check_release(api, name, head, None)
+    return approval[1], code, name
 
 
 def reservation(pr, head, approval):
@@ -300,40 +308,50 @@ def output(**values):
 def auto_gate(api, event, args, trusted):
     run, pr, base = run_link(api, event)
     comments = api.comments(pr)
-    try:
-        selected = inspect(api, event, trusted, run, pr, base, comments, getattr(args, "release_id", None))
-    except (GateError, ValueError, KeyError, TypeError, AttributeError, OSError, IndexError) as error:
-        if args.command == "select":
+    if args.command == "select":
+        approval = approved_comment(comments, run, pr)
+        if approval is None:
+            print("No exact pre-run approval for this head")
+            return
+        try:
+            if not target_label(run, pr, base):
+                print("Approved head was not triggered by verify-preview")
+                return
+            require_active_approval(comments, run, pr, approval)
+            selected = inspect_select(api, event, trusted, run, pr, base, approval)
+        except (GateError, ValueError, KeyError, TypeError, AttributeError, OSError, IndexError) as error:
             post_once(api, comments, pr, f"<!-- appdate-auto-delivery stop ci={run['id']} -->",
                       f"AppDateの自動配送を停止しました。\n\nCI run: {run['id']}\n理由: {error}")
-        raise
-    if selected is None and args.command == "select":
-        print("No exact pre-run approval for this head")
-        return
-    require(selected is not None, "Pre-run approval no longer exists")
-    approval, code, name = selected
-    head = run["head_sha"]
-    prefix = reservation(pr, head, approval)
-    marker = prefix + f"ci={run['id']} run={delivery_run_id()} -->"
-    if args.command == "select":
+            raise
+        approval_id, code, name = selected
+        head = run["head_sha"]
+        prefix = reservation(pr, head, approval_id)
+        marker = prefix + f"ci={run['id']} run={delivery_run_id()} -->"
         if marker_exists(comments, prefix):
             print("This approval was already reserved")
             return
         api.comment(pr, marker + f"\nAppDateの自動配送を開始します。\n\nhead: `{head}`\nCI run: {run['id']}")
-        output(allowed="true", pr=pr, head=head, verification_run=run["id"], approval=approval,
+        output(allowed="true", pr=pr, head=head, verification_run=run["id"], approval=approval_id,
                version_code=code, version_name=name)
         return
-    require((pr, head, run["id"], approval, code, name) ==
-            (args.pr, args.head, args.run, args.approval, args.code, args.name),
-            "Delivery selection changed")
+
+    head = run["head_sha"]
+    require((pr, head, run["id"]) == (args.pr, args.head, args.run), "Delivery selection changed")
+    successful_run(event, run)
     repo_id, main = current_main(api)
     require(main == base == trusted, "Current main changed during authorization")
     current_pr(api, pr, head, repo_id, main)
+    manual = parse_request(api.contents(REQUEST, main))
+    require((manual["pr"], manual["head"]) != (pr, head),
+            "Manual delivery request now targets this PR head")
+    check_release(api, args.name, head, getattr(args, "release_id", None))
     comments = api.comments(pr)
-    approved = exact_comment(comments, APPROVAL, pr, head, timestamp(run["created_at"]))
-    cancelled = exact_comment(comments, CANCEL, pr, head)
-    require(approved is not None and approved[1] == approval
-            and (cancelled is None or cancelled[0] < approved[0]), "Approval changed during authorization")
+    approved = approved_comment(comments, run, pr)
+    require(approved is not None and approved[1] == args.approval,
+            "Approval changed during authorization")
+    require_active_approval(comments, run, pr, approved)
+    prefix = reservation(pr, head, args.approval)
+    marker = prefix + f"ci={run['id']} run={delivery_run_id()} -->"
     require(marker_exists(comments, marker), "Delivery reservation ownership changed")
 
 
