@@ -157,3 +157,35 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 信頼根はworkflow詳細APIの固定ID・path・nameと、live runの厳密な `display_title` に整理した。可変な `run.name`、workflow_run envelopeの表示名、重複していたtitle照合は認可根から除外し、未知workflowと承認要件は厳格なまま維持した。
 - 初回選定では5ジョブ・必須ステップ、固定SHA差分、候補版を含む不変条件を一度だけ検査する。署名前・公開前の再照合は、同じ承認と予約、最新main・PR head/base、同じCI run/attempt/success、取消、手動request競合、対象Releaseの有無という可変条件に限定した。ジョブ一覧、固定差分、版を再取得しない回帰を追加した。
 - Python回帰35件、`py_compile`、actionlint、署名・再照合スクリプトの `bash -n`、`git diff --check` に成功。別担当の独立再レビューで未解決P0〜P2なし。修正コードheadは `4e4c38e327a5fa92ebba7c1c30a58a2b9160a7ed`。成功済みの基盤CI run 48952929091を再利用し、重いCI、正式署名、Release公開、mergeは実施していない。
+
+## 2026-12-12 0.9.14 更新確認の軽量UI改修：発注準備
+
+- 親相談 appdate.rin、基点main `784d3984d253ceae649bb42d4551410c822fb87d`、branch `work/ordered-refresh-ui`。現行TASK.mdの唯一の実行対象を参照。
+- 倫による発注準備のみ。製品実装・試験・独立レビュー・配送は未着手。元発注コメントID・開始headとTASK版は論君が実際の起動時に記録する。
+
+### 2026-12-12 PR #27 AppDate Auto Dev完了
+
+- 元発注コメントID `7648981323`、開始head `7a8f85039c9279bab0ffa32ba7edc6ce844740fa`、基点main・TASK版 `784d3984d253ceae649bb42d4551410c822fb87d`。同一発注の開始・完了記録がないことを確認して着手した。
+- 0.9.14/code31へ更新。手動、起動・外部復帰、定期の全件確認で、一覧と同じ表示名順を開始時に一度確定する。確認中はその順序を一覧表示にも保持し、途中の名前変更や20件ページ境界で順序を組み替えない。登録の消失・revision変更は失敗として数え、新規登録は確認対象へ割り込ませない。
+- 手動一括確認をアプリケーション単位の既存workerへ移し、専用処理画面へ切り替えず一覧・BatchResults・行状態を再描画する。一括確認・一括取得の重複を既存 `AutoUpdates.running` と `updateCheckLock` で止め、開始・進捗・完了・中断でボタン状態を更新する。詳細へ移っても一覧へ強制復帰せず、ページとスクロール位置を再描画・画面再生成で保持する。手動確認はAPKを自動保存しない。
+- API23対応の既存ScrollViewへ一覧先頭からの下スワイプを追加。同じ手動一括確認入口だけを呼び、成立時は子ViewへCANCELを送り、行・ボタンの同時作動を防ぐ。他画面には適用しない。READMEと `RELEASE.md` に変更内容・実機検収項目を記載した。
+- 独立レビューで、確認中の名前変更により一覧だけが再整列する問題、自動確認開始時のボタン再描画、無効化済み定期jobによる偽の未完了表示、下スワイプと子View操作の重複を指摘され修正。再レビューで未解決P0・P1・P2なし。修正コードhead `16c2b375729ce5069344e8036dc1df8f73897944`。
+- 軽量検証は、Android 35 stubsによるmain Kotlin全ソースと追加instrumentation sourceのコンパイル、表示順・途中名前変更/20件境界・pull gesture・集計の選択回帰4件、配送Python回帰35件、`py_compile`、actionlint、配送shellの `bash -n`、`git diff --check` に成功。Gradle 8.9はAGP 8.7.3を解決できず、正式なunit/lint/build・API23/24/29/34 instrumentationは未実施で、倫の意図審査後の重いCIへ集約する。
+- 自己承認、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft PR #27を倫へ返す。
+
+### 2026-12-12 PR #27 倫のP2差戻し修正
+
+- 倫の指摘コメントID `7649362315`、差戻し基点head `689da100e328890ae8c216b227b829a330370e7e`。手動一括確認がexecutor投入前に共用 `running` を確保し、同じ単一executorで先行待機していた起動・定期確認または承認済み手動取得をCAS失敗で捨てる競合を修正した。
+- 手動確認の待機予約 `pending` と実行中 `running` を分離した。予約はボタン・下スワイプ・一括取得を直ちに無効化して重複受付を防ぐが、先行処理の `running` 取得を妨げない。FIFOの先行処理が完了してから手動確認が実行へ移り、手動確認でAPKを自動保存しない既存条件も維持する。
+- 待機から実行への移行は `running` を先に確保してから `pending` を解除し、移行途中も `busy` が途切れない。executor投入失敗、移行中の例外、通常実行の失敗・中断で予約・実行状態を解除して再試行可能にする。
+- Android 35 stubsでmain Kotlin全ソースと単体試験ソースのコンパイルに成功。先行自動処理と手動予約、移行途中の重複拒否、例外復旧を含む対象回帰5件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。初回完了時のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
+- 独立再レビューで移行途中に `pending` と `running` がともにfalseとなる短い窓を指摘され、移行順と回帰試験を修正。再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `ae612302c9c5b765d573a24a3ef5fc70c8c72eb7`。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
+
+### 2026-12-12 PR #27 倫の再審査指摘：受付排他の簡素化
+
+- 倫の再審査コメントID `7651866253`、基点head `72b7c174b1cc81973988f9ae31cd2fbf1216b517`。前回の `PendingManualRefresh` は `running` の値を受付前に読み、workerのhandoff後に古いfalseで二件目を受理できる競合が残っていた。
+- handoff用class・callbackを削除し、手動確認専用の `manualRefreshAccepted` を受付CASからworker完了まで保持する構成へ簡素化した。受付判定はこのフラグだけを使い、既存 `running` はworker実行時の共用排他だけに使用する。UIのbusyは両フラグを含み、先行する起動・定期確認や承認済み手動取得を妨げず、待機中から完了まで手動確認の重複を拒否する。
+- executor投入失敗ではcatch、worker開始後はCAS失敗・通常例外・中断を含めfinallyで受付を解除する。手動確認のAPK非自動保存、既存の単一executor、一覧内進捗、固定順、下スワイプは変更していない。
+- Android 35 stubsでmain Kotlin全ソースと単体試験ソースをコンパイル。古い `running=false` 読取後のworker移行、待機・実行中の重複拒否、失敗後の受付解除を含む対象回帰6件、配送Python回帰35件、`py_compile`、配送shellの `bash -n`、`git diff --check` に成功した。既存のactionlint成功結果を再利用し、正式Gradle unit/lint/buildと4OS instrumentationは起動していない。
+- 独立再レビュー最終判定は未解決P0・P1・P2なし。修正コードhead `91418edd46f06c158bf5d6843f498ccef9535b8b`。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #27を倫へ返す。
