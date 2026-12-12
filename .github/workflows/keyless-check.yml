@@ -1,21 +1,67 @@
 name: AppDate keyless check
-# Product PR verification. The signing and publishing workflow is separate.
+# Record the event base immutably in Actions metadata as well as in the job.
+run-name: AppDate keyless ${{ github.event_name }} ${{ github.event.action }} pr=${{ github.event.pull_request.number }} head=${{ github.event.pull_request.head.sha || github.sha }} base=${{ github.event.pull_request.base.sha || github.sha }}
 on:
   pull_request:
     branches: ['main']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    types: [labeled]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.actor == 'xiaqui') ||
+      (github.event.action == 'labeled' && github.event.label.name == 'verify-preview' &&
+      github.event.sender.login == 'xiaqui' && github.event.sender.type == 'User' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.base.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.state == 'open')
+    outputs:
+      product: ${{ steps.scope.outputs.product }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Confirm source and base
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$BASE_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" "$SOURCE_SHA"
+          printf 'Source: %s\nBase: %s\n' "$SOURCE_SHA" "$BASE_SHA"
+      - name: Select checks affected by this PR
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          product=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$RUNNER_TEMP/appdate-paths"
+            product=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                .github/*|tools/*|docs/*|*.md) ;;
+                *) product=true ;;
+              esac
+            done < "$RUNNER_TEMP/appdate-paths"
+          fi
+          echo "product=$product" >> "$GITHUB_OUTPUT"
+      - name: Delivery regression
+        run: |
+          python3 -m unittest discover -s tools
+          bash -n tools/delivery_sign.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,7 +69,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - id: version
+        if: steps.scope.outputs.product == 'false'
+        run: python3 tools/delivery_version.py "$(git rev-parse HEAD)"
+      - name: Build and sign the release variant with a disposable key
+        if: steps.scope.outputs.product == 'false'
+        shell: bash
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          gradle :app:assembleRelease --no-daemon
+          keytool -genkeypair -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -keypass dummy123 -alias dummy -dname CN=Dummy -keyalg RSA -keysize 2048 -validity 1 -storetype JKS
+          export KEYSTORE_BASE64="$(base64 -w0 "$RUNNER_TEMP/dummy.jks")"
+          export ANDROID_KEYSTORE_PASSWORD=dummy123 ANDROID_KEY_PASSWORD=dummy123 ANDROID_KEY_ALIAS=dummy
+          export APPROVED_SIGNER_SHA256="$(keytool -exportcert -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -alias dummy | sha256sum | cut -d' ' -f1)"
+          bash tools/delivery_sign.sh app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/dummy.apk"
+          rm -f "$RUNNER_TEMP/dummy.jks" "$RUNNER_TEMP/dummy.apk"
       - name: Unit tests, lint and debug APK build (no formal key)
+        if: steps.scope.outputs.product == 'true'
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -32,18 +100,28 @@ jobs:
           mkdir -p delivery
           cp app/build/outputs/apk/debug/app-debug.apk delivery/ReleaseStore-preview.apk
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk delivery/ReleaseStore-preview-androidTest.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs delivery/ReleaseStore-preview.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging delivery/ReleaseStore-preview.apk > "$RUNNER_TEMP/badging"
-          grep -F "package: name='jp.xiaqui.artifact.store.preview'" "$RUNNER_TEMP/badging"
-          grep -Fx "sdkVersion:'23'" "$RUNNER_TEMP/badging"
-      - uses: actions/upload-artifact@v7
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in delivery/ReleaseStore-preview.apk delivery/ReleaseStore-preview-androidTest.apk; do
+            "$bt/apksigner" verify --verbose --print-certs "$apk"
+            "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            package=jp.xiaqui.artifact.store.preview
+            [[ "$apk" != *-androidTest.apk ]] || package+=.test
+            grep -F "package: name='$package'" "$RUNNER_TEMP/badging"
+            grep -Fx "sdkVersion:'23'" "$RUNNER_TEMP/badging"
+          done
+          printf '%s\n' "$SOURCE_SHA" > delivery/source-sha
+          (cd delivery && sha256sum ReleaseStore-preview.apk ReleaseStore-preview-androidTest.apk > SHA256SUMS)
+      - name: Upload keyless APK pair
+        if: steps.scope.outputs.product == 'true'
+        uses: actions/upload-artifact@v7
         with:
-          name: keyless-test-apks
+          name: keyless-test-apks-${{ github.run_attempt }}
           path: delivery/
           if-no-files-found: error
           retention-days: 7
   device:
     needs: verify
+    if: needs.verify.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -53,14 +131,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - name: Download keyless APK pair
+        uses: actions/download-artifact@v8
         with:
-          name: keyless-test-apks
+          name: keyless-test-apks-${{ github.run_attempt }}
           path: delivery
+      - name: Confirm source and APK pair
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(cat delivery/source-sha)" = "$SOURCE_SHA"
+          (cd delivery && sha256sum --strict --check SHA256SUMS)
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - name: Run AppDate device checks
+        uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64

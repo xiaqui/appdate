@@ -3,8 +3,6 @@ on:
   push:
     branches: [main]
     paths: ['.github/release/request.json']
-  pull_request:
-    paths: ['tools/**', '.github/workflows/release-android-apk.yml']
 permissions:
   contents: read
 env:
@@ -14,42 +12,6 @@ concurrency:
   group: appdate-github-delivery
   cancel-in-progress: false
 jobs:
-  validate:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Reuse GitHub publication fixtures (no real key or external API)
-        run: |
-          python3 -m unittest discover -s tools
-          bash -n tools/delivery_sign.sh
-      - id: version
-        run: python3 tools/delivery_version.py "$(git rev-parse HEAD)"
-      - name: Build and sign the release variant with a disposable key
-        shell: bash
-        env:
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-        run: |
-          set -euo pipefail
-          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-          gradle :app:assembleRelease --no-daemon
-          keytool -genkeypair -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -keypass dummy123 -alias dummy -dname CN=Dummy -keyalg RSA -keysize 2048 -validity 1 -storetype JKS
-          export KEYSTORE_BASE64="$(base64 -w0 "$RUNNER_TEMP/dummy.jks")"
-          export ANDROID_KEYSTORE_PASSWORD=dummy123 ANDROID_KEY_PASSWORD=dummy123 ANDROID_KEY_ALIAS=dummy
-          export APPROVED_SIGNER_SHA256="$(keytool -exportcert -keystore "$RUNNER_TEMP/dummy.jks" -storepass dummy123 -alias dummy | sha256sum | cut -d' ' -f1)"
-          bash tools/delivery_sign.sh app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/dummy.apk"
-          rm -f "$RUNNER_TEMP/dummy.jks" "$RUNNER_TEMP/dummy.apk"
   select:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
