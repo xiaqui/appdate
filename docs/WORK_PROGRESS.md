@@ -195,3 +195,16 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 初回製品CI run 48987411875: verify成功、全4OSで69件中同一のRefreshUiTest 1件のみ失敗（childCancels=0、期待1）。配送run 48987892942はselectで停止し、署名・公開なし。
 - 試験修正 `c450af451f038ab39cb8d237d8f4f09bd7b215eb`: ScrollViewの子ViewにminimumHeightを与え、非空のhit areaとDOWN到達を確認し、密度に合わせたスワイプ距離を使用。製品コード・期待結果は不変。原因仮説は再試験で確認する。
 - 修正commitに倫が付けたskip指示により、再付与したverify-previewのlabeledイベント（2026-12-12T15:04:41Z）後も新規CIが生成されなかった。GitHubのpull_requestイベントはHEADのskip指示の対象。本記録commitにはskip指示を付けない。新headを審査・承認し、既存ラベルを再付与して新規runを起動する。workflow変更・旧run再実行・合格条件緩和は行わない。
+
+## 2026-12-13 自動配送の完了通知修正：発注準備
+
+- 親相談 appdate.rin、基点main `ae58a4a2ea41b978846342eddbaabaa73b5ff3ce`、branch `work/delivery-notify-url`。現行TASK.mdの唯一の実行対象（通知のみの基盤PR）を参照。
+- 倫の発注準備のみ。実装・試験・独立レビューは未着手。発注ID・開始head・TASK版は論君が実際の起動時に記録する。第二段の起動時・定期確認の重複排除は基盤merge後まで実装しない。
+
+### PR #28 AppDate Auto Dev完了
+
+- 元発注コメントID `7659568522`、開始head `d3ac5737e8faeb81439daee427a64692fe4e1abb`、基点main・TASK版 `ae58a4a2ea41b978846342eddbaabaa73b5ff3ce`。対象PRのコメント・branch・本記録に同一発注の開始・完了がないことを確認して着手した。
+- `.github/workflows/release-android-apk.yml` のdeliver jobから、欠落し得る `release_url` job出力とnotifyへの受け渡しを削除した。`tools/auto_delivery.py notify` は、公開照合まで成功したdeliverだけを成功扱いする既存workflow条件を維持し、信頼済み `GITHUB_REPOSITORY` と選定済み `version_name` から正規Release URLを構成する。公開照合、署名、build、選定、予約、対象PR/head/CI/approval照合、重複防止、手動復旧経路は変更していない。実装・試験対象headは `edd0642478193cda32da37f9086ab6a2e2fbdf11`。本完了記録を含む最終headはPR #28の完了通知に記載する。
+- `python3 -m unittest discover -s tools` は追加fixtureを含む36件成功。URL出力なしの成功通知、正規URL、一度だけの通知、失敗時の準備完了非表示、既存の予約なし・対象不一致・重複、および手動復旧通知を確認した。`py_compile`、workflow YAML parseと通知配線の静的assert、CLI引数確認、`git diff --check` も成功。actionlintは実行環境になく未実施。
+- 独立レビューでも同じ36件・Python構文・workflow YAML配線・差分検査を再実行し、未解決P0・P1・P2なし。deliver失敗・skipはfailure通知となること、自動経路の認可・予約・重複防止、手動復旧通知、外部URLを信用しない構成、公開・署名・配送処理が不変であることを確認した。レビュー指摘による追加修正はない。
+- 本番通知成功は次の製品PRの正式配送まで未実証。実PRへの試験コメント、自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。0.9.14の既存Release/APK/tag、製品コード・版、RELEASE.md、request.json、第二段の起動時・定期確認の重複排除には触れていない。Draft PR #28を倫へ返す。

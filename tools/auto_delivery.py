@@ -386,7 +386,6 @@ def notify(api, args, manual=False):
         context += f"\nCI run: {args.run}"
     if args.status == "success":
         url = f"https://github.com/{api.repo}/releases/tag/v{args.name}"
-        require(args.url == url, "Verified Release URL does not match this delivery")
         message = f"AppDateの実機検収準備完了\n\n{context}\nRelease: {url}"
     else:
         message = f"AppDateの自動配送は完了していません。配送runで停止箇所を確認してください。\n\n{context}"
@@ -410,7 +409,6 @@ def main():
         item.add_argument("--run", type=int, required=item is auto, default=0)
         item.add_argument("--approval", type=int, required=item is auto, default=0)
     notice.add_argument("--status", choices=("success", "failure"), required=True)
-    notice.add_argument("--url", default="")
     args = parser.parse_args()
     try:
         api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["AUTO_DELIVERY_TOKEN"],

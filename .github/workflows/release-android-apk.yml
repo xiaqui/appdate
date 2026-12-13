@@ -96,8 +96,6 @@ jobs:
       actions: read
       contents: write
       pull-requests: read
-    outputs:
-      release_url: ${{ steps.publish.outputs.release_url }}
     env:
       DELIVERY_PR: ${{ needs.select.outputs.pr }}
       VERIFICATION_RUN: ${{ needs.select.outputs.verification_run }}
@@ -195,8 +193,7 @@ jobs:
           VERSION_NAME: ${{ needs.select.outputs.version_name }}
           VERIFICATION_RUN: ${{ needs.select.outputs.verification_run || '0' }}
           APPROVAL_ID: ${{ needs.select.outputs.approval || '0' }}
-          RELEASE_URL: ${{ needs.deliver.outputs.release_url }}
         run: |
           python3 tools/auto_delivery.py notify --pr "$DELIVERY_PR" --head "$SOURCE_SHA" \
             --code "$VERSION_CODE" --name "$VERSION_NAME" --run "$VERIFICATION_RUN" \
-            --approval "$APPROVAL_ID" --status "$DELIVERY_STATUS" --url "$RELEASE_URL"
+            --approval "$APPROVAL_ID" --status "$DELIVERY_STATUS"
