@@ -59,9 +59,12 @@ internal class PeriodicJobOwnership {
     }
 }
 
+/** Stable across Binder copies of JobParameters; generation comes from persisted JobInfo extras. */
+internal data class ScheduledJobRunKey(val jobId: Int, val generation: Long)
+
 /** Keeps overlapping JobService executions separate even when they share a scheduler job ID. */
 internal class JobRunRegistry<K : Any, V> {
-    private val runs = java.util.IdentityHashMap<K,V>()
+    private val runs = mutableMapOf<K,V>()
 
     fun put(key: K, value: V) { runs[key] = value }
     fun remove(key: K): V? = runs.remove(key)

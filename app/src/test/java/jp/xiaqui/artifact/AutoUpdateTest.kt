@@ -214,16 +214,16 @@ class AutoUpdateTest {
     }
 
     @Test fun stoppingAnOldSameIdRunCannotRemoveTheNewRun() {
-        data class Params(val jobId: Int)
-        val registry=JobRunRegistry<Params,String>()
-        val oldParams=Params(42042)
-        val newParams=Params(42042)
+        val registry=JobRunRegistry<ScheduledJobRunKey,String>()
+        val oldStart=ScheduledJobRunKey(42042,1)
+        val newStart=ScheduledJobRunKey(42042,2)
 
-        registry.put(oldParams,"old")
-        registry.put(newParams,"new")
+        registry.put(oldStart,"old")
+        registry.put(newStart,"new")
 
-        assertEquals("old",registry.remove(oldParams))
-        assertEquals("new",registry.remove(newParams))
+        // onStopJob receives a fresh Binder copy, but its persisted generation is stable.
+        assertEquals("old",registry.remove(ScheduledJobRunKey(42042,1)))
+        assertEquals("new",registry.remove(ScheduledJobRunKey(42042,2)))
     }
 
     @Test fun oldManualFinishCannotClearANewerPendingOperation() {

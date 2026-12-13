@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.Executors
@@ -17,6 +18,8 @@ private const val LAST_CHECK_FINISHED="last-actual-check-finished-v1"
 private const val INITIAL_ANCHOR="periodic-initial-anchor-v1"
 private const val RUNNING_CHECK_PROCESS="actual-check-running-process-v1"
 private const val PERIODIC_RETRY_AFTER="periodic-retry-after-v1"
+private const val JOB_GENERATION="job-generation-v1"
+private const val JOB_GENERATION_EXTRA="job-generation"
 
 internal class AutoSettings(context: Context) {
     val prefs=context.getSharedPreferences("automatic-updates-v1",Context.MODE_PRIVATE)
@@ -246,7 +249,14 @@ internal object AutoUpdates {
         return result
     }
 
-    fun schedule(context: Context) {
+    private fun nextJobGeneration(settings: AutoSettings, now: Long = System.currentTimeMillis()): Long {
+        val previous=settings.prefs.getLong(JOB_GENERATION,0L)
+        val generation=maxOf(now,previous+1L)
+        settings.prefs.edit().putLong(JOB_GENERATION,generation).commit()
+        return generation
+    }
+
+    @Synchronized fun schedule(context: Context) {
         val app=context.applicationContext
         val manager=app.getSystemService(JobScheduler::class.java)
         val settings=AutoSettings(app)
@@ -258,7 +268,9 @@ internal object AutoUpdates {
         if (retry.after > 0L && retry.after != rawRetry)
             settings.prefs.edit().putLong(PERIODIC_RETRY_AFTER,retry.after).commit()
         val delay=maxOf(plan(settings,now).delay,retry.delay)
+        val extras=PersistableBundle().apply { putLong(JOB_GENERATION_EXTRA,nextJobGeneration(settings,now)) }
         manager.schedule(JobInfo.Builder(JOB,ComponentName(context,UpdateJobService::class.java))
+            .setExtras(extras)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(delay).setPersisted(true)
             .setBackoffCriteria(30*60*1000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
     }
@@ -293,9 +305,13 @@ internal object AutoUpdates {
     fun reconcileAsync(context: Context) { val app=context.applicationContext; executor.submit { runCatching { reconcile(app) } } }
     fun submitReconcile(context: Context, done: () -> Unit): Future<*> =
         executor.submit { try { reconcile(context.applicationContext) } finally { done() } }
-    fun scheduleReconcile(context: Context) {
+    @Synchronized fun scheduleReconcile(context: Context) {
+        val extras=PersistableBundle().apply {
+            putLong(JOB_GENERATION_EXTRA,nextJobGeneration(AutoSettings(context)))
+        }
         context.getSystemService(JobScheduler::class.java).schedule(
-            JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java)).setOverrideDeadline(0).build())
+            JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java))
+                .setExtras(extras).setOverrideDeadline(0).build())
     }
     fun beginPeriodicJob() = periodicJobs.acquire()
     fun submit(context: Context, finished: () -> Unit): Future<*> {
@@ -597,12 +613,15 @@ internal object AutoUpdates {
 
 class UpdateJobService : JobService() {
     private class JobRun(val periodicOwner: Long?) { var task: Future<*>? = null }
-    private val runs=JobRunRegistry<JobParameters,JobRun>()
+    private val runs=JobRunRegistry<ScheduledJobRunKey,JobRun>()
+    private fun key(params: JobParameters) =
+        ScheduledJobRunKey(params.jobId,params.extras.getLong(JOB_GENERATION_EXTRA,0L))
     override fun onStartJob(params: JobParameters): Boolean {
+        val key=key(params)
         val periodicOwner=if(params.jobId==42042) AutoUpdates.beginPeriodicJob() else null
-        val run=JobRun(periodicOwner); runs.put(params,run)
+        val run=JobRun(periodicOwner); runs.put(key,run)
         val done: () -> Unit = { android.os.Handler(mainLooper).post {
-            if(runs.remove(params,run)) {
+            if(runs.remove(key,run)) {
                 jobFinished(params,false)
                 run.periodicOwner?.let { AutoUpdates.periodicJobFinished(this,it) }
             }
@@ -610,7 +629,7 @@ class UpdateJobService : JobService() {
         try {
             run.task=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
         } catch (failure: RuntimeException) {
-            runs.remove(params,run)
+            runs.remove(key,run)
             run.periodicOwner?.let { owner ->
                 android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
             }
@@ -619,7 +638,7 @@ class UpdateJobService : JobService() {
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
-        val run=runs.remove(params) ?: return false
+        val run=runs.remove(key(params)) ?: return false
         run.task?.cancel(true)
         run.periodicOwner?.let { owner ->
             android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
