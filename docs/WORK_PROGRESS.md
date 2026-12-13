@@ -208,3 +208,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - `python3 -m unittest discover -s tools` は追加fixtureを含む36件成功。URL出力なしの成功通知、正規URL、一度だけの通知、失敗時の準備完了非表示、既存の予約なし・対象不一致・重複、および手動復旧通知を確認した。`py_compile`、workflow YAML parseと通知配線の静的assert、CLI引数確認、`git diff --check` も成功。actionlintは実行環境になく未実施。
 - 独立レビューでも同じ36件・Python構文・workflow YAML配線・差分検査を再実行し、未解決P0・P1・P2なし。deliver失敗・skipはfailure通知となること、自動経路の認可・予約・重複防止、手動復旧通知、外部URLを信用しない構成、公開・署名・配送処理が不変であることを確認した。レビュー指摘による追加修正はない。
 - 本番通知成功は次の製品PRの正式配送まで未実証。実PRへの試験コメント、自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。0.9.14の既存Release/APK/tag、製品コード・版、RELEASE.md、request.json、第二段の起動時・定期確認の重複排除には触れていない。Draft PR #28を倫へ返す。
+
+## 2026-12-13 AppDate 0.9.15/code32 起動時・定期確認の重複排除：発注準備
+
+- 親相談 appdate.rin、基点main `63ce56427640400e06729da6a820fb64fdf5a3c7`、branch `work/coalesce-auto-checks`。現行TASK.mdの唯一の実行対象に従う。基盤PR #28の通知修正はmerge済み。
+- 異なる自動確認トリガーの近接・実行中の重複のみ、正常完了と同等性の条件を満たせば集約する。完了後30秒以内を近接条件とする。独立した次の起動・復帰、手動操作、失敗/保留/中断、必要な再確認は維持する。
+- 倫の発注準備のみ。実装・試験・独立レビューは未着手。発注ID・開始head・TASK版は論君が実際の起動時に記録する。本番の配送完了通知は倫の意図審査・全必須CI合格後の通常配送で実証する。
