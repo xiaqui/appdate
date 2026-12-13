@@ -3,6 +3,7 @@ package jp.xiaqui.artifact
 import android.app.job.JobScheduler
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -392,6 +393,67 @@ class AutoUpdateFlowTest {
             conflict.delete()
         } finally {
             created.filter(File::exists).forEach(shelf::delete)
+            val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
+        }
+    }
+    @Test fun newPackageAtGlobalLimitUsesSafeOldGenerationAndKeepsInstallSafety() {
+        val oldPackage="jp.xiaqui.fixture.retention.old"
+        val incomingPackage="jp.xiaqui.fixture.retention.new"
+        val oldSigner="OLD-FIXTURE-SIGNER"
+        val incomingSigner="NEW-FIXTURE-SIGNER"
+        val described=mutableMapOf<String,ApkInfo>()
+        var absenceKnown=true
+        var incomingLocal: ApkInfo?=null
+        val shelf=SavedShelf(context,
+            apkDescribe={ file -> described[file.name] ?: Installation.describe(context,file) },
+            installedLookup={ pkg -> if(pkg==incomingPackage) incomingLocal else null },
+            absenceKnownLookup={ absenceKnown })
+        val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
+        val created=mutableListOf<File>()
+        fun retain(index: Int, pkg: String, code: Long, signer: String, savedAt: Long) {
+            val file=File(shelf.dir,"new-package-limit-$index.apk")
+            file.writeBytes(ByteArray(32) { (index+1).toByte() })
+            created+=file
+            val info=ApkInfo(pkg,"Retention fixture","$code",code,signer,ApkSdk(23,35))
+            described[file.name]=info
+            val binding=ReleaseBinding("github|retention/new-package-limit",index.toLong()+1,
+                index.toLong()+1,file.name,null,sha256File(file))
+            val record=JSONObject().put("source","GitHub Release")
+                .put("repo","retention/new-package-limit").put("tag","v$code")
+                .put("asset","fixture:$index").put("name",file.name)
+                .put("package",pkg).put("versionCode",code).put("versionName","$code")
+                .put("label",info.label).put("automatic",false).put("pending",false)
+                .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target)
+                .put("maxSdk",info.sdk.max).put("sha256",sha256File(file))
+                .put("signer",signer).put("savedAt",savedAt)
+                .put("bindings",JSONArray().put(binding.json()))
+            assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
+        }
+        try {
+            shelf.dir.mkdirs()
+            retain(0,oldPackage,1,oldSigner,1)
+            retain(1,oldPackage,2,oldSigner,2)
+            repeat(22) { index ->
+                retain(index+2,"jp.xiaqui.fixture.retention.keep.$index",1,
+                    "KEEP-FIXTURE-SIGNER-$index",index.toLong()+3)
+            }
+            val incoming=IncomingUpdate(incomingPackage,1,incomingSigner,true)
+            assertEquals(listOf(created.first().name),shelf.cleanupPlan(incomingPackage,32,incoming))
+            assertTrue("Planning must not remove files",created.all(File::isFile))
+
+            absenceKnown=false
+            assertThrows(UpdateDeferred::class.java) {
+                shelf.cleanupPlan(incomingPackage,32,incoming)
+            }
+
+            absenceKnown=true
+            incomingLocal=ApkInfo(incomingPackage,"Other signer","1",1,"OTHER-SIGNER",ApkSdk(23,35))
+            assertThrows(UpdateDeferred::class.java) {
+                shelf.cleanupPlan(incomingPackage,32,incoming)
+            }
+            assertTrue(created.all(File::isFile))
+        } finally {
+            created.forEach(File::delete)
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }

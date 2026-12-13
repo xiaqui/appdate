@@ -221,7 +221,7 @@ internal class SavedShelf(private val context: Context,
                 }) throw UpdateDeferred("同じversionCode・署名の別APKを安全に識別できないため、保存を保留しました。")
             return@synchronized emptyList()
         }
-        val local = sizes.map { it.pkg }.distinct().associateWith {
+        val local = (sizes.map { it.pkg } + incoming.pkg).distinct().associateWith {
             runCatching { installedLookup(it) }
         }
         val absenceKnown = absenceKnownLookup()
