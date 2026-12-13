@@ -224,3 +224,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 独立レビューの初回で、手動操作後も古い成功結果を再利用できるP1と、同分類Wi-Fi切替のP2候補を検出した。上記の手動受付無効化とactive network識別を追加して再試験し、再レビュー最終判定は未解決P0・P1・P2なし。実装・修正対象headは `9ad0116ff1453cb030017aed792920433140582b`。本完了記録を含む最終headはPR #29の完了通知に記載する。
 - 正式なGradle unit/lint/build、API23/24/29/34 instrumentation、実JobService取消、実端末のWi-Fi切替、実登録多数時の所要時間、実Release取得回数、0.9.14からの上書きとデータ保持は未確認で、倫の意図審査後の重いCI・社長実機検収へ引き継ぐ。actionlintは利用環境になく未実施で、workflow差分はない。
 - 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。基盤PR #28の本番通知成功も未実証。Draft/openのPR #29を倫へ返す。
+
+### PR #29 倫の差戻し対応完了
+
+- 再発注コメントID `7665739077`、倫の指摘コメントID `7665737168`、開始head `a7e789c0be773e8e51af6d75d56495eec8baacb6`、基点main・TASK版 `63ce56427640400e06729da6a820fb64fdf5a3c7`。同じ再発注IDの開始・完了記録がないことを確認し、P1/P2の2件だけを修正した。
+- 手動一括/個別確認、一括/個別取得、取り込み、保存APK削除は、受付から成功・失敗・取消を含む完了まで一意のoperation IDで保持する。手動operationの開始/終了で世代とepochを進め、既存coverageを破棄する。自動確認中に手動operationが受付・実行・完了しても、active operationまたはepoch不一致により、その自動確認からcoverageを再生成しない。Activity破棄・未開始取消は受付を閉じ、実行開始後はworkerの `finally` まで保持する。終了は冪等。
+- STARTUP/復帰とJobServiceの受付から `automaticCheckIdentity` を除き、受付時は単調時刻・trigger・同期連番だけを記録する。カタログ、暗号化済み認証レコード、PackageManager、通信状態を含む同等性照合は単一worker上の実行直前・終了時だけに移した。受付時刻による実行中/30秒境界、両トリガー順、同種要求、失敗・保留・中断、JobServiceの終了/取消、起動時reconcileは維持した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 25件成功。手動受付後に待機中自動確認が完了してもcoverageが復活しない順序、自動確認中に完了した手動operation、軽量な要求受付データ、既存の両順序・40秒処理・30秒境界・一回消費・失敗/再生成を確認した。配送Python回帰36件、`py_compile`、`git diff --check` も成功。
+- 別担当の独立再レビューは未解決P0・P1・P2なし。手動operationの重複・取消、generation読取とfinishの競合、受付メインスレッドからの重い照合撤去、skip時のJobService終了、reconcile、Android 6境界を確認した。修正実装headは `e1a6156fb3db12c4f6e78d5557b4a0f04d40478e`。本記録を含む最終headはPR #29の完了通知に記載する。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消タイミング・Wi-Fi切替、多数登録時性能、実Release取得回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。
