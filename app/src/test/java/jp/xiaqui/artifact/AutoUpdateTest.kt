@@ -172,86 +172,102 @@ class AutoUpdateTest {
             AutoTrigger.STARTUP to AutoTrigger.PERIODIC,
             AutoTrigger.PERIODIC to AutoTrigger.STARTUP)) {
             val checks=AutoCheckCoalescer()
-            val initial=checks.request(first,"same",0)
-            val following=checks.request(second,"same",1)
+            val initial=checks.request(first,0)
+            val following=checks.request(second,1)
             val run=requireNotNull(checks.begin(initial,"same"))
             checks.finish(run,"same",40_000)
             assertNull(checks.begin(following,"same"))
         }
     }
+    @Test fun automaticRequestReceiptIsLightweightAndKeepsOnlyOrderingData() {
+        val checks=AutoCheckCoalescer()
+        val request=checks.request(AutoTrigger.STARTUP,123)
+        assertEquals(AutoTrigger.STARTUP,request.trigger)
+        assertEquals(123L,request.requestedAt)
+        assertEquals(1L,request.id)
+    }
     @Test fun oppositeAutomaticRequestUsesItsReceiptTimeNotExecutorDelay() {
         val checks=AutoCheckCoalescer()
-        val first=checks.request(AutoTrigger.STARTUP,"same",0)
+        val first=checks.request(AutoTrigger.STARTUP,0)
         val run=requireNotNull(checks.begin(first,"same"))
         checks.finish(run,"same",10_000)
-        val within=checks.request(AutoTrigger.PERIODIC,"same",40_000)
+        val within=checks.request(AutoTrigger.PERIODIC,40_000)
         assertNull(checks.begin(within,"same"))
 
         val boundary=AutoCheckCoalescer()
         val boundaryRun=requireNotNull(boundary.begin(
-            boundary.request(AutoTrigger.PERIODIC,"same",0),"same"))
+            boundary.request(AutoTrigger.PERIODIC,0),"same"))
         boundary.finish(boundaryRun,"same",100)
-        val atThirty=boundary.request(AutoTrigger.STARTUP,"same",30_100)
+        val atThirty=boundary.request(AutoTrigger.STARTUP,30_100)
         assertNull(boundary.begin(atThirty,"same"))
     }
     @Test fun automaticCoverageIsNotReusedOrAppliedToIndependentRequests() {
         fun completed(): AutoCheckCoalescer {
             val checks=AutoCheckCoalescer()
-            val run=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+            val run=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
             checks.finish(run,"same",100)
             return checks
         }
         val expired=completed()
-        assertNotNull(expired.begin(expired.request(AutoTrigger.PERIODIC,"same",30_101),"same"))
+        assertNotNull(expired.begin(expired.request(AutoTrigger.PERIODIC,30_101),"same"))
 
         val sameTrigger=completed()
-        assertNotNull(sameTrigger.begin(sameTrigger.request(AutoTrigger.STARTUP,"same",101),"same"))
+        assertNotNull(sameTrigger.begin(sameTrigger.request(AutoTrigger.STARTUP,101),"same"))
 
         val changed=completed()
-        assertNotNull(changed.begin(changed.request(AutoTrigger.PERIODIC,"changed",101),"changed"))
+        assertNotNull(changed.begin(changed.request(AutoTrigger.PERIODIC,101),"changed"))
 
         val once=completed()
-        assertNull(once.begin(once.request(AutoTrigger.PERIODIC,"same",101),"same"))
-        assertNotNull(once.begin(once.request(AutoTrigger.PERIODIC,"same",102),"same"))
+        assertNull(once.begin(once.request(AutoTrigger.PERIODIC,101),"same"))
+        assertNotNull(once.begin(once.request(AutoTrigger.PERIODIC,102),"same"))
     }
     @Test fun failedInterruptedOrRecreatedProcessNeverSuppressesTheNextCheck() {
         for (failedIdentity in listOf<String?>(null,"changed")) {
             val checks=AutoCheckCoalescer()
-            val first=checks.request(AutoTrigger.PERIODIC,"same",0)
-            val next=checks.request(AutoTrigger.STARTUP,"same",1)
+            val first=checks.request(AutoTrigger.PERIODIC,0)
+            val next=checks.request(AutoTrigger.STARTUP,1)
             val run=requireNotNull(checks.begin(first,"same"))
             checks.finish(run,failedIdentity,40_000)
             assertNotNull(checks.begin(next,"same"))
         }
         val prior=AutoCheckCoalescer()
-        val run=requireNotNull(prior.begin(prior.request(AutoTrigger.STARTUP,"same",0),"same"))
+        val run=requireNotNull(prior.begin(prior.request(AutoTrigger.STARTUP,0),"same"))
         prior.finish(run,"same",100)
         val recreated=AutoCheckCoalescer()
-        assertNotNull(recreated.begin(recreated.request(AutoTrigger.PERIODIC,"same",101),"same"))
+        assertNotNull(recreated.begin(recreated.request(AutoTrigger.PERIODIC,101),"same"))
     }
     @Test fun newerFailedRunClearsOlderSuccessfulCoverage() {
         val checks=AutoCheckCoalescer()
-        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
         checks.finish(first,"same",100)
 
-        val newer=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",101),"same"))
+        val newer=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,101),"same"))
         checks.finish(newer,null,200)
 
-        val opposite=checks.request(AutoTrigger.PERIODIC,"same",201)
+        val opposite=checks.request(AutoTrigger.PERIODIC,201)
         assertNotNull(checks.begin(opposite,"same"))
     }
-    @Test fun manualOperationInvalidatesSuccessfulCoverage() {
+    @Test fun pendingManualOperationPreventsAutomaticCoverageFromReappearing() {
         val checks=AutoCheckCoalescer()
-        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+        val automatic=checks.request(AutoTrigger.STARTUP,0)
+        val manual=checks.beginManualOperation()
+        val first=requireNotNull(checks.begin(automatic,"same"))
         checks.finish(first,"same",100)
-        checks.invalidate()
+        checks.finishManualOperation(manual)
 
-        val opposite=checks.request(AutoTrigger.PERIODIC,"same",101)
+        val opposite=checks.request(AutoTrigger.PERIODIC,101)
         assertNotNull(checks.begin(opposite,"same"))
+
+        val during=AutoCheckCoalescer()
+        val running=requireNotNull(during.begin(during.request(AutoTrigger.PERIODIC,0),"same"))
+        val intervening=during.beginManualOperation()
+        during.finishManualOperation(intervening)
+        during.finish(running,"same",100)
+        assertNotNull(during.begin(during.request(AutoTrigger.STARTUP,101),"same"))
     }
     @Test fun startupPayloadCoalescingPreservesOneNewRequestDuringWork() {
         val pending=CoalescedAutoRequests()
-        fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,"same",id)
+        fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,id)
         assertTrue(pending.request(request(1)))
         assertFalse(pending.request(request(2)))
         assertEquals(2L,pending.next()?.id)

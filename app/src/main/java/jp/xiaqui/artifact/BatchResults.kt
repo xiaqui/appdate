@@ -30,14 +30,14 @@ internal class CoalescedRequests {
 internal data class AutoCheckRequest(
     val id: Long,
     val trigger: AutoTrigger,
-    val identity: String,
     val requestedAt: Long
 )
 
 internal data class AutoCheckRun(
     val requestId: Long,
     val trigger: AutoTrigger,
-    val identity: String
+    val identity: String,
+    val manualEpoch: Long
 )
 
 /** Process-local gate for one opposite automatic trigger covered by a successful check. */
@@ -51,10 +51,13 @@ internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
 
     private var serial = 0L
     private var success: Success? = null
+    private var manualSerial = 0L
+    private var manualEpoch = 0L
+    private val manualOperations = mutableSetOf<Long>()
 
-    @Synchronized fun request(trigger: AutoTrigger, identity: String, now: Long): AutoCheckRequest {
+    @Synchronized fun request(trigger: AutoTrigger, now: Long): AutoCheckRequest {
         require(trigger != AutoTrigger.MANUAL)
-        return AutoCheckRequest(++serial, trigger, identity, now)
+        return AutoCheckRequest(++serial, trigger, now)
     }
 
     @Synchronized fun begin(request: AutoCheckRequest, identity: String): AutoCheckRun? {
@@ -63,20 +66,35 @@ internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
             request.requestedAt <= prior.completedAt
         val nearby = prior != null && request.requestedAt >= prior.completedAt &&
             request.requestedAt - prior.completedAt <= nearbyMillis
-        if (prior != null && request.trigger != prior.trigger && request.identity == prior.identity &&
-            identity == prior.identity && (queuedOrRunning || nearby)) {
+        if (prior != null && request.trigger != prior.trigger && identity == prior.identity &&
+            (queuedOrRunning || nearby)) {
             success = null // One completed check can satisfy only one opposite request.
             return null
         }
         success = null // A newer independent automatic run supersedes older coverage.
-        return AutoCheckRun(request.id, request.trigger, identity)
+        return AutoCheckRun(request.id, request.trigger, identity, manualEpoch)
     }
 
     @Synchronized fun finish(run: AutoCheckRun, successfulIdentity: String?, now: Long) {
-        success = successfulIdentity?.let { Success(run.requestId, run.trigger, it, now) }
+        success = successfulIdentity?.takeIf {
+            manualOperations.isEmpty() && run.manualEpoch == manualEpoch
+        }?.let { Success(run.requestId, run.trigger, it, now) }
     }
 
-    @Synchronized fun invalidate() { success = null }
+    @Synchronized fun beginManualOperation(): Long {
+        manualEpoch++
+        success = null
+        val id=++manualSerial
+        manualOperations.add(id)
+        return id
+    }
+
+    @Synchronized fun finishManualOperation(id: Long) {
+        if (manualOperations.remove(id)) {
+            manualEpoch++
+            success = null
+        }
+    }
 }
 
 internal class CoalescedAutoRequests {

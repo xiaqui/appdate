@@ -12,6 +12,7 @@ import android.view.WindowManager
 import android.widget.*
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun protectSensitiveDialog(dialog: AlertDialog) {
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -137,6 +138,8 @@ class StoreActivity : Activity() {
         if (key == "phase" || key == "checked" || key == "summary") requestRedraw()
     }
     private var busy = false
+    @Volatile private var manualCoverage: AutoUpdates.ManualCoverage? = null
+    @Volatile private var manualCoverageStarted: AtomicBoolean? = null
     private var operationStage: TextView? = null
     private var settings = false
     private var shelf = false
@@ -187,7 +190,13 @@ class StoreActivity : Activity() {
         appForeground.stopped(isChangingConfigurations)
         super.onStop()
     }
-    override fun onDestroy() { executor.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() {
+        executor.shutdownNow()
+        if (manualCoverageStarted?.get() != true) manualCoverage?.finish()
+        manualCoverage=null
+        manualCoverageStarted=null
+        super.onDestroy()
+    }
 
     private fun page(heading: String) {
         manualSummaryView = null
@@ -240,6 +249,35 @@ class StoreActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun finishManualCoverage(coverage: AutoUpdates.ManualCoverage) {
+        coverage.finish()
+        if (manualCoverage === coverage) {
+            manualCoverage=null
+            manualCoverageStarted=null
+        }
+    }
+
+    private fun <T> manualWork(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
+        done: (T) -> Unit = { render() }) {
+        if (busy) return
+        val coverage=AutoUpdates.manualOperation()
+        val started=AtomicBoolean(false)
+        manualCoverage=coverage
+        manualCoverageStarted=started
+        try {
+            work(title, {
+                started.set(true)
+                try {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    run()
+                } finally { finishManualCoverage(coverage) }
+            }, failed, done)
+        } catch (failure: RuntimeException) {
+            finishManualCoverage(coverage)
+            throw failure
         }
     }
 
@@ -761,8 +799,7 @@ class StoreActivity : Activity() {
     }
 
     private fun refresh(rows: List<Registration>) {
-        AutoUpdates.manualStateChanged()
-        work("更新を確認中…", {
+        manualWork("更新を確認中…", {
             synchronized(updateCheckLock) {
                 for (r in rows) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -780,12 +817,13 @@ class StoreActivity : Activity() {
             else "新しい自動配送を使う配布元に設定します。SHA256SUMSのない旧Releaseは保存したままインストールを保留します。"
             AlertDialog.Builder(this).setMessage(message).setNegativeButton("戻る", null)
                 .setPositiveButton(if (required) "旧方式に対応" else "照合を必須にする") { _, _ ->
-                    AutoUpdates.manualStateChanged()
+                    val coverage=AutoUpdates.manualOperation()
                     try {
                         service.integrity.setRequired(source, !required)
                         AutoUpdates.reconcileAsync(this)
                         renderPreservingScroll()
                     } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                    finally { coverage.finish() }
                 }.show()
         }
     }
@@ -836,8 +874,7 @@ class StoreActivity : Activity() {
                 action.isEnabled = true
                 action.setOnClickListener {
                     fun prepare(override: Boolean) {
-                        AutoUpdates.manualStateChanged()
-                        work("APKを取得・照合・保存中…", {
+                        manualWork("APKを取得・照合・保存中…", {
                             var removed = 0
                             val file = service.save(r, release, asset, onCleanup = { removed = it }, progress = ::publishStage) {
                                 requireApkNetwork(this, "取得", override)
@@ -890,8 +927,7 @@ class StoreActivity : Activity() {
             button("この保存ファイルを削除") {
                 AlertDialog.Builder(this).setMessage(service.shelf.describe(file)).setNegativeButton("戻る", null)
                     .setPositiveButton("APKを削除") { _, _ ->
-                        AutoUpdates.manualStateChanged()
-                        work("削除中…", { service.delete(file) })
+                        manualWork("削除中…", { service.delete(file) })
                     }.show()
             }
         }

@@ -10,6 +10,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 
 open class MainActivity : Activity() {
     private val worker = Executors.newCachedThreadPool()
@@ -31,6 +32,8 @@ open class MainActivity : Activity() {
     private var confirmationShown = false
     private var launchDialog: AlertDialog? = null
     private var reading: android.os.CancellationSignal? = null
+    @Volatile private var manualCoverage: AutoUpdates.ManualCoverage? = null
+    @Volatile private var manualCoverageStarted: AtomicBoolean? = null
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
     private val storeDir get() = shelf.dir
@@ -115,7 +118,8 @@ open class MainActivity : Activity() {
 
     private fun cancel() {
         generation++
-        task?.cancel(true)
+        val cancelled=task?.cancel(true)==true
+        if (cancelled && manualCoverageStarted?.get() != true) manualCoverage?.finish()
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }
@@ -142,6 +146,33 @@ open class MainActivity : Activity() {
                 }
                 runOnUiThread { if (generation == current && !isDestroyed) home(reason) }
             }
+        }
+    }
+
+    private fun finishManualCoverage(coverage: AutoUpdates.ManualCoverage) {
+        coverage.finish()
+        if (manualCoverage === coverage) {
+            manualCoverage=null
+            manualCoverageStarted=null
+        }
+    }
+
+    private fun <T> manualWork(title: String, operation: () -> T, done: (T) -> Unit) {
+        val coverage=AutoUpdates.manualOperation()
+        val started=AtomicBoolean(false)
+        manualCoverage=coverage
+        manualCoverageStarted=started
+        try {
+            work(title, {
+                started.set(true)
+                try {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    operation()
+                } finally { finishManualCoverage(coverage) }
+            }, done)
+        } catch (failure: RuntimeException) {
+            finishManualCoverage(coverage)
+            throw failure
         }
     }
 
@@ -225,9 +256,8 @@ open class MainActivity : Activity() {
     }
 
     private fun downloadRelease(link: ReleaseLink, apk: ReleaseApk, override: Boolean) {
-        AutoUpdates.manualStateChanged()
         val directory = session
-        work("APKをダウンロード中…", {
+        manualWork("APKをダウンロード中…", {
             directory.deleteRecursively()
             if (!directory.mkdirs()) throw ImportFailure("一時領域を作成できません。")
             val staged = File(directory, "release.apk")
@@ -254,10 +284,9 @@ open class MainActivity : Activity() {
     }
 
     private fun persist(entry: String?) {
-        AutoUpdates.manualStateChanged()
         val directory = session
         val staged = File(directory, "input.apk")
-        work("APKを確認中…", {
+        manualWork("APKを確認中…", {
             val candidate = if (entry == null) staged else File(directory, "selected.apk").also {
                 Archive(staged).extract(entry, it)
                 if (!Archive(it).inspect().standalone) throw ImportFailure("選択したファイルはAPKではありません。")
@@ -431,7 +460,10 @@ open class MainActivity : Activity() {
         if (!isChangingConfigurations) clearInstallAttempt()
         protectedApk?.let(shelf::release); protectedApk=null
         generation++
-        task?.cancel(true)
+        val cancelled=task?.cancel(true)==true
+        if (cancelled && manualCoverageStarted?.get() != true) manualCoverage?.finish()
+        manualCoverage=null
+        manualCoverageStarted=null
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }

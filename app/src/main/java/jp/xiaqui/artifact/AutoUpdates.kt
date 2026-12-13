@@ -268,7 +268,7 @@ internal object AutoUpdates {
     fun startup(context: Context) {
         val app=context.applicationContext
         schedule(app)
-        val request=automaticRequest(app,AutoTrigger.STARTUP)
+        val request=automaticRequest(AutoTrigger.STARTUP)
         if (startupRequests.request(request)) startStartupWorker(app)
     }
     private fun startStartupWorker(app: Context) {
@@ -289,7 +289,7 @@ internal object AutoUpdates {
     }
     fun submit(context: Context, finished: () -> Unit): Future<*> {
         val app=context.applicationContext
-        val request=automaticRequest(app,AutoTrigger.PERIODIC)
+        val request=automaticRequest(AutoTrigger.PERIODIC)
         return executor.submit { try { runAutomatic(app,request) } finally { finished() } }
     }
     fun manualCandidates(context: Context): List<ManualUpdate> =
@@ -297,7 +297,7 @@ internal object AutoUpdates {
 
     fun manualRefresh(context: Context): Boolean {
         if (!acceptManualRefresh(manualRefreshAccepted)) return false
-        manualStateChanged()
+        val coverage=manualOperation()
         val app=context.applicationContext
         return try {
             executor.submit {
@@ -338,31 +338,48 @@ internal object AutoUpdates {
                     if (acquired) running.set(false)
                     manualRefreshAccepted.set(false)
                     AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                    coverage.finish()
                 }
             }
             true
         } catch (_: RuntimeException) {
             manualRefreshAccepted.set(false)
             AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+            coverage.finish()
             false
         }
     }
 
     fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit): Future<*> {
-        manualStateChanged()
-        return executor.submit { try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() } }
+        val coverage=manualOperation()
+        return try {
+            executor.submit {
+                try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) }
+                finally { coverage.finish(); done() }
+            }
+        } catch (failure: RuntimeException) {
+            coverage.finish()
+            throw failure
+        }
     }
-    fun manualStateChanged() {
+    internal class ManualCoverage(private val finishAction: () -> Unit) {
+        private val finished=AtomicBoolean(false)
+        fun finish() { if (finished.compareAndSet(false,true)) finishAction() }
+    }
+    fun manualOperation(): ManualCoverage {
+        val id=automaticChecks.beginManualOperation()
         automaticStateGeneration.incrementAndGet()
-        automaticChecks.invalidate()
+        return ManualCoverage {
+            automaticStateGeneration.incrementAndGet()
+            automaticChecks.finishManualOperation(id)
+        }
     }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
         AutoTrigger.STARTUP -> settings.startupEnabled
         AutoTrigger.PERIODIC -> settings.periodicEnabled
         AutoTrigger.MANUAL -> true
     }
-    private fun automaticRequest(context: Context, trigger: AutoTrigger) = automaticChecks.request(
-        trigger, automaticCheckIdentity(context), SystemClock.elapsedRealtime())
+    private fun automaticRequest(trigger: AutoTrigger) = automaticChecks.request(trigger,SystemClock.elapsedRealtime())
 
     private fun runAutomatic(context: Context, request: AutoCheckRequest) {
         val identity=automaticCheckIdentity(context)
