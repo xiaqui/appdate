@@ -31,6 +31,7 @@ open class MainActivity : Activity() {
     private var confirmationShown = false
     private var launchDialog: AlertDialog? = null
     private var reading: android.os.CancellationSignal? = null
+    private val manualOperations = ManualOperationSlot()
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
     private val storeDir get() = shelf.dir
@@ -116,6 +117,7 @@ open class MainActivity : Activity() {
     private fun cancel() {
         generation++
         task?.cancel(true)
+        manualOperations.cancelPending()
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }
@@ -142,6 +144,23 @@ open class MainActivity : Activity() {
                 }
                 runOnUiThread { if (generation == current && !isDestroyed) home(reason) }
             }
+        }
+    }
+
+    private fun <T> manualWork(title: String, operation: () -> T, done: (T) -> Unit) {
+        val coverage=AutoUpdates.manualOperation()
+        val manual=manualOperations.accept(coverage::finish)
+        try {
+            work(title, {
+                if (!manualOperations.start(manual)) throw InterruptedException()
+                try {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    operation()
+                } finally { manualOperations.finish(manual) }
+            }, done)
+        } catch (failure: RuntimeException) {
+            manualOperations.finish(manual)
+            throw failure
         }
     }
 
@@ -226,7 +245,7 @@ open class MainActivity : Activity() {
 
     private fun downloadRelease(link: ReleaseLink, apk: ReleaseApk, override: Boolean) {
         val directory = session
-        work("APKをダウンロード中…", {
+        manualWork("APKをダウンロード中…", {
             directory.deleteRecursively()
             if (!directory.mkdirs()) throw ImportFailure("一時領域を作成できません。")
             val staged = File(directory, "release.apk")
@@ -255,7 +274,7 @@ open class MainActivity : Activity() {
     private fun persist(entry: String?) {
         val directory = session
         val staged = File(directory, "input.apk")
-        work("APKを確認中…", {
+        manualWork("APKを確認中…", {
             val candidate = if (entry == null) staged else File(directory, "selected.apk").also {
                 Archive(staged).extract(entry, it)
                 if (!Archive(it).inspect().standalone) throw ImportFailure("選択したファイルはAPKではありません。")
@@ -430,6 +449,7 @@ open class MainActivity : Activity() {
         protectedApk?.let(shelf::release); protectedApk=null
         generation++
         task?.cancel(true)
+        manualOperations.cancelPending()
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }

@@ -7,11 +7,17 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.security.MessageDigest
+import java.util.UUID
+
+private val automaticStateGeneration=AtomicLong(0)
 
 internal class AutoSettings(context: Context) {
     val prefs=context.getSharedPreferences("automatic-updates-v1",Context.MODE_PRIVATE)
@@ -32,16 +38,16 @@ internal class AutoSettings(context: Context) {
     }
     var startupEnabled: Boolean
         get()=prefs.getBoolean("startup",true)
-        set(value) { prefs.edit().putBoolean("startup",value).commit() }
+        set(value) { prefs.edit().putBoolean("startup",value).commit(); automaticStateGeneration.incrementAndGet() }
     var periodicEnabled: Boolean
         get()=prefs.getBoolean("periodic",false)
-        set(value) { prefs.edit().putBoolean("periodic",value).commit() }
+        set(value) { prefs.edit().putBoolean("periodic",value).commit(); automaticStateGeneration.incrementAndGet() }
     var downloadEnabled: Boolean
         get()=prefs.getBoolean("download-v2",true)
-        set(value) { prefs.edit().putBoolean("download-v2",value).commit() }
+        set(value) { prefs.edit().putBoolean("download-v2",value).commit(); automaticStateGeneration.incrementAndGet() }
     var vpnWifiAllowed: Boolean
         get() = prefs.getBoolean("vpn-wifi-allowed", false)
-        set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit() }
+        set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit(); automaticStateGeneration.incrementAndGet() }
     fun state(): String {
         val summary=prefs.getString("summary","自動確認は未実行").orEmpty()
         val status=if (AutoUpdates.busy()) "確認中・キャッシュを表示" else "最終処理"
@@ -154,6 +160,45 @@ internal fun networkState(context: Context): NetworkState {
     return networkState(context, manager, active, caps)
 }
 
+/** Hash only local state that can change what an automatic check must do. */
+internal fun automaticCheckIdentity(context: Context): String = runCatching {
+    val settings=AutoSettings(context)
+    val network=networkState(context)
+    val activeNetwork=context.getSystemService(ConnectivityManager::class.java).activeNetwork?.toString().orEmpty()
+    val catalog=Catalog(context)
+    val vault=StoredAuth(context)
+    val rows=catalog.names().sorted().map { repo ->
+        val registration=requireNotNull(catalog.get(repo))
+        val sources=catalog.sources(registration).sortedBy { it.key }
+        val identity=registration.appIdentity ?: knownAppIdentity(
+            registration.inspected.values + sources.flatMap { it.inspected.values })
+        val installed=identity?.pkg?.let { pkg ->
+            Installation.installed(context,pkg).also { current ->
+                if (current==null && !Installation.absenceKnown(context)) error("Package visibility unavailable")
+            }
+        }
+        buildString {
+            append(registration.repo).append('|').append(registration.previews).append('|')
+            append(registration.refreshBaseRevision ?: registration.revision).append('|')
+            append(registration.sourceChoice).append('|').append(registration.appIdentity).append('|')
+            append(installed?.let { "${it.pkg}:${it.code}:${it.signer}:${it.sdk.min}:${it.sdk.target}:${it.sdk.max}" }.orEmpty())
+            for (source in sources) {
+                val credential=if(source.provider==PROVIDER_GITHUB) vault.githubVersion(source.repository)
+                else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
+                append('|').append(source.key).append(':').append(source.provider).append(':')
+                    .append(source.server).append(':').append(source.repositoryId).append(':')
+                    .append(source.repository).append(':').append(source.priority).append(':')
+                    .append(source.authKey).append(':').append(source.approved).append(':').append(credential)
+            }
+        }
+    }
+    val value=listOf(automaticStateGeneration.get(),settings.startupEnabled,settings.periodicEnabled,settings.downloadEnabled,
+        settings.vpnWifiAllowed,network.connected,network.wifi,network.uncertain,activeNetwork,
+        network.vpnWifiException,rows).joinToString("\u0000")
+    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}.getOrElse { "unavailable:${UUID.randomUUID()}" }
+
 internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
     val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -204,7 +249,8 @@ internal object AutoUpdates {
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
     private val manualRefreshAccepted=AtomicBoolean(false)
-    private val startupRequests=CoalescedRequests()
+    private val automaticChecks=AutoCheckCoalescer()
+    private val startupRequests=CoalescedAutoRequests()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
@@ -222,13 +268,15 @@ internal object AutoUpdates {
     fun startup(context: Context) {
         val app=context.applicationContext
         schedule(app)
-        if (startupRequests.request()) startStartupWorker(app)
+        val request=automaticRequest(AutoTrigger.STARTUP)
+        if (startupRequests.request(request)) startStartupWorker(app)
     }
     private fun startStartupWorker(app: Context) {
         executor.submit {
-            while (startupRequests.next()) {
+            while (true) {
+                val request=startupRequests.next() ?: break
                 runCatching { reconcile(app) }
-                runCatching { if (AutoSettings(app).startupEnabled) run(app, AutoTrigger.STARTUP) }
+                runCatching { if (AutoSettings(app).startupEnabled) runAutomatic(app,request) }
             }
         }
     }
@@ -239,14 +287,17 @@ internal object AutoUpdates {
         context.getSystemService(JobScheduler::class.java).schedule(
             JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java)).setOverrideDeadline(0).build())
     }
-    fun submit(context: Context, finished: () -> Unit): Future<*> = executor.submit {
-        try { run(context.applicationContext, AutoTrigger.PERIODIC) } finally { finished() }
+    fun submit(context: Context, finished: () -> Unit): Future<*> {
+        val app=context.applicationContext
+        val request=automaticRequest(AutoTrigger.PERIODIC)
+        return executor.submit { try { runAutomatic(app,request) } finally { finished() } }
     }
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
 
     fun manualRefresh(context: Context): Boolean {
         if (!acceptManualRefresh(manualRefreshAccepted)) return false
+        val coverage=manualOperation()
         val app=context.applicationContext
         return try {
             executor.submit {
@@ -287,31 +338,69 @@ internal object AutoUpdates {
                     if (acquired) running.set(false)
                     manualRefreshAccepted.set(false)
                     AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+                    coverage.finish()
                 }
             }
             true
         } catch (_: RuntimeException) {
             manualRefreshAccepted.set(false)
             AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
+            coverage.finish()
             false
         }
     }
 
-    fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {
-        try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() }
+    fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit): Future<*> {
+        val coverage=manualOperation()
+        return try {
+            executor.submit {
+                try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) }
+                finally { coverage.finish(); done() }
+            }
+        } catch (failure: RuntimeException) {
+            coverage.finish()
+            throw failure
+        }
+    }
+    internal class ManualCoverage(private val finishAction: () -> Unit) {
+        private val finished=AtomicBoolean(false)
+        fun finish() { if (finished.compareAndSet(false,true)) finishAction() }
+    }
+    fun manualOperation(): ManualCoverage {
+        val id=automaticChecks.beginManualOperation()
+        automaticStateGeneration.incrementAndGet()
+        return ManualCoverage {
+            automaticStateGeneration.incrementAndGet()
+            automaticChecks.finishManualOperation(id)
+        }
     }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
         AutoTrigger.STARTUP -> settings.startupEnabled
         AutoTrigger.PERIODIC -> settings.periodicEnabled
         AutoTrigger.MANUAL -> true
     }
+    private fun automaticRequest(trigger: AutoTrigger) = automaticChecks.request(trigger,SystemClock.elapsedRealtime())
+
+    private fun runAutomatic(context: Context, request: AutoCheckRequest) {
+        val identity=automaticCheckIdentity(context)
+        val run=automaticChecks.begin(request,identity) ?: return
+        val completed=performRun(context,request.trigger)
+        val finalIdentity=automaticCheckIdentity(context)
+        automaticChecks.finish(run,finalIdentity.takeIf { completed && it==run.identity },SystemClock.elapsedRealtime())
+    }
+
     fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,ManualUpdate>?=null) {
+        performRun(context,trigger,override,approved)
+    }
+
+    private fun performRun(context: Context, trigger: AutoTrigger, override: Boolean=false,
+        approved: Map<String,ManualUpdate>?=null): Boolean {
         val settings=AutoSettings(context)
         val manual=trigger==AutoTrigger.MANUAL
         val prefs=settings.prefs
         if (!running.compareAndSet(false,true)) {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
-            return
+            return false
         }
         prefs.edit().putLong("running-redraw",System.currentTimeMillis()).commit()
         var success=0; var failures=0; var held=0; var inspected=0
@@ -320,9 +409,10 @@ internal object AutoUpdates {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：$result · 確認 $inspected/$total / 準備完了 $success / 失敗 $failures / 保留 $held").commit()
         }
         var batchRun: BatchRun? = null
+        var completed = false
         try {
             synchronized(updateCheckLock) {
-            if (!enabled(settings,trigger)) return
+            if (!enabled(settings,trigger)) return false
             prefs.edit().putLong("attempt",System.currentTimeMillis())
                 .putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
@@ -412,6 +502,7 @@ internal object AutoUpdates {
             batchRun?.complete()
             catalog.convergeSources()
             reconcile(context)
+            completed = failures==0 && held==0
             }
         } catch(e: Exception) {
             batchRun?.fail(e)
@@ -420,6 +511,7 @@ internal object AutoUpdates {
                 if(e is InterruptedException) "中断しました。保存済みAPKは保持します。" else storeError(e)).commit()
         } finally { running.set(false); prefs.edit().remove("running-redraw")
             .putLong("finished",System.currentTimeMillis()).commit() }
+        return completed
     }
     fun notificationsEnabled(context: Context): Boolean {
         if(!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false

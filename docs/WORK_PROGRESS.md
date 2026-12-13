@@ -208,3 +208,36 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - `python3 -m unittest discover -s tools` は追加fixtureを含む36件成功。URL出力なしの成功通知、正規URL、一度だけの通知、失敗時の準備完了非表示、既存の予約なし・対象不一致・重複、および手動復旧通知を確認した。`py_compile`、workflow YAML parseと通知配線の静的assert、CLI引数確認、`git diff --check` も成功。actionlintは実行環境になく未実施。
 - 独立レビューでも同じ36件・Python構文・workflow YAML配線・差分検査を再実行し、未解決P0・P1・P2なし。deliver失敗・skipはfailure通知となること、自動経路の認可・予約・重複防止、手動復旧通知、外部URLを信用しない構成、公開・署名・配送処理が不変であることを確認した。レビュー指摘による追加修正はない。
 - 本番通知成功は次の製品PRの正式配送まで未実証。実PRへの試験コメント、自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。0.9.14の既存Release/APK/tag、製品コード・版、RELEASE.md、request.json、第二段の起動時・定期確認の重複排除には触れていない。Draft PR #28を倫へ返す。
+
+## 2026-12-13 AppDate 0.9.15/code32 起動時・定期確認の重複排除：発注準備
+
+- 親相談 appdate.rin、基点main `63ce56427640400e06729da6a820fb64fdf5a3c7`、branch `work/coalesce-auto-checks`。現行TASK.mdの唯一の実行対象に従う。基盤PR #28の通知修正はmerge済み。
+- 異なる自動確認トリガーの近接・実行中の重複のみ、正常完了と同等性の条件を満たせば集約する。完了後30秒以内を近接条件とする。独立した次の起動・復帰、手動操作、失敗/保留/中断、必要な再確認は維持する。
+- 倫の発注準備のみ。実装・試験・独立レビューは未着手。発注ID・開始head・TASK版は論君が実際の起動時に記録する。本番の配送完了通知は倫の意図審査・全必須CI合格後の通常配送で実証する。
+
+### PR #29 AppDate Auto Dev完了
+
+- 元発注コメントID `7665381979`、開始head `e6342921cdb4f8991e4691f59b7c53a02d61988a`、基点main・TASK版 `63ce56427640400e06729da6a820fb64fdf5a3c7`。対象PRのコメント・branch・本記録に同一発注の開始・完了がないことを確認し、受領コメントを残して着手した。
+- 0.9.15/code32へ更新。STARTUPとPERIODICの異なる自動トリガーだけを対象に、先行処理中に受け付けた要求は処理時間にかかわらず、正常完了後の要求は受領時刻が30秒以内なら、同じ状態の成功結果で1回だけ満たす。要求受領時刻と単調時計を用い、executor待ち時間で期限を延長しない。同種要求、期限外、二度目の再利用、手動操作、失敗・保留・中断、プロセス再生成は独立して実行する。定期jobの `finished`、起動時のreconcile、単一executorと既存排他は維持した。
+- 登録・配布元・認証レコード・自動設定・導入状態・通信分類とactive networkをprocess-local identityへまとめ、意味のある変更または安全に読めない状態では省略しない。手動一括/個別確認、一括/個別取得、取り込み、保存APK削除、SHA256SUMS設定変更の受付は世代を更新して成功結果を破棄し、自動確認と競合しても古い成功結果を復活させない。架空の成功時刻・集計・通知は作らない。READMEと `RELEASE.md` に動作と実機検収項目を記載した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 24件成功。両トリガー順、40秒の先行処理、実行中/完了直後/30秒境界、executor待ち非加算、同種・期限外・状態変更、成功の一回消費、失敗・中断・世代変更・プロセス再生成、手動介入、起動要求保持を確認した。`python3 -m unittest discover -s tools` 36件、`python3 -m py_compile tools/*.py`、`git diff --check` も成功。実API要求や長時間sleepは使っていない。
+- 独立レビューの初回で、手動操作後も古い成功結果を再利用できるP1と、同分類Wi-Fi切替のP2候補を検出した。上記の手動受付無効化とactive network識別を追加して再試験し、再レビュー最終判定は未解決P0・P1・P2なし。実装・修正対象headは `9ad0116ff1453cb030017aed792920433140582b`。本完了記録を含む最終headはPR #29の完了通知に記載する。
+- 正式なGradle unit/lint/build、API23/24/29/34 instrumentation、実JobService取消、実端末のWi-Fi切替、実登録多数時の所要時間、実Release取得回数、0.9.14からの上書きとデータ保持は未確認で、倫の意図審査後の重いCI・社長実機検収へ引き継ぐ。actionlintは利用環境になく未実施で、workflow差分はない。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。基盤PR #28の本番通知成功も未実証。Draft/openのPR #29を倫へ返す。
+
+### PR #29 倫の差戻し対応完了
+
+- 再発注コメントID `7665739077`、倫の指摘コメントID `7665737168`、開始head `a7e789c0be773e8e51af6d75d56495eec8baacb6`、基点main・TASK版 `63ce56427640400e06729da6a820fb64fdf5a3c7`。同じ再発注IDの開始・完了記録がないことを確認し、P1/P2の2件だけを修正した。
+- 手動一括/個別確認、一括/個別取得、取り込み、保存APK削除は、受付から成功・失敗・取消を含む完了まで一意のoperation IDで保持する。手動operationの開始/終了で世代とepochを進め、既存coverageを破棄する。自動確認中に手動operationが受付・実行・完了しても、active operationまたはepoch不一致により、その自動確認からcoverageを再生成しない。Activity破棄・未開始取消は受付を閉じ、実行開始後はworkerの `finally` まで保持する。終了は冪等。
+- STARTUP/復帰とJobServiceの受付から `automaticCheckIdentity` を除き、受付時は単調時刻・trigger・同期連番だけを記録する。カタログ、暗号化済み認証レコード、PackageManager、通信状態を含む同等性照合は単一worker上の実行直前・終了時だけに移した。受付時刻による実行中/30秒境界、両トリガー順、同種要求、失敗・保留・中断、JobServiceの終了/取消、起動時reconcileは維持した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 25件成功。手動受付後に待機中自動確認が完了してもcoverageが復活しない順序、自動確認中に完了した手動operation、軽量な要求受付データ、既存の両順序・40秒処理・30秒境界・一回消費・失敗/再生成を確認した。配送Python回帰36件、`py_compile`、`git diff --check` も成功。
+- 別担当の独立再レビューは未解決P0・P1・P2なし。手動operationの重複・取消、generation読取とfinishの競合、受付メインスレッドからの重い照合撤去、skip時のJobService終了、reconcile、Android 6境界を確認した。修正実装headは `e1a6156fb3db12c4f6e78d5557b4a0f04d40478e`。本記録を含む最終headはPR #29の完了通知に記載する。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消タイミング・Wi-Fi切替、多数登録時性能、実Release取得回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。
+
+### PR #29 倫の再差戻し対応完了
+
+- 再発注コメントID `7666100863`、倫の指摘コメントID `7666098337`、開始head `cd1fdf502c9c2dbf3f9eb58d9eaac5b7140c1fc7`、基点main・TASK版 `63ce56427640400e06729da6a820fb64fdf5a3c7`。対象PRのコメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認し、手動operation参照の競合1件だけを修正した。
+- MainActivityとStoreActivityに重複していたcoverage参照・開始フラグを撤去し、受付・未開始取消・実行開始・実行終了を共通の同期slotで一操作として管理する。旧workerの終了は自身のoperationだけを除去するため、後から受け付けたoperationの参照を消さない。受付置換、取消、workerの `finally`、executor投入失敗が競合・重複しても、各release callbackとAutoCheckCoalescerのgateを一度だけ解放する。前回修正の軽量受付、両トリガー順、30秒条件、JobService終了・取消、reconcileは変更していない。修正実装headは `11db1084cf7dabaf081166aa1d3ea10a885a3645`。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 27件成功。旧worker終了後に新規pending operationを取り消す差戻し順序、複数started operationの独立した一回解放、全gate解放後の実際の自動確認入口と反対triggerの一回集約を決定的に確認した。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` も成功した。
+- 別担当が固定head `11db1084cf7dabaf081166aa1d3ea10a885a3645` を独立再レビューし、未解決P0・P1・P2なし。MainActivityの取消、StoreActivityのshutdownNow、受付置換、開始/取消競合、exactly-once解放とgate残留なし、前回確認済みロジックが差分外であることを確認した。本記録を含む最終headはPR #29の完了通知に記載する。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消・Wi-Fi切替、多数登録時性能、実Release要求回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。

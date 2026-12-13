@@ -27,6 +27,159 @@ internal class CoalescedRequests {
     }
 }
 
+internal data class AutoCheckRequest(
+    val id: Long,
+    val trigger: AutoTrigger,
+    val requestedAt: Long
+)
+
+internal data class AutoCheckRun(
+    val requestId: Long,
+    val trigger: AutoTrigger,
+    val identity: String,
+    val manualEpoch: Long
+)
+
+/** Process-local gate for one opposite automatic trigger covered by a successful check. */
+internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
+    private data class Success(
+        val requestId: Long,
+        val trigger: AutoTrigger,
+        val identity: String,
+        val completedAt: Long
+    )
+
+    private var serial = 0L
+    private var success: Success? = null
+    private var manualSerial = 0L
+    private var manualEpoch = 0L
+    private val manualOperations = mutableSetOf<Long>()
+
+    @Synchronized fun request(trigger: AutoTrigger, now: Long): AutoCheckRequest {
+        require(trigger != AutoTrigger.MANUAL)
+        return AutoCheckRequest(++serial, trigger, now)
+    }
+
+    @Synchronized fun begin(request: AutoCheckRequest, identity: String): AutoCheckRun? {
+        val prior = success
+        val queuedOrRunning = prior != null && request.id > prior.requestId &&
+            request.requestedAt <= prior.completedAt
+        val nearby = prior != null && request.requestedAt >= prior.completedAt &&
+            request.requestedAt - prior.completedAt <= nearbyMillis
+        if (prior != null && request.trigger != prior.trigger && identity == prior.identity &&
+            (queuedOrRunning || nearby)) {
+            success = null // One completed check can satisfy only one opposite request.
+            return null
+        }
+        success = null // A newer independent automatic run supersedes older coverage.
+        return AutoCheckRun(request.id, request.trigger, identity, manualEpoch)
+    }
+
+    @Synchronized fun finish(run: AutoCheckRun, successfulIdentity: String?, now: Long) {
+        success = successfulIdentity?.takeIf {
+            manualOperations.isEmpty() && run.manualEpoch == manualEpoch
+        }?.let { Success(run.requestId, run.trigger, it, now) }
+    }
+
+    @Synchronized fun beginManualOperation(): Long {
+        manualEpoch++
+        success = null
+        val id=++manualSerial
+        manualOperations.add(id)
+        return id
+    }
+
+    @Synchronized fun finishManualOperation(id: Long) {
+        if (manualOperations.remove(id)) {
+            manualEpoch++
+            success = null
+        }
+    }
+}
+
+internal class CoalescedAutoRequests {
+    private var pending: AutoCheckRequest? = null
+    private var running = false
+
+    @Synchronized fun request(request: AutoCheckRequest): Boolean {
+        pending = request
+        if (running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized fun next(): AutoCheckRequest? {
+        val request = pending
+        if (request == null) running = false
+        pending = null
+        return request
+    }
+}
+
+/**
+ * Owns the Activity-side lifetime of manual work as one atomic unit.
+ *
+ * A worker may finish after the UI has already accepted another operation. Keeping the state in
+ * this single synchronized slot prevents that old worker from clearing or releasing the newer
+ * operation. Release callbacks run outside the monitor and are consumed exactly once.
+ */
+internal class ManualOperationSlot {
+    internal class Operation internal constructor(
+        internal val id: Long,
+        internal val release: () -> Unit
+    )
+
+    private enum class State { ACCEPTED, STARTED }
+
+    private var serial = 0L
+    private var current: Operation? = null
+    private val states = mutableMapOf<Long, State>()
+
+    fun accept(release: () -> Unit): Operation {
+        var abandoned: Operation? = null
+        val operation = synchronized(this) {
+            current?.takeIf { states[it.id] == State.ACCEPTED }?.let {
+                states.remove(it.id)
+                abandoned = it
+            }
+            Operation(++serial, release).also {
+                states[it.id] = State.ACCEPTED
+                current = it
+            }
+        }
+        abandoned?.release?.invoke()
+        return operation
+    }
+
+    @Synchronized fun start(operation: Operation): Boolean {
+        if (states[operation.id] != State.ACCEPTED) return false
+        states[operation.id] = State.STARTED
+        return true
+    }
+
+    fun finish(operation: Operation) {
+        val release = synchronized(this) {
+            if (states.remove(operation.id) == null) null
+            else {
+                if (current === operation) current = null
+                operation.release
+            }
+        }
+        release?.invoke()
+    }
+
+    fun cancelPending(): Boolean {
+        val pending = synchronized(this) {
+            current?.takeIf { states[it.id] == State.ACCEPTED }?.also {
+                states.remove(it.id)
+                current = null
+            }
+        }
+        pending?.release?.invoke()
+        return pending != null
+    }
+}
+
 internal val appForeground = ForegroundGate()
 
 internal class ForegroundGate {
