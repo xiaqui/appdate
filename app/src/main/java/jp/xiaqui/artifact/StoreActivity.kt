@@ -168,7 +168,8 @@ class StoreActivity : Activity() {
     }
     override fun onStart() {
         super.onStart()
-        if (appForeground.started()) AutoUpdates.startup(this)
+        AutoUpdates.reconcileAsync(this)
+        if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
     }
     override fun onResume() {
         super.onResume()
@@ -183,10 +184,6 @@ class StoreActivity : Activity() {
         redrawHandler.removeCallbacks(redraw)
         automatic.prefs.unregisterOnSharedPreferenceChangeListener(manualListener)
         super.onPause()
-    }
-    override fun onStop() {
-        appForeground.stopped(isChangingConfigurations)
-        super.onStop()
     }
     override fun onDestroy() {
         executor.shutdownNow()
@@ -393,7 +390,7 @@ class StoreActivity : Activity() {
             }
             label("自動更新", true)
             option("起動時の自動更新確認", automatic.startupEnabled) { automatic.startupEnabled = it }
-            option("バックグラウンドの定期更新確認（約6時間ごと）", automatic.periodicEnabled) { automatic.periodicEnabled = it }
+            option("前回確認から1時間後のバックグラウンド定期確認", automatic.periodicEnabled) { automatic.periodicEnabled = it }
             option("Wi-Fi接続時の更新APK自動保存", automatic.downloadEnabled) { automatic.downloadEnabled = it }
             label("3項目は独立して動作します。自動保存をOFFにしても、Wi-Fi接続時は更新確認に必要なAPKを一時取得して解析します。手動取得も利用でき、インストールは必ずOSの確認画面で操作します。")
             option("VPN経由のWi-Fi通信を許可する（モバイル通信なし）", automatic.vpnWifiAllowed, reschedule = false) {
@@ -786,7 +783,7 @@ class StoreActivity : Activity() {
 
     private fun refresh(rows: List<Registration>) {
         manualWork("更新を確認中…", {
-            synchronized(updateCheckLock) {
+            AutoUpdates.manualCheck(this) {
                 for (r in rows) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     if (catalog.get(r.repo)?.revision == r.revision) refreshFromUi(r)
