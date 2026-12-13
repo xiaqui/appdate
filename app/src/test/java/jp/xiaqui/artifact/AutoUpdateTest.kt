@@ -94,6 +94,12 @@ class AutoUpdateTest {
         assertNull(retentionPlan(automatic,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
         assertEquals(listOf("pkg~21.apk"),retentionPlan(automatic,"pkg",100,
             IncomingUpdate("pkg",24,"AA",true)){null})
+
+        val duplicateA=saved(22,false).copy(name="manual-22-a.apk")
+        val duplicateB=saved(22,false).copy(name="manual-22-b.apk")
+        val newer=saved(23,false).copy(name="manual-23.apk")
+        assertNull(retentionPlan(listOf(duplicateA,duplicateB,newer),"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){null})
     }
 
     @Test fun retentionFailureNeverDiscardsBothOldAndNewCandidates() {

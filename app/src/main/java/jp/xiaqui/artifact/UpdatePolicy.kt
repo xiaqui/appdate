@@ -51,6 +51,7 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
     }.orEmpty()
     val candidates = rows.filter { it.reacquirable && it.pkg !in unknownPackages &&
         (!it.protected || it.name in superseded) && (it.name !in latestNormal || it.name in superseded) &&
+        Triple(it.pkg,it.signer,it.code) !in ambiguous &&
         it.name !in recovery }
         .sortedWith(compareBy<RetainedApk> { it.time }.thenBy { it.name }).toMutableList()
     val left = rows.toMutableList()

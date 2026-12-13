@@ -225,13 +225,13 @@ internal class SavedShelf(private val context: Context) {
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
-            val normalCandidate = !size.protected && r != null && normalOrigin(r) &&
+            val normalCandidate = r != null && normalOrigin(r) &&
                 !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
             size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery,
-                normalCandidate = normalCandidate, replaceableUpdate = normalCandidate)
+                normalCandidate = normalCandidate, replaceableUpdate = normalCandidate && !size.protected)
         }
         return retentionPlan(rows, pkg, bytes, incoming) { local[it]?.getOrThrow() }
             ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
