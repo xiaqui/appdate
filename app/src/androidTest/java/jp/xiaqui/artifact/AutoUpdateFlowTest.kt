@@ -417,7 +417,7 @@ class AutoUpdateFlowTest {
             val info=ApkInfo(pkg,"Retention fixture","$code",code,signer,ApkSdk(23,35))
             described[file.name]=info
             val binding=ReleaseBinding("github|retention/new-package-limit",index.toLong()+1,
-                index.toLong()+1,file.name,null,sha256File(file))
+                index.toLong()+1,file.name,null)
             val record=JSONObject().put("source","GitHub Release")
                 .put("repo","retention/new-package-limit").put("tag","v$code")
                 .put("asset","fixture:$index").put("name",file.name)
