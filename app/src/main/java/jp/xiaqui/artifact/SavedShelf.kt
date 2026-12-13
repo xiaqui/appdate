@@ -230,7 +230,7 @@ internal class SavedShelf(private val context: Context) {
                 r.optString("package").isNotBlank() && size.signer.isNotBlank() && size.code > 0 &&
                 !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
-                    it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
+                    it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
             size.copy(protected = size.protected || awaitingInstall || manualUpdate || !normalCandidate,
                 valid = compatibleRecovery,
