@@ -34,6 +34,7 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
     val replaceable = normal.filter { it.replaceableUpdate && it.reacquirable }
     val ambiguous = normal.groupBy { Triple(it.pkg,it.signer,it.code) }
         .filterValues { it.size > 1 }.keys
+    val ambiguousGroups = ambiguous.mapTo(mutableSetOf()) { it.first to it.second }
     val latestNormal = normal.groupBy { it.pkg to it.signer }.values.flatMap { group ->
         val code=group.maxOf(RetainedApk::code)
         group.filter { it.code==code }.map(RetainedApk::name)
@@ -41,6 +42,7 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
     val superseded = incoming?.takeIf { next ->
         val local = locals[next.pkg]
         next.valid && next.pkg == pkg && next.signer.isNotBlank() && next.pkg !in unknownPackages &&
+            next.pkg to next.signer !in ambiguousGroups &&
             (local == null || local.signer == next.signer && local.code < next.code) &&
             normal.filter { it.pkg == next.pkg && it.signer == next.signer }
                 .maxOfOrNull(RetainedApk::code)?.let { next.code > it } != false
