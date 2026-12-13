@@ -233,3 +233,11 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 25件成功。手動受付後に待機中自動確認が完了してもcoverageが復活しない順序、自動確認中に完了した手動operation、軽量な要求受付データ、既存の両順序・40秒処理・30秒境界・一回消費・失敗/再生成を確認した。配送Python回帰36件、`py_compile`、`git diff --check` も成功。
 - 別担当の独立再レビューは未解決P0・P1・P2なし。手動operationの重複・取消、generation読取とfinishの競合、受付メインスレッドからの重い照合撤去、skip時のJobService終了、reconcile、Android 6境界を確認した。修正実装headは `e1a6156fb3db12c4f6e78d5557b4a0f04d40478e`。本記録を含む最終headはPR #29の完了通知に記載する。
 - 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消タイミング・Wi-Fi切替、多数登録時性能、実Release取得回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。
+
+### PR #29 倫の再差戻し対応完了
+
+- 再発注コメントID `7666100863`、倫の指摘コメントID `7666098337`、開始head `cd1fdf502c9c2dbf3f9eb58d9eaac5b7140c1fc7`、基点main・TASK版 `63ce56427640400e06729da6a820fb64fdf5a3c7`。対象PRのコメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認し、手動operation参照の競合1件だけを修正した。
+- MainActivityとStoreActivityに重複していたcoverage参照・開始フラグを撤去し、受付・未開始取消・実行開始・実行終了を共通の同期slotで一操作として管理する。旧workerの終了は自身のoperationだけを除去するため、後から受け付けたoperationの参照を消さない。受付置換、取消、workerの `finally`、executor投入失敗が競合・重複しても、各release callbackとAutoCheckCoalescerのgateを一度だけ解放する。前回修正の軽量受付、両トリガー順、30秒条件、JobService終了・取消、reconcileは変更していない。修正実装headは `11db1084cf7dabaf081166aa1d3ea10a885a3645`。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 27件成功。旧worker終了後に新規pending operationを取り消す差戻し順序、複数started operationの独立した一回解放、全gate解放後の実際の自動確認入口と反対triggerの一回集約を決定的に確認した。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` も成功した。
+- 別担当が固定head `11db1084cf7dabaf081166aa1d3ea10a885a3645` を独立再レビューし、未解決P0・P1・P2なし。MainActivityの取消、StoreActivityのshutdownNow、受付置換、開始/取消競合、exactly-once解放とgate残留なし、前回確認済みロジックが差分外であることを確認した。本記録を含む最終headはPR #29の完了通知に記載する。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消・Wi-Fi切替、多数登録時性能、実Release要求回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。
