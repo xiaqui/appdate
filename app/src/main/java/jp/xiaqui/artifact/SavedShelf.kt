@@ -145,13 +145,15 @@ internal class SavedShelf(private val context: Context) {
             }
         }
         if (staged.length() !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です（単体約${decimalMb(MAX_INPUT)}）。")
-        val plan = cleanupPlan(info.pkg, staged.length())
         val r = JSONObject().put("source",source).put("repo",repo).put("tag",tag).put("asset",asset?.identity())
             .put("name",name).put("package",info.pkg).put("versionCode",info.code).put("versionName",info.version)
             .put("label",info.label).put("automatic",automatic).put("pending",automatic)
             .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
             .put("sha256",sha).put("signer",info.signer).put("savedAt",System.currentTimeMillis())
         writeBindings(r, bindings)
+        val incoming = IncomingUpdate(info.pkg, info.code, info.signer,
+            repo != null && asset != null && normalOrigin(r) && info.sdk.supports(android.os.Build.VERSION.SDK_INT))
+        val plan = cleanupPlan(info.pkg, staged.length(), incoming)
         var reserved: File? = null
         val saved = try {
             ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit = false,
@@ -164,11 +166,18 @@ internal class SavedShelf(private val context: Context) {
             reserved?.takeUnless(File::exists)?.let { ledger.edit().remove(it.name).commit() }
             throw failure
         }
+        var removed = 0
         try {
-            for (old in plan) removeRetainedApk(old)
+            for (old in plan) {
+                removeRetainedApk(old)
+                removed++
+            }
         } catch (failure: ImportFailure) {
-            if (saved.delete()) ledger.edit().remove(saved.name).commit()
-            throw failure
+            if (removed == 0) {
+                if (saved.delete()) ledger.edit().remove(saved.name).commit()
+                throw failure
+            }
+            throw ImportFailure("古いAPKの整理が一部失敗しました。失われた更新候補を作らないため、新しいAPKと整理済み履歴を保持します。")
         }
         if (plan.isNotEmpty()) onCleanup(plan.size)
         saved
@@ -197,7 +206,7 @@ internal class SavedShelf(private val context: Context) {
             if (!ledger.edit().putString(file.name,r.toString()).commit()) throw ImportFailure("APKの保護設定を保存できません。")
         }
     }
-    private fun cleanupPlan(pkg: String, bytes: Long): List<String> {
+    private fun cleanupPlan(pkg: String, bytes: Long, incoming: IncomingUpdate): List<String> {
         val files = dir.listFiles().orEmpty().filter(File::isFile)
         val records = files.associateWith(::record)
         val sizes = files.map { file ->
@@ -224,9 +233,15 @@ internal class SavedShelf(private val context: Context) {
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
-            size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery)
+            val releaseUpdate = manualUpdate && !size.protected && r != null && normalOrigin(r) &&
+                !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
+                ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
+                    it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
+                } && runCatching { authorizedHash(file, r) }.isSuccess
+            size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery,
+                updateCandidate = manualUpdate, replaceableUpdate = releaseUpdate)
         }
-        return retentionPlan(rows, pkg, bytes) { local[it] }
+        return retentionPlan(rows, pkg, bytes, incoming) { local[it] }
             ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
     }
 

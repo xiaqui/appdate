@@ -325,18 +325,19 @@ class AutoUpdateFlowTest {
         fun save(code: Long): File {
             val staged=File.createTempFile("retain-",".apk",context.cacheDir)
             source.copyTo(staged,overwrite=true)
-            return shelf.save(staged,"retained.apk",actual.copy(code=code),"fixture",automatic=true).also { created+=it }
+            val asset=ReleaseApk(code,"retained-$code.apk",source.length(),null,releaseId=code)
+            return shelf.save(staged,asset.name,actual.copy(code=code),"GitHub Release",
+                "retention/fixture","v$code",asset,automatic=true).also { created+=it }
         }
         try {
-            val first=save(actual.code-3); val second=save(actual.code-2); val recovery=save(actual.code-1)
-            shelf.ready() // The real installed package supersedes these three fixture generations.
+            val recovery=save(actual.code); val first=save(actual.code+1); val second=save(actual.code+2)
             shelf.protect(first)
-            save(actual.code+1)
-            assertTrue(first.exists()); assertFalse(second.exists()); assertTrue(recovery.exists())
+            val newest=save(actual.code+3)
+            assertTrue(recovery.exists()); assertTrue(first.exists()); assertFalse(second.exists()); assertTrue(newest.exists())
             assertTrue(shelf.describe(second).contains("自動整理済み"))
             shelf.release(first)
-            save(actual.code+2)
-            assertFalse(first.exists()); assertTrue(recovery.exists())
+            save(actual.code+4)
+            assertTrue(recovery.exists()); assertFalse(first.exists()); assertTrue(newest.exists())
         } finally {
             created.forEach { shelf.release(it); if(it.exists()) shelf.delete(it) }
             val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)

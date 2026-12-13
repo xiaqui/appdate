@@ -45,6 +45,41 @@ class AutoUpdateTest {
             retentionPlan(rows, "next", 60L * 1024 * 1024) { null })
     }
 
+    @Test fun higherVerifiedUpdateReplacesOnlyOlderSafeGeneration() {
+        val local=installed.copy(code=21)
+        val rows=listOf(
+            row(21).copy(valid=true),
+            row(22,pending=true).copy(updateCandidate=true,replaceableUpdate=true),
+            row(23,pending=true).copy(updateCandidate=true,replaceableUpdate=true)
+        )
+        val incoming=IncomingUpdate("pkg",24,"AA",valid=true)
+        assertEquals(listOf("pkg~22.apk"),retentionPlan(rows,"pkg",100,incoming){local})
+        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(code=23)){local})
+        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(code=22)){local})
+        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(valid=false)){local})
+        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(signer="BB")){local})
+        assertEquals(listOf("pkg~21.apk"),retentionPlan(rows,"pkg",100,incoming){null})
+    }
+
+    @Test fun ambiguousOrUnsafeUpdatesRemainProtected() {
+        val local=installed.copy(code=21)
+        val recovery=row(21).copy(valid=true)
+        val duplicateA=row(22,pending=true).copy(name="a.apk",updateCandidate=true,replaceableUpdate=true)
+        val duplicateB=row(22,pending=true).copy(name="b.apk",updateCandidate=true,replaceableUpdate=true)
+        val newest=row(23,pending=true).copy(name="newest.apk",updateCandidate=true,replaceableUpdate=true)
+        assertNull(retentionPlan(listOf(recovery,duplicateA,duplicateB,newest),"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){local})
+        assertNull(retentionPlan(listOf(recovery,duplicateA.copy(replaceableUpdate=false),
+            newest.copy(replaceableUpdate=false)),"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){local})
+        assertNull(retentionPlan(listOf(recovery,duplicateA.copy(reacquirable=false),
+            newest.copy(reacquirable=false)),"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){local})
+        val unsafeUpper=newest.copy(code=25,name="unsafe-upper.apk",replaceableUpdate=false)
+        assertNull(retentionPlan(listOf(recovery,duplicateA,unsafeUpper),"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){local})
+    }
+
     @Test fun vpnWifiCellAndUncertainRoutesAreDistinct() {
         assertTrue(classifyNetwork(true, true, true, false, false).wifi)
         assertTrue(classifyNetwork(true, true, true, false, true).wifi)
