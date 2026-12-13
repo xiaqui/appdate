@@ -168,7 +168,6 @@ internal fun networkState(context: Context): NetworkState {
     return networkState(context, manager, active, caps)
 }
 
-/** Hash only local state that can change what an automatic check must do. */
 internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
     val manager = context.getSystemService(ConnectivityManager::class.java)
