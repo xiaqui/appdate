@@ -281,3 +281,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 社長の「たすk」受領、0.9.16/code33 PR #30検収承認・merge済み。Issue #10の未導入更新APK過剰保護を修正する。
 - 基点main/TASK: `4ac036f3382e38af59772818bff43898ee340cd7`（TASK blob `409cab46b018c5e6ebc95ae92948d855a051f08e`）、対象branch `work/retention-update-generations`。0.9.17/code34、未公開tagを確認済み。
 - 論君は対象Draft PRへの新規 `WORK_PILOT_START` コメント受領後、最新TASKの現行節だけを実装・軽量試験・独立レビュー・修正・再試験・進捗/完了記録・通知する。開始時に発注IDとheadを、完了時に固定レビューhead・結果・未実施事項を記録。自己承認、verify-preview、重いCI、正式署名/配送、Release公開、mergeは禁止。
+
+### PR #31 AppDate Auto Dev完了
+
+- 元発注コメントID `7672428027`、開始head `e8ceb2076b9c5c20029e9e266ef0d8ea4e74f562`、基点main `4ac036f3382e38af59772818bff43898ee340cd7`、TASK blob `409cab46b018c5e6ebc95ae92948d855a051f08e`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認して着手した。
+- 0.9.17/code34へ更新。検証済みの新しい通常Release APKを保存できた後に限り、同じpackage・署名の古い通常世代を整理する。使用中、導入待ち、復旧候補、再取得不能、配布元・ハッシュ・OS互換を確認できないAPKは維持する。導入状態の取得失敗や、同一codeの複数候補・異実体など安全に識別できない系列は整理全体を保留する。未導入アプリでも最高codeを保護し、新規候補は既存最高codeを厳密に上回る場合だけ置換対象とした。
+- 新規APKの保存失敗時は旧世代を一切削除しない。旧世代の最初の削除に失敗した場合は新規APKを破棄して旧状態へ戻し、一部削除後に失敗した場合は新規APKと記録済み整理履歴を保持して、再取得可能な候補を同時に失わない。通常世代のcode21/22/23から24への更新、低い・同code・異署名・曖昧候補、未導入手動/自動保存、導入判定例外、初回/部分削除失敗、実APKの同code保存を回帰へ追加した。READMEと `RELEASE.md` に動作・実機検収項目を記載した。
+- 軽量検証は、Android 35 stub環境でmain Kotlin全ソース・単体試験・変更したinstrumentation sourceをコンパイルし、Archive/AutoUpdate/TLSのJUnit 45件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。最終修正後は変更3ファイルを増分再コンパイルし、追加ケースを含む `AutoUpdateTest` 30件とPython 36件を再実行して全件成功した。実API要求、実端末、長時間待機は使っていない。
+- 別担当が固定head `09661268d4fc4415115d0a02d88ae0c346531a1b` を独立レビュー。初回P1として未導入手動Releaseの最高code保護、P2として削除失敗注入と実APK証拠を指摘し修正。再レビューで同code曖昧候補が一般削除経路へ回るP1を検出し、候補除外後の実行試験で同系列の最新世代だけが整理される残存挙動も検出した。曖昧候補を含むpackage・署名系列の自動整理全体を保留して再試験し、最終再レビューは未解決P0・P1・P2なし、合格となった。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation実行、実端末での0.9.16からの上書き・保存上限・削除失敗・ストレージ不足・未導入APK保護は未確認で、倫の意図審査後の重いCIと社長実機検収へ引き継ぐ。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #31を倫へ返す。
