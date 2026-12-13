@@ -295,3 +295,13 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 
 - 再発注コメントID `7672977017`、倫の指摘コメントID `7672976528`、開始head `e0266dfda7cc1769d2bcc0ca7a5489b9599999fa`。対象PRのコメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
 - 最新TASKの0.9.17/code34を維持し、同一実体再利用fixture、検証不能な保存APKの一般整理経路、同code曖昧系列全体の保護、versionName逆転と履歴/readyの回帰だけを修正・再試験・独立レビューする。自己承認、重いCI、正式配送、mergeは禁止のまま維持する。
+
+### PR #31 倫の意図審査差戻し対応完了
+
+- 再発注コメントID `7672977017`、倫の指摘コメントID `7672976528`、開始head `e0266dfda7cc1769d2bcc0ca7a5489b9599999fa`、基点main `4ac036f3382e38af59772818bff43898ee340cd7`、TASK blob `409cab46b018c5e6ebc95ae92948d855a051f08e`。0.9.17/code34と現行TASK範囲を維持した。
+- 途中head `3095c5be17a2e83a1b3bfc2ca94d5a2b3c11a30e` に対するGitHub Copilot review `PRR_kwDOVr3gX88AAAABeLz6SQ`（database ID `6320618057`）でHigh 4件・Low 1件を確認し、それ以前の独立レビュー合格は無効扱いとした。保存APK実体を `Installation.describe` して台帳のpackage・署名・versionCode・SDKと一致し、既存proof/ハッシュ・通常Release・OS適合を満たすものだけを一般整理候補にする。解析失敗・台帳不一致・検収版・ハッシュ不一致は保護する。
+- 同code曖昧判定を通常候補だけでなく実体から識別できる全保存APKへ広げ、unsafe siblingを含むpackage・署名系列全体を保留する。同一bytesは既存のSHA-256再利用を維持し、別bytesの同package・署名・versionCodeは保存上限の内外を問わず整理前に保留する。導入状態取得失敗、導入済み/新規候補と異なる署名、複数署名で一意に決められない系列を整理候補にしない。
+- 架空のversionCodeを与えたAPKコピーを実APK検証と称するfixtureを撤去した。既定経路の実APK解析・同一bytes再利用・実体/台帳/ハッシュ/検収分類の境界試験と、明示的な試験入力を使う決定的な保存fixtureを分離した。後者でBubble相当の導入21・保存21/22/23・版名が0.5.1から0.4.7へ戻る新24を `SavedShelf.save → cleanup → removedAt履歴 → ready` まで一連検証し、別bytes同codeの保存保留も確認する。製品の既定constructorは実端末の `Installation.describe` / `installed` / `absenceKnown` のまま変更していない。
+- Android 35 compile-only stub環境でmain Kotlin全ソース・単体試験・androidTest全ソースをコンパイル成功。Archive / AutoUpdate / TLSのJUnit 48件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。実instrumentationと正式Gradle unit/lint/buildは実施していない。
+- 別担当 `/root/pr31_independent_review` が固定実装head `db3809db1ad4062767380b42b15685a664cbcedc` を新規に独立再レビューし、Copilot High 4件、試験fixtureの誠実性、versionName逆転、履歴/readyを確認した。最終判定は未解決P0・P1・P2なし、合格。Copilotの各threadは倫が確認できるよう自己解決せず残し、本記録とPR本文を実際のレビュー状態へ更新して引き継ぐ。
+- 自己承認、倫の再意図審査、`verify-preview`、重いCI、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #31を倫へ再返却する。本記録を含む最終headはPR #31の完了通知に記載する。
