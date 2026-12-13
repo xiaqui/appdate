@@ -10,7 +10,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import java.util.concurrent.atomic.AtomicBoolean
 
 open class MainActivity : Activity() {
     private val worker = Executors.newCachedThreadPool()
@@ -32,8 +31,7 @@ open class MainActivity : Activity() {
     private var confirmationShown = false
     private var launchDialog: AlertDialog? = null
     private var reading: android.os.CancellationSignal? = null
-    @Volatile private var manualCoverage: AutoUpdates.ManualCoverage? = null
-    @Volatile private var manualCoverageStarted: AtomicBoolean? = null
+    private val manualOperations = ManualOperationSlot()
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
     private val storeDir get() = shelf.dir
@@ -118,8 +116,8 @@ open class MainActivity : Activity() {
 
     private fun cancel() {
         generation++
-        val cancelled=task?.cancel(true)==true
-        if (cancelled && manualCoverageStarted?.get() != true) manualCoverage?.finish()
+        task?.cancel(true)
+        manualOperations.cancelPending()
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }
@@ -149,29 +147,19 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun finishManualCoverage(coverage: AutoUpdates.ManualCoverage) {
-        coverage.finish()
-        if (manualCoverage === coverage) {
-            manualCoverage=null
-            manualCoverageStarted=null
-        }
-    }
-
     private fun <T> manualWork(title: String, operation: () -> T, done: (T) -> Unit) {
         val coverage=AutoUpdates.manualOperation()
-        val started=AtomicBoolean(false)
-        manualCoverage=coverage
-        manualCoverageStarted=started
+        val manual=manualOperations.accept(coverage::finish)
         try {
             work(title, {
-                started.set(true)
+                if (!manualOperations.start(manual)) throw InterruptedException()
                 try {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     operation()
-                } finally { finishManualCoverage(coverage) }
+                } finally { manualOperations.finish(manual) }
             }, done)
         } catch (failure: RuntimeException) {
-            finishManualCoverage(coverage)
+            manualOperations.finish(manual)
             throw failure
         }
     }
@@ -460,10 +448,8 @@ open class MainActivity : Activity() {
         if (!isChangingConfigurations) clearInstallAttempt()
         protectedApk?.let(shelf::release); protectedApk=null
         generation++
-        val cancelled=task?.cancel(true)==true
-        if (cancelled && manualCoverageStarted?.get() != true) manualCoverage?.finish()
-        manualCoverage=null
-        manualCoverageStarted=null
+        task?.cancel(true)
+        manualOperations.cancelPending()
         val old = session
         val signal = reading
         worker.execute { old.deleteRecursively(); signal?.cancel() }
