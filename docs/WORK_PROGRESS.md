@@ -257,3 +257,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 別担当が固定head `24900ebcdd458ea874d2b5ce2e60037ad37e9fab` を独立レビュー。初回P1としてAPK-only MANUALの異常終了marker残留と、GitHub登録・Forgejo承認・共通PAT新規repoの初回Release確認が終了基準へ未反映の2件、P2として定期OFF後のbusy retry残留を指摘した。markerをSTARTUP/PERIODICだけへ限定し、各初回確認を共通 `manualCheck` に統合し、OFF時にanchor/retryを消去して修正・再試験した。期限到来Jobが別処理中の場合のbounded retryも追加。再レビューは指摘3件解消、未解決P0・P1・P2なし。
 - 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler・プロセス強制終了・時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認で、倫の意図審査後の重いCI・社長実機検収へ引き継ぐ。対象headのpull_request/push workflow runは0件で、重いCIを起動していない。
 - 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ返す。今回の複合イベント指示に従いGitHub Conversationへの追加通知コメントは投稿せず、PR本文と本記録を完了通知とする。
+
+### PR #30 倫の差戻し対応完了
+
+- 再発注コメントID `7668155638`、倫の指摘コメントID `7668155318`、開始head `7c700ce63ff68310ab521fab0d75a9e256a7f3e5`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。最新TASKのうち倫が指定した2件だけを修正した。
+- 定期Jobの実行をowner tokenで管理し、完了・停止・破棄・投入失敗のcallbackは自身のownerだけを解除・再予約する。さらに `JobInfo` の永続 `PersistableBundle` へ単調なgenerationを保存し、Binder越しで別インスタンスとなる `JobParameters` も `(jobId, generation)` で同じ実行へ対応付けた。旧Jobの遅延停止・完了・破棄callbackは新しい同一job IDのFutureやownerを解除せず、重複callbackも無害とした。
+- `MainActivity` のローカル照合を `onResume` へ戻し、`onPause → onResume` だけの復帰でも導入状態・保存APK・通知を照合する。初回表示では照合を1回だけ実行し、Release通信を開始するfirst-screen gateは `onStart` に独立して維持した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件成功。同一job IDの旧/新generation、Binder copy相当の別Key、旧owner・重複callback、復帰照合を含む。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check`、`MainActivity` の照合入口が1箇所である静的検査も成功した。実装・レビュー修正headは `aa1c7dc657dc9dad2fba4e672eefecac0425a0fa`。
+- 別担当が固定headを独立レビュー。初回P2としてjob IDだけで旧停止が新ownerを取り違える競合、再レビューP1として `JobParameters` のオブジェクト同一性がBinder越しに保証されない問題を検出した。永続generation方式へ修正して再試験し、最終再レビューは未解決P0・P1・P2なし。倫への引き継ぎを妨げる指摘なし。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler停止・再受付・プロセス破棄、時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。
