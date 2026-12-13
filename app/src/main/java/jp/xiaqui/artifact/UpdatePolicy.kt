@@ -52,6 +52,7 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
             .mapTo(mutableSetOf(), RetainedApk::name)
     }.orEmpty()
     val candidates = rows.filter { it.reacquirable && it.pkg !in unknownPackages &&
+        it.normalCandidate && it.signer.isNotBlank() && (it.pkg to it.signer) !in ambiguousGroups &&
         (!it.protected || it.name in superseded) && (it.name !in latestNormal || it.name in superseded) &&
         Triple(it.pkg,it.signer,it.code) !in ambiguous &&
         it.name !in recovery }
@@ -66,6 +67,13 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
         deleted += candidate.name
     }
     return deleted
+}
+
+internal fun retentionInstalled(result: Result<ApkInfo?>, absenceKnown: Boolean): ApkInfo? {
+    val installed=result.getOrThrow()
+    if (installed == null && !absenceKnown)
+        throw SecurityException("導入状態を未導入と断定できません。")
+    return installed
 }
 
 internal fun updateEligible(info: ApkInfo, local: ApkInfo?, api: Int) =

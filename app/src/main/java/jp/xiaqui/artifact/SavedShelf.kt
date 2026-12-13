@@ -214,6 +214,7 @@ internal class SavedShelf(private val context: Context) {
         val local = sizes.map { it.pkg }.distinct().associateWith {
             runCatching { Installation.installed(context, it) }
         }
+        val absenceKnown = Installation.absenceKnown(context)
         val rows = files.zip(sizes).map { (file, size) ->
             val r = records[file]
             val installed = local[size.pkg]?.getOrNull()
@@ -226,14 +227,18 @@ internal class SavedShelf(private val context: Context) {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
             val normalCandidate = r != null && normalOrigin(r) &&
+                r.optString("package").isNotBlank() && size.signer.isNotBlank() && size.code > 0 &&
                 !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
-            size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery,
+            size.copy(protected = size.protected || awaitingInstall || manualUpdate || !normalCandidate,
+                valid = compatibleRecovery,
                 normalCandidate = normalCandidate, replaceableUpdate = normalCandidate && !size.protected)
         }
-        return retentionPlan(rows, pkg, bytes, incoming) { local[it]?.getOrThrow() }
+        return retentionPlan(rows, pkg, bytes, incoming) {
+            retentionInstalled(local.getValue(it), absenceKnown)
+        }
             ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
     }
 
