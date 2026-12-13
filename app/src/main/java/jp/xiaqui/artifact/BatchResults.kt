@@ -116,6 +116,70 @@ internal class CoalescedAutoRequests {
     }
 }
 
+/**
+ * Owns the Activity-side lifetime of manual work as one atomic unit.
+ *
+ * A worker may finish after the UI has already accepted another operation. Keeping the state in
+ * this single synchronized slot prevents that old worker from clearing or releasing the newer
+ * operation. Release callbacks run outside the monitor and are consumed exactly once.
+ */
+internal class ManualOperationSlot {
+    internal class Operation internal constructor(
+        internal val id: Long,
+        internal val release: () -> Unit
+    )
+
+    private enum class State { ACCEPTED, STARTED }
+
+    private var serial = 0L
+    private var current: Operation? = null
+    private val states = mutableMapOf<Long, State>()
+
+    fun accept(release: () -> Unit): Operation {
+        var abandoned: Operation? = null
+        val operation = synchronized(this) {
+            current?.takeIf { states[it.id] == State.ACCEPTED }?.let {
+                states.remove(it.id)
+                abandoned = it
+            }
+            Operation(++serial, release).also {
+                states[it.id] = State.ACCEPTED
+                current = it
+            }
+        }
+        abandoned?.release?.invoke()
+        return operation
+    }
+
+    @Synchronized fun start(operation: Operation): Boolean {
+        if (states[operation.id] != State.ACCEPTED) return false
+        states[operation.id] = State.STARTED
+        return true
+    }
+
+    fun finish(operation: Operation) {
+        val release = synchronized(this) {
+            if (states.remove(operation.id) == null) null
+            else {
+                if (current === operation) current = null
+                operation.release
+            }
+        }
+        release?.invoke()
+    }
+
+    fun cancelPending(): Boolean {
+        val pending = synchronized(this) {
+            current?.takeIf { states[it.id] == State.ACCEPTED }?.also {
+                states.remove(it.id)
+                current = null
+            }
+        }
+        pending?.release?.invoke()
+        return pending != null
+    }
+}
+
 internal val appForeground = ForegroundGate()
 
 internal class ForegroundGate {
