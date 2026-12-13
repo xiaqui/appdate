@@ -6,7 +6,10 @@ import org.json.JSONObject
 import java.io.File
 
 /** Keep original filenames and v1 ledger keys; legacy files need no destructive migration. */
-internal class SavedShelf(private val context: Context) {
+internal class SavedShelf(private val context: Context,
+    private val apkDescribe: (File) -> ApkInfo = { Installation.describe(context,it) },
+    private val installedLookup: (String) -> ApkInfo? = { Installation.installed(context,it) },
+    private val absenceKnownLookup: () -> Boolean = { Installation.absenceKnown(context) }) {
     private val catalog = Catalog(context)
     private val integrity = ReleaseIntegrity(context)
     val dir = File(context.filesDir, "apks")
@@ -201,7 +204,7 @@ internal class SavedShelf(private val context: Context) {
     internal fun cleanupPlan(pkg: String, bytes: Long, incoming: IncomingUpdate): List<String> = synchronized(lock) {
         val files = dir.listFiles().orEmpty().filter(File::isFile)
         val records = files.associateWith(::record)
-        val inspected = files.associateWith { file -> runCatching { Installation.describe(context,file) } }
+        val inspected = files.associateWith { file -> runCatching { apkDescribe(file) } }
         val sizes = files.map { file ->
             val r = records[file]
             val actual = inspected.getValue(file).getOrNull()
@@ -219,9 +222,9 @@ internal class SavedShelf(private val context: Context) {
             return@synchronized emptyList()
         }
         val local = sizes.map { it.pkg }.distinct().associateWith {
-            runCatching { Installation.installed(context, it) }
+            runCatching { installedLookup(it) }
         }
-        val absenceKnown = Installation.absenceKnown(context)
+        val absenceKnown = absenceKnownLookup()
         val rows = files.zip(sizes).map { (file, size) ->
             val r = records[file]
             val actual = inspected.getValue(file).getOrNull()
@@ -270,7 +273,7 @@ internal class SavedShelf(private val context: Context) {
             if (!r.optBoolean("pending")) return@mapNotNull null
             val info=ApkInfo(r.optString("package"),r.optString("label",r.optString("package")),r.optString("versionName"),
                 r.optLong("versionCode"),r.optString("signer"),ApkSdk(r.optInt("minSdk"),r.optInt("targetSdk"),r.optInt("maxSdk")))
-            val local=runCatching { Installation.installed(context,info.pkg) }.getOrNull()
+            val local=runCatching { installedLookup(info.pkg) }.getOrNull()
             if (!file.isFile || local != null && local.signer==info.signer && local.code>=info.code) {
                 r.put("pending",false); ledger.edit().putString(file.name,r.toString()).commit()
                 return@mapNotNull null

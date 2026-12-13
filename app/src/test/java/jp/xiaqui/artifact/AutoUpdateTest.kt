@@ -146,6 +146,9 @@ class AutoUpdateTest {
         assertNull(retentionPlan(global,"pkg",100,IncomingUpdate("pkg",24,"BB",true)) { requested ->
             if (requested=="pkg") installed.copy(code=20) else null
         })
+        assertNull(retentionPlan(global,"pkg",100,IncomingUpdate("pkg",24,"AA",true)) { requested ->
+            if (requested=="pkg") throw SecurityException("lookup failed") else null
+        })
 
         val otherSigner=row(23).copy(name="bb-23.apk",signer="BB")
         assertEquals(listOf("bb-23.apk"),retentionPlan(listOf(row(21),row(22),otherSigner),

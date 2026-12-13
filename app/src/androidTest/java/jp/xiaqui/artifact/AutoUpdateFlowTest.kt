@@ -340,6 +340,61 @@ class AutoUpdateFlowTest {
             file.delete(); ledger.edit().remove(file.name).commit()
         }
     }
+    @Test fun controlledGenerationSaveCleansOldUpdateAndKeepsHistoryAndReady() {
+        val fixturePackage="jp.xiaqui.fixture.bubble"
+        val fixtureSigner="FIXTURE-SIGNER"
+        val installed=ApkInfo(fixturePackage,"Bubble","0.4.6",21,fixtureSigner,ApkSdk(23,35))
+        val described=mutableMapOf<String,ApkInfo>()
+        val shelf=SavedShelf(context,
+            apkDescribe={ file -> described[file.name] ?: Installation.describe(context,file) },
+            installedLookup={ pkg -> if(pkg==fixturePackage) installed else Installation.installed(context,pkg) },
+            absenceKnownLookup={ true })
+        val created=mutableListOf<File>()
+        val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
+        fun save(code: Long, version: String, body: Int): File {
+            val staged=File.createTempFile("controlled-generation-",".apk",context.cacheDir)
+            staged.writeBytes(ByteArray(32) { body.toByte() })
+            val name="bubble-$code.apk"
+            val info=installed.copy(code=code,version=version)
+            val asset=ReleaseApk(code,name,staged.length(),null,releaseId=code)
+            val binding=ReleaseBinding("github|retention/controlled",code,code,name,null)
+            return shelf.save(staged,name,info,"GitHub Release","retention/controlled","v$code",
+                asset,automatic=true,bindings=listOf(binding)).also {
+                    described[it.name]=info; created+=it
+                }
+        }
+        try {
+            val recovery=save(21,"0.4.6",21)
+            val oldUpdate=save(22,"0.5.0",22)
+            val newerUpdate=save(23,"0.5.1",23)
+            val newest=save(24,"0.4.7",24)
+            assertTrue(recovery.exists())
+            assertFalse(oldUpdate.exists())
+            assertTrue(newerUpdate.exists())
+            assertTrue(newest.exists())
+            assertTrue(shelf.describe(oldUpdate).contains("自動整理済み"))
+            val ready=shelf.ready().single { it.second.pkg==fixturePackage }
+            assertEquals(newest.canonicalFile,ready.first.canonicalFile)
+            assertEquals(24,ready.second.code)
+            assertEquals("0.4.7",ready.second.version)
+
+            val conflict=File.createTempFile("controlled-same-code-",".apk",context.cacheDir)
+            conflict.writeBytes(ByteArray(32) { 99 })
+            val conflictAsset=ReleaseApk(240,"bubble-24-other.apk",conflict.length(),null,releaseId=240)
+            val conflictBinding=ReleaseBinding("github|retention/controlled",240,240,
+                conflictAsset.name,null)
+            assertThrows(UpdateDeferred::class.java) {
+                shelf.save(conflict,conflictAsset.name,installed.copy(code=24,version="other"),
+                    "GitHub Release","retention/controlled","other",conflictAsset,
+                    bindings=listOf(conflictBinding))
+            }
+            assertTrue("Deferred distinct same-code input remains available to retry or discard",conflict.exists())
+            conflict.delete()
+        } finally {
+            created.filter(File::exists).forEach(shelf::delete)
+            val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
+        }
+    }
     @Test fun identicalApkBytesAreReusedAcrossReleaseAssets() {
         val shelf=SavedShelf(context)
         val source=File(context.applicationInfo.sourceDir)

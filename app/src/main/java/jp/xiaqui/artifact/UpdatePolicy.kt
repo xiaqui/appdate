@@ -32,6 +32,7 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
         .associateWith { runCatching { installed(it) } }
     val locals=lookups.mapValues { it.value.getOrNull() }
     val unknownPackages=lookups.filterValues { it.isFailure }.keys
+    if (incoming != null && incoming.pkg in unknownPackages) return null
     if (incoming != null && locals[incoming.pkg]?.let { it.signer != incoming.signer } == true) return null
     val recovery=rows.filter { r ->
         val local=locals[r.pkg]
