@@ -1,6 +1,16 @@
 # TASK — AppDate 統合の次工程
 
-## 現在のWork実行対象（唯一）：0.9.16/code33 新規起動だけの自動確認・前回確認基準の1時間定期確認（2026-12-13 社長発注）
+## 現在のWork実行対象（唯一）
+
+なし。0.9.16/code33は検収・merge済み。次の製品Workは保存APKの自動整理改善（Issue #10）を優先する。社長の別途「たすk」までは未発注・実装禁止。
+
+## 完了：0.9.16/code33 新規起動だけの自動確認・前回確認基準の1時間定期確認（2026-12-13）
+
+- [PR #30](https://github.com/xiaqui/appdate/pull/30)、承認head `4a35014c04f75eef9482e0d49461f16e1216e6a0`、merge `6c9155dbde50049fd4069cb17d1dae35c23c6b2e`。社長「まじおk」を[総合検収承認として記録](https://github.com/xiaqui/appdate/pull/30#issuecomment-7672381452)、merged=true・main一致確認。個々の実機結果は未報告。
+- 初回CIは旧6時間期待とAPI29通知timeoutで失敗。計装試験のみ修正、軽量JUnit40/Python36、独立レビュー合格報告。原文未確認。[最終CI](https://github.com/xiaqui/appdate/actions/runs/49109430193) verify・API23/24/29/34全成功。[配送](https://github.com/xiaqui/appdate/actions/runs/49110012504) select/build/deliver/notify全成功。[v0.9.16](https://github.com/xiaqui/appdate/releases/tag/v0.9.16) は通常公開、承認head・tag・code33・Release本文・APKとSHA256SUMS・[完了通知](https://github.com/xiaqui/appdate/pull/30#issuecomment-7672310771)照合済み。APK SHA-256（Release metadata）`4e95ba91dc5c8a8ca880469e0629d7e334af50c964248343fe7de836b3c36683`、実体の独立再取得なし。再build・再署名・再配送なし。
+- 並行配送の予約試行はCI失敗と予約遅延により未配送で終了。社長決定により基盤改修保留、通常の全CI後の自動配送に復帰。
+
+### 旧実行仕様（完了済み・再実行禁止）：0.9.16/code33（2026-12-13）
 
 repo: xiaqui/appdate
 parent: appdate.rin
@@ -110,9 +120,13 @@ parent: appdate.rin
 
 ## 後続計画（現在のWork実行対象外）
 
-軽量UI製品PRは検収・merge済み。通知不具合の最小修正（merge済み、本番実証済み）→起動時・定期確認の重複排除（merge済み）→新規起動だけの自動確認・前回確認基準の1時間定期確認（現行TASK）→Release詳細表示→Python検収→恋ちゃんUI。各段階は倫が現行状態を確認してTASKを切替。製品PRではRELEASE.md、意図審査、全4OS CI、自動通常配送、通知、AppDate自己更新・既存データ保持、社長まじおk、倫merge、再配送なしを確認する。
+軽量UI製品PRは検収・merge済み。通知不具合の最小修正（merge済み、本番実証済み）→起動時・定期確認の重複排除（merge済み）→新規起動だけの自動確認・前回確認基準の1時間定期確認（merge済み）→保存APKの自動整理改善（次の未発注候補）→Release詳細表示→Python検収→恋ちゃんUI。各段階は倫が現行状態を確認してTASKを切替。製品PRではRELEASE.md、意図審査、全4OS CI、自動通常配送、通知、AppDate自己更新・既存データ保持、社長まじおk、倫merge、再配送なしを確認する。
 
 Pythonはdocs/ROADMAP_PYTHON_ACCEPTANCE_JA.mdを参照、Download同名上書き・保存成功通知。以下の旧工程Bの仕様は後続として保全する。
+
+### 後続優先：保存APKの自動整理改善（未発注）
+
+- [Issue #10の追加TODO](https://github.com/xiaqui/appdate/issues/10#issuecomment-7669597201)を次回優先。Bubbleのcode21導入・22/23未導入更新・24取得（版名0.4.7）の保存上限事例を再現し、同一package/署名の最新有効更新を残して古い再取得可能な更新を安全に整理する。新APKの正常保存を条件とし、使用中・復旧候補・再取得不能・識別/検証不明は保護する。失敗時の既存APK保持・履歴・署名/ハッシュ境界・既存上限を維持。着手時に詳細仕様と版番号を確定し、別途「たすk」を受領するまで実装しない。
 
 ### 後続：AppDate Release詳細表示（未発注・版番号は着手時に確定）
 
