@@ -39,6 +39,26 @@ internal fun periodicRetryPlan(now: Long, retryAfter: Long,
 
 internal fun tracksAutomaticCheck(trigger: AutoTrigger) = trigger != AutoTrigger.MANUAL
 
+/** Only the current JobService callback may release and reschedule the periodic job. */
+internal class PeriodicJobOwnership {
+    private var serial = 0L
+    private var owner = 0L
+
+    @Synchronized fun acquire(): Long {
+        val token = ++serial
+        owner = token
+        return token
+    }
+
+    @Synchronized fun active() = owner != 0L
+
+    @Synchronized fun release(token: Long): Boolean {
+        if (owner != token) return false
+        owner = 0L
+        return true
+    }
+}
+
 /**
  * Computes the next one-hour deadline using wall time so it survives process/device restarts.
  * A future timestamp means the wall clock moved backwards; rebasing to now avoids a long lockout.

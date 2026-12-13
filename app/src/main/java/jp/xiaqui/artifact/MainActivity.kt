@@ -285,7 +285,6 @@ open class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        AutoUpdates.reconcileAsync(this)
         if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
     }
     override fun onResume() {
@@ -293,6 +292,7 @@ open class MainActivity : Activity() {
         resumed = true
         installAttempt?.onSuccess = ::offerInstalledApp
         installAttempt?.updateForeground(hasWindowFocus())
+        AutoUpdates.reconcileAsync(this)
         offerInstalledApp()
     }
 

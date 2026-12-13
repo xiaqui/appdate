@@ -222,7 +222,7 @@ internal object AutoUpdates {
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
     private val manualRefreshAccepted=AtomicBoolean(false)
-    private val periodicJobActive=AtomicBoolean(false)
+    private val periodicJobs=PeriodicJobOwnership()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
@@ -251,7 +251,7 @@ internal object AutoUpdates {
         val manager=app.getSystemService(JobScheduler::class.java)
         val settings=AutoSettings(app)
         if(!settings.periodicEnabled) { manager.cancel(JOB); return }
-        if (periodicJobActive.get()) return
+        if (periodicJobs.active()) return
         val now=System.currentTimeMillis()
         val rawRetry=settings.prefs.getLong(PERIODIC_RETRY_AFTER,0L)
         val retry=periodicRetryPlan(now,rawRetry,BUSY_RETRY)
@@ -270,7 +270,7 @@ internal object AutoUpdates {
             .putLong(INITIAL_ANCHOR,now).remove(RUNNING_CHECK_PROCESS)
             .remove(PERIODIC_RETRY_AFTER).commit()
         // The active Job reschedules only after jobFinished; replacing its own ID here can stop it.
-        if (!periodicJobActive.get()) schedule(context)
+        if (!periodicJobs.active()) schedule(context)
     }
 
     private fun periodicDue(context: Context): Boolean {
@@ -297,25 +297,19 @@ internal object AutoUpdates {
         context.getSystemService(JobScheduler::class.java).schedule(
             JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java)).setOverrideDeadline(0).build())
     }
+    fun beginPeriodicJob() = periodicJobs.acquire()
     fun submit(context: Context, finished: () -> Unit): Future<*> {
         val app=context.applicationContext
-        periodicJobActive.set(true)
-        return try {
-            executor.submit {
-                try {
-                    if (periodicDue(app)) runAutomatic(app,AutoTrigger.PERIODIC)
-                } finally {
-                    finished()
-                }
+        return executor.submit {
+            try {
+                if (periodicDue(app)) runAutomatic(app,AutoTrigger.PERIODIC)
+            } finally {
+                finished()
             }
-        } catch (failure: RuntimeException) {
-            periodicJobActive.set(false)
-            throw failure
         }
     }
-    fun periodicJobFinished(context: Context) {
-        periodicJobActive.set(false)
-        schedule(context.applicationContext)
+    fun periodicJobFinished(context: Context, token: Long) {
+        if (periodicJobs.release(token)) schedule(context.applicationContext)
     }
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
@@ -604,24 +598,44 @@ internal object AutoUpdates {
 class UpdateJobService : JobService() {
     private val tasks=mutableMapOf<Int,Future<*>>()
     private val tokens=mutableMapOf<Int,Int>()
+    private val periodicOwners=mutableMapOf<Int,Long>()
     private var serial=0
     override fun onStartJob(params: JobParameters): Boolean {
         val token=++serial; tokens[params.jobId]=token
+        val periodicOwner=if(params.jobId==42042) AutoUpdates.beginPeriodicJob() else null
+        periodicOwner?.let { periodicOwners[params.jobId]=it }
         val done: () -> Unit = { android.os.Handler(mainLooper).post {
             if(tokens[params.jobId]==token) {
                 tasks.remove(params.jobId); tokens.remove(params.jobId); jobFinished(params,false)
-                if (params.jobId==42042) AutoUpdates.periodicJobFinished(this)
+                periodicOwners.remove(params.jobId)?.let { AutoUpdates.periodicJobFinished(this,it) }
             }
         }; Unit }
-        tasks[params.jobId]=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
+        try {
+            tasks[params.jobId]=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
+        } catch (failure: RuntimeException) {
+            tokens.remove(params.jobId)
+            periodicOwners.remove(params.jobId)?.let { owner ->
+                android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+            }
+            return false
+        }
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
         tokens.remove(params.jobId); tasks.remove(params.jobId)?.cancel(true)
-        if (params.jobId==42042) android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this) }
+        periodicOwners.remove(params.jobId)?.let { owner ->
+            android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+        }
         return false
     }
-    override fun onDestroy() { tasks.values.forEach { it.cancel(true) }; tasks.clear(); tokens.clear(); super.onDestroy() }
+    override fun onDestroy() {
+        tasks.values.forEach { it.cancel(true) }; tasks.clear(); tokens.clear()
+        val owners=periodicOwners.values.toList(); periodicOwners.clear()
+        owners.forEach { owner ->
+            android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+        }
+        super.onDestroy()
+    }
 }
 class UpdateEvents : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

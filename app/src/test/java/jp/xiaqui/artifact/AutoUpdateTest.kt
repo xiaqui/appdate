@@ -200,6 +200,18 @@ class AutoUpdateTest {
         assertEquals(RetryPlan(now+60_000L,60_000L),periodicRetryPlan(now,now+60_000L))
         assertEquals(RetryPlan(now+900_000L,900_000L),periodicRetryPlan(now,Long.MAX_VALUE))
     }
+
+    @Test fun onlyTheCurrentPeriodicJobCallbackCanReleaseOwnership() {
+        val jobs=PeriodicJobOwnership()
+        val old=jobs.acquire()
+        val current=jobs.acquire()
+        assertTrue(jobs.active())
+        assertFalse(jobs.release(old)) // delayed stop/destroy callback from the old Job
+        assertTrue(jobs.active())
+        assertTrue(jobs.release(current))
+        assertFalse(jobs.active())
+        assertFalse(jobs.release(current)) // duplicate completion is harmless
+    }
     @Test fun oldManualFinishCannotClearANewerPendingOperation() {
         val released=mutableListOf<String>()
         val slot=ManualOperationSlot()
