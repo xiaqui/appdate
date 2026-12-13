@@ -265,6 +265,57 @@ class AutoUpdateTest {
         during.finish(running,"same",100)
         assertNotNull(during.begin(during.request(AutoTrigger.STARTUP,101),"same"))
     }
+    @Test fun oldManualFinishCannotClearANewerPendingOperation() {
+        val released=mutableListOf<String>()
+        val slot=ManualOperationSlot()
+        val checks=AutoCheckCoalescer()
+        fun accept(label: String): ManualOperationSlot.Operation {
+            val gate=checks.beginManualOperation()
+            return slot.accept {
+                checks.finishManualOperation(gate)
+                released.add(label)
+            }
+        }
+        val old=accept("old")
+        assertTrue(slot.start(old))
+        val newer=accept("new")
+
+        // This is the rejected interleaving: the old worker exits after a new operation is stored.
+        slot.finish(old)
+        assertEquals(listOf("old"),released)
+        assertTrue(slot.cancelPending())
+        assertEquals(listOf("old","new"),released)
+        assertFalse(slot.start(newer))
+
+        // Worker/cancel cleanup may race or repeat, but each gate is released only once.
+        slot.finish(old)
+        slot.finish(newer)
+        assertFalse(slot.cancelPending())
+        assertEquals(listOf("old","new"),released)
+
+        // With both manual gates released, a successful entry can cover one opposite request.
+        val automatic=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
+        checks.finish(automatic,"same",100)
+        assertNull(checks.begin(checks.request(AutoTrigger.PERIODIC,101),"same"))
+    }
+    @Test fun overlappingStartedManualOperationsReleaseIndependentlyOnce() {
+        var oldReleases=0
+        var newReleases=0
+        val slot=ManualOperationSlot()
+        val old=slot.accept { oldReleases++ }
+        assertTrue(slot.start(old))
+        val newer=slot.accept { newReleases++ }
+        assertTrue(slot.start(newer))
+
+        slot.finish(old)
+        slot.finish(old)
+        assertEquals(1,oldReleases)
+        assertEquals(0,newReleases)
+        assertFalse(slot.cancelPending()) // Started work belongs to its worker's finally block.
+        slot.finish(newer)
+        slot.finish(newer)
+        assertEquals(1,newReleases)
+    }
     @Test fun startupPayloadCoalescingPreservesOneNewRequestDuringWork() {
         val pending=CoalescedAutoRequests()
         fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,id)
