@@ -12,7 +12,6 @@ import android.view.WindowManager
 import android.widget.*
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun protectSensitiveDialog(dialog: AlertDialog) {
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -138,8 +137,7 @@ class StoreActivity : Activity() {
         if (key == "phase" || key == "checked" || key == "summary") requestRedraw()
     }
     private var busy = false
-    @Volatile private var manualCoverage: AutoUpdates.ManualCoverage? = null
-    @Volatile private var manualCoverageStarted: AtomicBoolean? = null
+    private val manualOperations = ManualOperationSlot()
     private var operationStage: TextView? = null
     private var settings = false
     private var shelf = false
@@ -192,9 +190,7 @@ class StoreActivity : Activity() {
     }
     override fun onDestroy() {
         executor.shutdownNow()
-        if (manualCoverageStarted?.get() != true) manualCoverage?.finish()
-        manualCoverage=null
-        manualCoverageStarted=null
+        manualOperations.cancelPending()
         super.onDestroy()
     }
 
@@ -252,31 +248,21 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun finishManualCoverage(coverage: AutoUpdates.ManualCoverage) {
-        coverage.finish()
-        if (manualCoverage === coverage) {
-            manualCoverage=null
-            manualCoverageStarted=null
-        }
-    }
-
     private fun <T> manualWork(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
         done: (T) -> Unit = { render() }) {
         if (busy) return
         val coverage=AutoUpdates.manualOperation()
-        val started=AtomicBoolean(false)
-        manualCoverage=coverage
-        manualCoverageStarted=started
+        val manual=manualOperations.accept(coverage::finish)
         try {
             work(title, {
-                started.set(true)
+                if (!manualOperations.start(manual)) throw InterruptedException()
                 try {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     run()
-                } finally { finishManualCoverage(coverage) }
+                } finally { manualOperations.finish(manual) }
             }, failed, done)
         } catch (failure: RuntimeException) {
-            finishManualCoverage(coverage)
+            manualOperations.finish(manual)
             throw failure
         }
     }
