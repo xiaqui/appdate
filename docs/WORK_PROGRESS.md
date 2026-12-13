@@ -266,3 +266,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件成功。同一job IDの旧/新generation、Binder copy相当の別Key、旧owner・重複callback、復帰照合を含む。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check`、`MainActivity` の照合入口が1箇所である静的検査も成功した。実装・レビュー修正headは `aa1c7dc657dc9dad2fba4e672eefecac0425a0fa`。
 - 別担当が固定headを独立レビュー。初回P2としてjob IDだけで旧停止が新ownerを取り違える競合、再レビューP1として `JobParameters` のオブジェクト同一性がBinder越しに保証されない問題を検出した。永続generation方式へ修正して再試験し、最終再レビューは未解決P0・P1・P2なし。倫への引き継ぎを妨げる指摘なし。
 - 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler停止・再受付・プロセス破棄、時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。
+
+### PR #30 倫のCI差戻し対応完了
+
+- 再発注コメントID `7668700016`、倫のCI指摘コメントID `7668699579`、開始head `42e3f924ab5f4fc84d576355401129a91d6daa78`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`（TASK blob `25440466fe7a944dc6e9a4e677dcfe311132f142`）。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
+- CI run 49083137796はverify成功、API23/24/29/34のdevice jobが全て旧6時間periodic job期待で失敗し、API29では通知fixtureの5秒timeoutも併発していた。製品側は既に永続単発Jobと最新の実確認終了から1時間後の仕様を実装済みであり、製品・workflowは変更せず `AutoUpdateFlowTest.kt` だけを更新した。
+- 定期Job試験を、初回anchor、永続・非periodic単発Job、最新の実確認終了による1時間延期、generation前進、期限前の旧Job no-op、OFF時のJob/anchor/retry解除、起動時・取得設定との独立性を検証する決定的な内容へ置換した。API23を含め `minLatencyMillis` を直接確認し、期限前no-opは終了時刻を30分前へ固定して誤実行を見逃さない。androidTest全体を検索し、旧6時間値・旧interval期待の残存がないことを確認した。
+- API29通知timeoutは、Catalogに属さない直接 `publishReady` fixtureが、先行試験から非同期で残った正規reconcileにより空集合として取り消される競合が原因だった。fixture作成前にreconcile Jobを取消し、main idleと同じsingle-thread executor上のreconcile barrierで先行queueを排出するようにした。5秒timeout、通知表示、通知タップの検証は維持し、timeout延長や検証削除はしていない。
+- Android 35 stub環境でmain Kotlin全ソース、単体試験ソース、変更したinstrumentation sourceをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。固定head `86f0a66e0cae6e4e38eeb406265a9ffd3f039c67` の独立レビュー初回で、期限前no-opの同一millisecond偽陰性とAPI23の遅延未検証をP2として検出し、上記の固定時刻化とAPI条件撤去後に再試験した。再レビュー最終判定は未解決P0・P1・P2なし。
+- API23/24/29/34の実instrumentation再実行、正式Gradle unit/lint/build、実端末検証は未実施で、CI成功を主張しない。自己承認、倫の意図審査、`verify-preview`・重いCIの起動/再実行、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。本記録を含む最終headはPR #30の完了通知に記載する。
