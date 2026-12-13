@@ -617,7 +617,7 @@ class StoreActivity : Activity() {
                         work("登録を保存・初回確認中…", {
                             synchronized(updateCheckLock) {
                                 val added = RepoMigration(this, catalog, vault).register(name, previews)
-                                refreshFromUi(added)
+                                AutoUpdates.manualCheck(this) { refreshFromUi(added) }
                                 catalog.convergeSources()
                                 added
                             }
@@ -738,9 +738,12 @@ class StoreActivity : Activity() {
                 work("配布元を登録・初回確認中…", {
                     synchronized(updateCheckLock) {
                         val approval = service.approveForgejo(selectedCandidates)
-                        approval.approved.distinctBy { it.repo }.forEach {
-                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            catalog.get(it.repo)?.let(::refreshFromUi)
+                        val approved=approval.approved.distinctBy { it.repo }
+                        if (approved.isNotEmpty()) AutoUpdates.manualCheck(this) {
+                            approved.forEach {
+                                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                                catalog.get(it.repo)?.let(::refreshFromUi)
+                            }
                         }
                         catalog.convergeSources()
                         approval
@@ -763,7 +766,7 @@ class StoreActivity : Activity() {
                 val completion = completeRepoImport(report, returnHome) { repo ->
                     val registration = catalog.get(repo)
                     if (registration == null) false else {
-                        refreshFromUi(registration)
+                        AutoUpdates.manualCheck(this) { refreshFromUi(registration) }
                         val result = catalog.get(repo)
                         result != null && result.checked > 0L && result.error.isEmpty()
                     }

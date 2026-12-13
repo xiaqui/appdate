@@ -24,6 +24,21 @@ internal data class PeriodicPlan(val base: Long, val deadline: Long, val delay: 
     val due: Boolean get() = delay == 0L
 }
 
+internal data class RetryPlan(val after: Long, val delay: Long)
+
+internal fun periodicRetryPlan(now: Long, retryAfter: Long,
+    retryWindow: Long = 15L * 60L * 1000L): RetryPlan {
+    require(retryWindow > 0)
+    val after = when {
+        retryAfter <= now -> 0L
+        retryAfter > now + retryWindow -> now + retryWindow
+        else -> retryAfter
+    }
+    return RetryPlan(after,(after-now).coerceAtLeast(0L))
+}
+
+internal fun tracksAutomaticCheck(trigger: AutoTrigger) = trigger != AutoTrigger.MANUAL
+
 /**
  * Computes the next one-hour deadline using wall time so it survives process/device restarts.
  * A future timestamp means the wall clock moved backwards; rebasing to now avoids a long lockout.

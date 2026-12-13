@@ -187,6 +187,19 @@ class AutoUpdateTest {
         assertNull(recoveredCheckFinish("same-process","same-process",12_345L))
         assertNull(recoveredCheckFinish(null,"new-process",12_345L))
     }
+
+    @Test fun apkOnlyManualPathDoesNotOwnAnActualCheckMarker() {
+        assertTrue(tracksAutomaticCheck(AutoTrigger.STARTUP))
+        assertTrue(tracksAutomaticCheck(AutoTrigger.PERIODIC))
+        assertFalse(tracksAutomaticCheck(AutoTrigger.MANUAL))
+    }
+
+    @Test fun aBusyPeriodicJobGetsABoundedRetryWithoutMovingTheDeadline() {
+        val now=1_000_000L
+        assertEquals(RetryPlan(0,0),periodicRetryPlan(now,now-1))
+        assertEquals(RetryPlan(now+60_000L,60_000L),periodicRetryPlan(now,now+60_000L))
+        assertEquals(RetryPlan(now+900_000L,900_000L),periodicRetryPlan(now,Long.MAX_VALUE))
+    }
     @Test fun oldManualFinishCannotClearANewerPendingOperation() {
         val released=mutableListOf<String>()
         val slot=ManualOperationSlot()

@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val LAST_CHECK_FINISHED="last-actual-check-finished-v1"
 private const val INITIAL_ANCHOR="periodic-initial-anchor-v1"
 private const val RUNNING_CHECK_PROCESS="actual-check-running-process-v1"
+private const val PERIODIC_RETRY_AFTER="periodic-retry-after-v1"
 
 internal class AutoSettings(context: Context) {
     val prefs=context.getSharedPreferences("automatic-updates-v1",Context.MODE_PRIVATE)
@@ -37,7 +38,8 @@ internal class AutoSettings(context: Context) {
             System.currentTimeMillis())?.let { recovered ->
             // This is a scheduling baseline only. BatchResults separately keeps the run interrupted.
             prefs.edit().putLong(LAST_CHECK_FINISHED,recovered)
-                .putLong(INITIAL_ANCHOR,recovered).remove(RUNNING_CHECK_PROCESS).commit()
+                .putLong(INITIAL_ANCHOR,recovered).remove(RUNNING_CHECK_PROCESS)
+                .remove(PERIODIC_RETRY_AFTER).commit()
         }
     }
     var startupEnabled: Boolean
@@ -47,7 +49,7 @@ internal class AutoSettings(context: Context) {
         get()=prefs.getBoolean("periodic",false)
         set(value) {
             val edit=prefs.edit().putBoolean("periodic",value)
-            if (!value) edit.remove("periodic-initial-anchor-v1")
+            if (!value) edit.remove(INITIAL_ANCHOR).remove(PERIODIC_RETRY_AFTER)
             edit.commit()
         }
     var downloadEnabled: Boolean
@@ -215,6 +217,7 @@ internal fun manualRefreshBusy(accepted: AtomicBoolean, running: AtomicBoolean):
 internal object AutoUpdates {
     private const val JOB=42042
     private const val CHECK_INTERVAL=60L*60L*1000L
+    private const val BUSY_RETRY=15L*60L*1000L
     private const val CHANNEL="prepared-updates"
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
@@ -249,7 +252,12 @@ internal object AutoUpdates {
         val settings=AutoSettings(app)
         if(!settings.periodicEnabled) { manager.cancel(JOB); return }
         if (periodicJobActive.get()) return
-        val delay=plan(settings,System.currentTimeMillis()).delay
+        val now=System.currentTimeMillis()
+        val rawRetry=settings.prefs.getLong(PERIODIC_RETRY_AFTER,0L)
+        val retry=periodicRetryPlan(now,rawRetry,BUSY_RETRY)
+        if (retry.after > 0L && retry.after != rawRetry)
+            settings.prefs.edit().putLong(PERIODIC_RETRY_AFTER,retry.after).commit()
+        val delay=maxOf(plan(settings,now).delay,retry.delay)
         manager.schedule(JobInfo.Builder(JOB,ComponentName(context,UpdateJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(delay).setPersisted(true)
             .setBackoffCriteria(30*60*1000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
@@ -259,14 +267,22 @@ internal object AutoUpdates {
         val settings=AutoSettings(context)
         val now=System.currentTimeMillis()
         settings.prefs.edit().putLong(LAST_CHECK_FINISHED,now)
-            .putLong(INITIAL_ANCHOR,now).remove(RUNNING_CHECK_PROCESS).commit()
+            .putLong(INITIAL_ANCHOR,now).remove(RUNNING_CHECK_PROCESS)
+            .remove(PERIODIC_RETRY_AFTER).commit()
         // The active Job reschedules only after jobFinished; replacing its own ID here can stop it.
         if (!periodicJobActive.get()) schedule(context)
     }
 
     private fun periodicDue(context: Context): Boolean {
         val settings=AutoSettings(context)
-        return settings.periodicEnabled && plan(settings,System.currentTimeMillis()).due
+        val now=System.currentTimeMillis()
+        return settings.periodicEnabled &&
+            settings.prefs.getLong(PERIODIC_RETRY_AFTER,0L) <= now && plan(settings,now).due
+    }
+
+    private fun deferBusyPeriodic(context: Context) {
+        AutoSettings(context).prefs.edit()
+            .putLong(PERIODIC_RETRY_AFTER,System.currentTimeMillis()+BUSY_RETRY).commit()
     }
 
     fun startup(context: Context) {
@@ -410,6 +426,7 @@ internal object AutoUpdates {
         val prefs=settings.prefs
         if (!running.compareAndSet(false,true)) {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
+            else if (trigger==AutoTrigger.PERIODIC) deferBusyPeriodic(context)
             return false
         }
         prefs.edit().putLong("running-redraw",System.currentTimeMillis()).commit()
@@ -426,7 +443,8 @@ internal object AutoUpdates {
             // A persisted finish may have moved the deadline after this Job was queued.
             if (trigger==AutoTrigger.PERIODIC && !periodicDue(context)) return false
             try {
-            prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
+            if (tracksAutomaticCheck(trigger))
+                prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
             prefs.edit().putLong("attempt",System.currentTimeMillis())
                 .putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
@@ -519,7 +537,7 @@ internal object AutoUpdates {
             completed = failures==0 && held==0
             } finally {
                 // MANUAL here is an APK download-only path. Metadata checks use manualCheck().
-                if (!manual) recordCheckFinished(context)
+                if (tracksAutomaticCheck(trigger)) recordCheckFinished(context)
             }
             }
         } catch(e: Exception) {
