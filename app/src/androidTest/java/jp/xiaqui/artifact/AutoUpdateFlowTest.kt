@@ -344,6 +344,30 @@ class AutoUpdateFlowTest {
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }
+    @Test fun realApkIdentityWithSameCodeIsNeverAutoDeletedAsAGeneration() {
+        val shelf=SavedShelf(context)
+        val source=File(context.applicationInfo.sourceDir)
+        val actual=Installation.describe(context,source)
+        val created=mutableListOf<File>()
+        fun save(id: Long): File {
+            val staged=File.createTempFile("same-code-",".apk",context.cacheDir)
+            source.copyTo(staged,overwrite=true)
+            val asset=ReleaseApk(id,"same-$id.apk",source.length(),null,releaseId=id)
+            return shelf.save(staged,asset.name,actual,"GitHub Release","retention/same-code",
+                "v$id",asset).also { created+=it }
+        }
+        try {
+            save(1); save(2); save(3)
+            val before=created.map { it.name to sha256File(it) }.toMap()
+            assertThrows(UpdateDeferred::class.java) { save(4) }
+            assertEquals(before,created.filter(File::isFile).associate { it.name to sha256File(it) })
+            assertTrue(created.all(File::isFile))
+        } finally {
+            created.filter(File::exists).forEach(shelf::delete)
+            val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
+            val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
+        }
+    }
     @Test fun vpnWifiPreferenceDefaultsOffAndPersistsIndependently() {
         val settings = AutoSettings(context)
         val original = settings.vpnWifiAllowed

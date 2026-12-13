@@ -166,18 +166,10 @@ internal class SavedShelf(private val context: Context) {
             reserved?.takeUnless(File::exists)?.let { ledger.edit().remove(it.name).commit() }
             throw failure
         }
-        var removed = 0
-        try {
-            for (old in plan) {
-                removeRetainedApk(old)
-                removed++
-            }
-        } catch (failure: ImportFailure) {
-            if (removed == 0) {
+        completeRetention(plan, ::removeRetainedApk) {
+            if (saved.exists()) {
                 if (saved.delete()) ledger.edit().remove(saved.name).commit()
-                throw failure
             }
-            throw ImportFailure("古いAPKの整理が一部失敗しました。失われた更新候補を作らないため、新しいAPKと整理済み履歴を保持します。")
         }
         if (plan.isNotEmpty()) onCleanup(plan.size)
         saved
@@ -220,11 +212,11 @@ internal class SavedShelf(private val context: Context) {
         }
         if (storageFits(sizes, pkg, bytes)) return emptyList()
         val local = sizes.map { it.pkg }.distinct().associateWith {
-            runCatching { Installation.installed(context, it) }.getOrNull()
+            runCatching { Installation.installed(context, it) }
         }
         val rows = files.zip(sizes).map { (file, size) ->
             val r = records[file]
-            val installed = local[size.pkg]
+            val installed = local[size.pkg]?.getOrNull()
             val awaitingInstall = r?.optBoolean("pending") == true &&
                 (installed == null || installed.signer != size.signer || installed.code < size.code)
             val manualUpdate = installed != null && installed.signer == size.signer && installed.code < size.code
@@ -233,15 +225,15 @@ internal class SavedShelf(private val context: Context) {
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
-            val releaseUpdate = manualUpdate && !size.protected && r != null && normalOrigin(r) &&
+            val normalCandidate = !size.protected && r != null && normalOrigin(r) &&
                 !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
                 ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
                 } && runCatching { authorizedHash(file, r) }.isSuccess
             size.copy(protected = size.protected || awaitingInstall || manualUpdate, valid = compatibleRecovery,
-                updateCandidate = manualUpdate, replaceableUpdate = releaseUpdate)
+                normalCandidate = normalCandidate, replaceableUpdate = normalCandidate)
         }
-        return retentionPlan(rows, pkg, bytes, incoming) { local[it] }
+        return retentionPlan(rows, pkg, bytes, incoming) { local[it]?.getOrThrow() }
             ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
     }
 

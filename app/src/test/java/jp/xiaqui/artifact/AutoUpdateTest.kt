@@ -48,9 +48,9 @@ class AutoUpdateTest {
     @Test fun higherVerifiedUpdateReplacesOnlyOlderSafeGeneration() {
         val local=installed.copy(code=21)
         val rows=listOf(
-            row(21).copy(valid=true),
-            row(22,pending=true).copy(updateCandidate=true,replaceableUpdate=true),
-            row(23,pending=true).copy(updateCandidate=true,replaceableUpdate=true)
+            row(21).copy(valid=true,normalCandidate=true,replaceableUpdate=true),
+            row(22,pending=true).copy(normalCandidate=true,replaceableUpdate=true),
+            row(23,pending=true).copy(normalCandidate=true,replaceableUpdate=true)
         )
         val incoming=IncomingUpdate("pkg",24,"AA",valid=true)
         assertEquals(listOf("pkg~22.apk"),retentionPlan(rows,"pkg",100,incoming){local})
@@ -59,14 +59,16 @@ class AutoUpdateTest {
         assertNull(retentionPlan(rows,"pkg",100,incoming.copy(valid=false)){local})
         assertNull(retentionPlan(rows,"pkg",100,incoming.copy(signer="BB")){local})
         assertEquals(listOf("pkg~21.apk"),retentionPlan(rows,"pkg",100,incoming){null})
+        assertEquals(listOf("pkg~21.apk"),retentionPlan(rows,"pkg",100,incoming.copy(code=20)){null})
+        assertNull(retentionPlan(rows,"pkg",100,incoming){throw SecurityException()})
     }
 
     @Test fun ambiguousOrUnsafeUpdatesRemainProtected() {
         val local=installed.copy(code=21)
-        val recovery=row(21).copy(valid=true)
-        val duplicateA=row(22,pending=true).copy(name="a.apk",updateCandidate=true,replaceableUpdate=true)
-        val duplicateB=row(22,pending=true).copy(name="b.apk",updateCandidate=true,replaceableUpdate=true)
-        val newest=row(23,pending=true).copy(name="newest.apk",updateCandidate=true,replaceableUpdate=true)
+        val recovery=row(21).copy(valid=true,normalCandidate=true,replaceableUpdate=true)
+        val duplicateA=row(22,pending=true).copy(name="a.apk",normalCandidate=true,replaceableUpdate=true)
+        val duplicateB=row(22,pending=true).copy(name="b.apk",normalCandidate=true,replaceableUpdate=true)
+        val newest=row(23,pending=true).copy(name="newest.apk",normalCandidate=true,replaceableUpdate=true)
         assertNull(retentionPlan(listOf(recovery,duplicateA,duplicateB,newest),"pkg",100,
             IncomingUpdate("pkg",24,"AA",true)){local})
         assertNull(retentionPlan(listOf(recovery,duplicateA.copy(replaceableUpdate=false),
@@ -78,6 +80,40 @@ class AutoUpdateTest {
         val unsafeUpper=newest.copy(code=25,name="unsafe-upper.apk",replaceableUpdate=false)
         assertNull(retentionPlan(listOf(recovery,duplicateA,unsafeUpper),"pkg",100,
             IncomingUpdate("pkg",24,"AA",true)){local})
+    }
+
+    @Test fun uninstalledManualAndAutomaticReleasesKeepTheirHighestCode() {
+        fun saved(code: Long, protected: Boolean) = row(code,pending=protected).copy(
+            normalCandidate=true,replaceableUpdate=true)
+        val manual=listOf(saved(21,false),saved(22,false),saved(23,false))
+        assertEquals(listOf("pkg~21.apk"),retentionPlan(manual,"pkg",100,
+            IncomingUpdate("pkg",20,"AA",true)){null})
+        assertEquals(listOf("pkg~21.apk"),retentionPlan(manual,"pkg",100,
+            IncomingUpdate("pkg",23,"AA",true)){null})
+        val automatic=listOf(saved(21,true),saved(22,true),saved(23,true))
+        assertNull(retentionPlan(automatic,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
+        assertEquals(listOf("pkg~21.apk"),retentionPlan(automatic,"pkg",100,
+            IncomingUpdate("pkg",24,"AA",true)){null})
+    }
+
+    @Test fun retentionFailureNeverDiscardsBothOldAndNewCandidates() {
+        var discarded=false
+        assertThrows(ImportFailure::class.java) {
+            completeRetention(listOf("old"),{ throw ImportFailure("failed") },{ discarded=true })
+        }
+        assertTrue(discarded)
+
+        val removed=mutableListOf<String>()
+        discarded=false
+        val failure=assertThrows(ImportFailure::class.java) {
+            completeRetention(listOf("old-1","old-2"),{ name ->
+                if(name=="old-2") throw ImportFailure("failed")
+                removed+=name
+            },{ discarded=true })
+        }
+        assertEquals(listOf("old-1"),removed)
+        assertFalse(discarded)
+        assertTrue(failure.message!!.contains("新しいAPK"))
     }
 
     @Test fun vpnWifiCellAndUncertainRoutesAreDistinct() {

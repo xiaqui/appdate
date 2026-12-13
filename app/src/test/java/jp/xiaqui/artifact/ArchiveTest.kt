@@ -52,6 +52,19 @@ class ArchiveTest {
         assertNotEquals(first, second)
         assertTrue(first.exists() && second.exists())
     }
+    @Test fun failedNewSaveDoesNotApplyPlannedRemoval() {
+        val dir=temp.newFolder()
+        val old=File(dir,"old.apk").apply { writeText("old") }
+        val staged=temp.newFile().apply { writeText("new") }
+        assertThrows(ImportFailure::class.java) {
+            ApkStore(dir).save(staged,"new.apk",plannedRemovals=setOf(old.name)) {
+                throw ImportFailure("ledger failed")
+            }
+        }
+        assertTrue(old.isFile)
+        assertTrue(staged.isFile)
+        assertEquals("old",old.readText())
+    }
     @Test fun githubPageClassification() {
         assertTrue(GitHubAccess.needsBrowser(URL("https://github.com/o/r/actions/runs/1/artifacts/2")))
         assertTrue(GitHubAccess.needsBrowser(URL("https://api.github.com/repos/o/r/actions/artifacts/2/zip")))
