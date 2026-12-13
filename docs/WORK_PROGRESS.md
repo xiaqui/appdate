@@ -305,3 +305,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 compile-only stub環境でmain Kotlin全ソース・単体試験・androidTest全ソースをコンパイル成功。Archive / AutoUpdate / TLSのJUnit 48件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。実instrumentationと正式Gradle unit/lint/buildは実施していない。
 - 別担当 `/root/pr31_independent_review` が固定実装head `db3809db1ad4062767380b42b15685a664cbcedc` を新規に独立再レビューし、Copilot High 4件、試験fixtureの誠実性、versionName逆転、履歴/readyを確認した。最終判定は未解決P0・P1・P2なし、合格。Copilotの各threadは倫が確認できるよう自己解決せず残し、本記録とPR本文を実際のレビュー状態へ更新して引き継ぐ。
 - 自己承認、倫の再意図審査、`verify-preview`、重いCI、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #31を倫へ再返却する。本記録を含む最終headはPR #31の完了通知に記載する。
+
+### PR #31 倫の再意図審査差戻し対応開始
+
+- 再発注コメントID `7677410090`、倫の指摘コメントID `7677409510`、開始head `a23a3cb3fe3f8f3124584878fe1a12685c5ccde2`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
+- 遅延して届いた一致コメントID `7676678667` は、直前の対応完了後に同じ成果を再発注した重複として製品変更を開始せず、本差戻しの履歴へ明示する。Copilot再レビュー `PRR_kwDOVr3gX88AAAABeMd6VA`（database ID `6321306196`）はhead `a23a3cb3fe3f8f3124584878fe1a12685c5ccde2` と一致し、High 4件の解消と新規指摘なし、既存Low 1件のみを確認した。
+- その後の倫の再意図審査で、新規package保存時に `SavedShelf.cleanupPlan` の導入状態lookupへincoming packageが含まれず、安全な他package旧世代があっても全体上限時に必ず保留されるP1回帰を確認した。このため、固定実装head `db3809db1ad4062767380b42b15685a664cbcedc` への従前の独立レビュー合格は本対応について無効扱いとする。0.9.17/code34と最新TASK範囲を維持し、実経路回帰、独立再レビュー、必要な修正・再試験だけを行う。自己承認、意図審査、`verify-preview`、重いCI、正式配送、mergeは禁止のまま維持する。
