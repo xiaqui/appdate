@@ -198,51 +198,60 @@ internal class SavedShelf(private val context: Context) {
             if (!ledger.edit().putString(file.name,r.toString()).commit()) throw ImportFailure("APKの保護設定を保存できません。")
         }
     }
-    private fun cleanupPlan(pkg: String, bytes: Long, incoming: IncomingUpdate): List<String> {
+    internal fun cleanupPlan(pkg: String, bytes: Long, incoming: IncomingUpdate): List<String> = synchronized(lock) {
         val files = dir.listFiles().orEmpty().filter(File::isFile)
         val records = files.associateWith(::record)
+        val inspected = files.associateWith { file -> runCatching { Installation.describe(context,file) } }
         val sizes = files.map { file ->
             val r = records[file]
-            RetainedApk(file.name, retainedPackage(file.name, r?.optString("package").orEmpty()),
-                r?.optLong("versionCode") ?: 0, r?.optString("signer").orEmpty(), file.length(),
+            val actual = inspected.getValue(file).getOrNull()
+            RetainedApk(file.name, actual?.pkg ?: retainedPackage(file.name, r?.optString("package").orEmpty()),
+                actual?.code ?: 0, actual?.signer.orEmpty(), file.length(),
                 r?.optLong("savedAt")?.takeIf { it > 0 } ?: file.lastModified(),
                 r?.optBoolean("automatic") == true || !r?.optString("asset").isNullOrBlank() &&
                     !r?.optString("repo").isNullOrBlank(),
                 file.name in active, valid = false)
         }
-        if (storageFits(sizes, pkg, bytes)) return emptyList()
+        if (storageFits(sizes, pkg, bytes)) {
+            if (incoming.valid && sizes.any {
+                    it.pkg == incoming.pkg && it.signer == incoming.signer && it.code == incoming.code
+                }) throw UpdateDeferred("同じversionCode・署名の別APKを安全に識別できないため、保存を保留しました。")
+            return@synchronized emptyList()
+        }
         val local = sizes.map { it.pkg }.distinct().associateWith {
             runCatching { Installation.installed(context, it) }
         }
         val absenceKnown = Installation.absenceKnown(context)
         val rows = files.zip(sizes).map { (file, size) ->
             val r = records[file]
+            val actual = inspected.getValue(file).getOrNull()
+            val recordedSdk = r?.let { ApkSdk(it.optInt("minSdk"),it.optInt("targetSdk"),it.optInt("maxSdk")) }
+            val metadataMatches = r != null && actual != null && actual.signer.isNotBlank() &&
+                r.optString("package") == actual.pkg && r.optString("signer") == actual.signer &&
+                r.optLong("versionCode") == actual.code && recordedSdk == actual.sdk
+            val authorized = metadataMatches && runCatching { authorizedHash(file,requireNotNull(r)) }.isSuccess
             val installed = local[size.pkg]?.getOrNull()
             val awaitingInstall = r?.optBoolean("pending") == true &&
                 (installed == null || installed.signer != size.signer || installed.code < size.code)
             val manualUpdate = installed != null && installed.signer == size.signer && installed.code < size.code
             val compatibleRecovery = installed != null && installed.signer == size.signer &&
-                installed.code >= size.code && r != null &&
-                ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
+                installed.code >= size.code && authorized && recordedSdk?.let {
                     it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
-                } && runCatching { authorizedHash(file, r) }.isSuccess
-            val normalCandidate = r != null && normalOrigin(r) &&
-                r.optString("package").isNotBlank() && size.signer.isNotBlank() && size.code > 0 &&
+                } == true
+            val normalCandidate = metadataMatches && normalOrigin(requireNotNull(r)) && authorized &&
                 !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
-                ApkSdk(r.optInt("minSdk"), r.optInt("targetSdk"), r.optInt("maxSdk")).let {
-                    it.supports(android.os.Build.VERSION.SDK_INT)
-                } && runCatching { authorizedHash(file, r) }.isSuccess
+                requireNotNull(actual).sdk.supports(android.os.Build.VERSION.SDK_INT)
             size.copy(protected = size.protected || awaitingInstall || manualUpdate || !normalCandidate,
                 valid = compatibleRecovery,
                 normalCandidate = normalCandidate, replaceableUpdate = normalCandidate && !size.protected)
         }
-        return retentionPlan(rows, pkg, bytes, incoming) {
+        retentionPlan(rows, pkg, bytes, incoming) {
             retentionInstalled(local.getValue(it), absenceKnown)
         }
             ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
     }
 
-    private fun removeRetainedApk(name: String) {
+    internal fun removeRetainedApk(name: String) = synchronized(lock) {
         val file = File(dir, name)
         val previous = record(file) ?: throw ImportFailure("整理するAPKの保存情報を確認できません。")
         val history = JSONObject(previous.toString()).put("removedAt", System.currentTimeMillis())
@@ -256,7 +265,7 @@ internal class SavedShelf(private val context: Context) {
         }
     }
     fun ready(): List<Pair<File,ApkInfo>> = synchronized(lock) {
-        entries().mapNotNull { file ->
+        newestReady(entries().mapNotNull { file ->
             val r=record(file) ?: return@mapNotNull null
             if (!r.optBoolean("pending")) return@mapNotNull null
             val info=ApkInfo(r.optString("package"),r.optString("label",r.optString("package")),r.optString("versionName"),
@@ -269,7 +278,7 @@ internal class SavedShelf(private val context: Context) {
             if (!updateEligible(info,local,android.os.Build.VERSION.SDK_INT) ||
                 !runCatching { authorizedHash(file,r) }.isSuccess) return@mapNotNull null
             file to info
-        }.groupBy { it.second.pkg }.values.map { it.maxBy { row -> row.second.code } }
+        })
     }
 
     fun describe(file: File): String {
@@ -293,3 +302,6 @@ internal class SavedShelf(private val context: Context) {
     }
     companion object { private val lock = repoDataLock; private val active=mutableMapOf<String,Int>() }
 }
+
+internal fun newestReady(rows: List<Pair<File,ApkInfo>>): List<Pair<File,ApkInfo>> =
+    rows.groupBy { it.second.pkg }.values.map { it.maxBy { row -> row.second.code } }

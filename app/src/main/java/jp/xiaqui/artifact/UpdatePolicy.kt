@@ -22,19 +22,28 @@ internal fun storageFits(rows: List<RetainedApk>, pkg: String, bytes: Long) =
 internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
     incoming: IncomingUpdate? = null, installed: (String) -> ApkInfo?): List<String>? {
     fun fits(left: List<RetainedApk>) = storageFits(left,pkg,bytes)
+    val identifiable = rows.filter { it.pkg.isNotBlank() && it.signer.isNotBlank() && it.code > 0 }
+    if (incoming?.takeIf(IncomingUpdate::valid)?.let { next ->
+            identifiable.any { it.pkg == next.pkg && it.signer == next.signer && it.code == next.code }
+        } == true) return null
     if (fits(rows)) return emptyList()
-    val lookups=rows.map { it.pkg }.distinct().associateWith { runCatching { installed(it) } }
+    if (incoming != null && !incoming.valid) return null
+    val lookups=(rows.map { it.pkg } + listOfNotNull(incoming?.pkg)).distinct()
+        .associateWith { runCatching { installed(it) } }
     val locals=lookups.mapValues { it.value.getOrNull() }
     val unknownPackages=lookups.filterValues { it.isFailure }.keys
+    if (incoming != null && locals[incoming.pkg]?.let { it.signer != incoming.signer } == true) return null
     val recovery=rows.filter { r ->
         val local=locals[r.pkg]
         r.valid && local != null && r.signer.isNotBlank() && r.signer==local.signer && r.code <= local.code
     }.groupBy { it.pkg }.values.mapNotNull { group -> group.maxWithOrNull(compareBy<RetainedApk> { it.code }.thenBy { it.time })?.name }.toSet()
     val normal = rows.filter(RetainedApk::normalCandidate)
     val replaceable = normal.filter { it.replaceableUpdate && it.reacquirable }
-    val ambiguous = normal.groupBy { Triple(it.pkg,it.signer,it.code) }
+    val ambiguous = identifiable.groupBy { Triple(it.pkg,it.signer,it.code) }
         .filterValues { it.size > 1 }.keys
     val ambiguousGroups = ambiguous.mapTo(mutableSetOf()) { it.first to it.second }
+    val packageSigners = identifiable.groupBy(RetainedApk::pkg)
+        .mapValues { (_, values) -> values.map(RetainedApk::signer).distinct() }
     val latestNormal = normal.groupBy { it.pkg to it.signer }.values.flatMap { group ->
         val code=group.maxOf(RetainedApk::code)
         group.filter { it.code==code }.map(RetainedApk::name)
@@ -51,8 +60,16 @@ internal fun retentionPlan(rows: List<RetainedApk>, pkg: String, bytes: Long,
             it.code < next.code && Triple(it.pkg,it.signer,it.code) !in ambiguous }
             .mapTo(mutableSetOf(), RetainedApk::name)
     }.orEmpty()
+    fun signerMatches(row: RetainedApk): Boolean {
+        val local=locals[row.pkg]
+        if (incoming != null && row.pkg == incoming.pkg && local != null && local.signer != incoming.signer) return false
+        val expected=local?.signer ?: if (incoming != null && row.pkg == incoming.pkg) incoming.signer
+            else packageSigners[row.pkg]?.singleOrNull()
+        return expected != null && row.signer == expected
+    }
     val candidates = rows.filter { it.reacquirable && it.pkg !in unknownPackages &&
         it.normalCandidate && it.signer.isNotBlank() && (it.pkg to it.signer) !in ambiguousGroups &&
+        signerMatches(it) &&
         (!it.protected || it.name in superseded) && (it.name !in latestNormal || it.name in superseded) &&
         Triple(it.pkg,it.signer,it.code) !in ambiguous &&
         it.name !in recovery }

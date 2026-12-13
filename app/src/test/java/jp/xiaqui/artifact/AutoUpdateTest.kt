@@ -95,6 +95,12 @@ class AutoUpdateTest {
         val unsafeUpper=newest.copy(code=25,name="unsafe-upper.apk",replaceableUpdate=false)
         assertNull(retentionPlan(listOf(recovery,duplicateA,unsafeUpper),"pkg",100,
             IncomingUpdate("pkg",24,"AA",true)){local})
+
+        val lower=row(20).copy(name="lower.apk")
+        val unsafeSibling=duplicateB.copy(name="unsafe-sibling.apk",protected=true,
+            normalCandidate=false,replaceableUpdate=false)
+        assertNull(retentionPlan(listOf(lower,duplicateA.copy(protected=false),unsafeSibling,
+            newest.copy(protected=false)),"pkg",100,IncomingUpdate("pkg",24,"AA",true)){null})
     }
 
     @Test fun uninstalledManualAndAutomaticReleasesKeepTheirHighestCode() {
@@ -103,8 +109,7 @@ class AutoUpdateTest {
         val manual=listOf(saved(21,false),saved(22,false),saved(23,false))
         assertEquals(listOf("pkg~21.apk"),retentionPlan(manual,"pkg",100,
             IncomingUpdate("pkg",20,"AA",true)){null})
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(manual,"pkg",100,
-            IncomingUpdate("pkg",23,"AA",true)){null})
+        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
         val automatic=listOf(saved(21,true),saved(22,true),saved(23,true))
         assertNull(retentionPlan(automatic,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
         assertEquals(listOf("pkg~21.apk"),retentionPlan(automatic,"pkg",100,
@@ -124,6 +129,27 @@ class AutoUpdateTest {
         assertTrue(updateEligible(bubble,previous,23))
         assertEquals(listOf("pkg~21.apk"),retentionPlan(listOf(
             row(21),row(22),row(23)),"pkg",100,IncomingUpdate("pkg",24,"AA",true)){previous})
+        val ready=newestReady(listOf(java.io.File("bubble-23.apk") to previous,
+            java.io.File("bubble-24.apk") to bubble))
+        assertEquals(24,ready.single().second.code)
+        assertEquals("0.4.7",ready.single().second.version)
+    }
+
+    @Test fun distinctSameCodeAndSignerMismatchNeverMakeCleanupSpace() {
+        val manual=listOf(row(21),row(22),row(23))
+        assertNull(retentionPlan(listOf(row(23)),"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
+        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
+        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",24,"BB",true)){
+            installed.copy(code=20)
+        })
+        val global=(1..24).map { index -> row(1).copy(name="other-$index.apk",pkg="other-$index") }
+        assertNull(retentionPlan(global,"pkg",100,IncomingUpdate("pkg",24,"BB",true)) { requested ->
+            if (requested=="pkg") installed.copy(code=20) else null
+        })
+
+        val otherSigner=row(23).copy(name="bb-23.apk",signer="BB")
+        assertEquals(listOf("bb-23.apk"),retentionPlan(listOf(row(21),row(22),otherSigner),
+            "pkg",100,IncomingUpdate("pkg",24,"BB",true)){null})
     }
 
     @Test fun retentionFailureNeverDiscardsBothOldAndNewCandidates() {

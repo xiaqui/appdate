@@ -318,37 +318,26 @@ class AutoUpdateFlowTest {
             assertTrue(AutoUpdates.manualCandidates(context).any { it.repo==repo })
         } finally { saved?.let { SavedShelf(context).delete(it) }; cat.remove(repo) }
     }
-    @Test fun temporaryProtectionReleasesAndCleanupKeepsHistory() {
+    @Test fun actualApkCleanupKeepsLedgerHistory() {
         val shelf=SavedShelf(context)
         val source=File(context.applicationInfo.sourceDir)
         val actual=Installation.describe(context,source)
-        val created=mutableListOf<File>()
-        fun save(code: Long, version: String = "v$code"): File {
-            val staged=File.createTempFile("retain-",".apk",context.cacheDir)
-            source.copyTo(staged,overwrite=true)
-            val asset=ReleaseApk(code,"retained-$code.apk",source.length(),null,releaseId=code)
-            return shelf.save(staged,asset.name,actual.copy(code=code,version=version),"GitHub Release",
-                "retention/fixture","v$code",asset,automatic=true).also { created+=it }
-        }
+        val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
+        val file=File(shelf.dir,"actual-cleanup-history.apk")
         try {
-            val recovery=save(actual.code,"0.5.0")
-            val first=save(actual.code+1,"0.5.1")
-            val second=save(actual.code+2,"0.5.2")
-            shelf.protect(first)
-            val newest=save(actual.code+3,"0.4.7")
-            assertTrue(recovery.exists()); assertTrue(first.exists()); assertFalse(second.exists()); assertTrue(newest.exists())
-            assertTrue(shelf.describe(second).contains("自動整理済み"))
-            val ready=shelf.ready().single { it.second.pkg==actual.pkg }
-            assertEquals(newest.canonicalFile,ready.first.canonicalFile)
-            assertEquals(actual.code+3,ready.second.code)
-            assertEquals("0.4.7",ready.second.version)
-            shelf.release(first)
-            save(actual.code+4,"0.4.8")
-            assertTrue(recovery.exists()); assertFalse(first.exists()); assertTrue(newest.exists())
+            shelf.dir.mkdirs(); source.copyTo(file,overwrite=true)
+            val record=JSONObject().put("source","GitHub Release").put("repo","retention/history")
+                .put("tag","actual").put("asset","actual:history").put("name",file.name)
+                .put("package",actual.pkg).put("versionCode",actual.code).put("versionName",actual.version)
+                .put("label",actual.label).put("automatic",false).put("pending",false)
+                .put("minSdk",actual.sdk.min).put("targetSdk",actual.sdk.target).put("maxSdk",actual.sdk.max)
+                .put("sha256",sha256File(file)).put("signer",actual.signer).put("savedAt",1L)
+            assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
+            shelf.removeRetainedApk(file.name)
+            assertFalse(file.exists())
+            assertTrue(shelf.describe(file).contains("自動整理済み"))
         } finally {
-            created.forEach { shelf.release(it); if(it.exists()) shelf.delete(it) }
-            val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
-            val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
+            file.delete(); ledger.edit().remove(file.name).commit()
         }
     }
     @Test fun identicalApkBytesAreReusedAcrossReleaseAssets() {
@@ -374,19 +363,17 @@ class AutoUpdateFlowTest {
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }
-    @Test fun isolatedLedgerWithDistinctSameCodeBodiesDefersTheWholeGeneration() {
+    @Test fun isolatedLedgerWithMultipleSameCodeRecordsDefersTheWholeGeneration() {
         val shelf=SavedShelf(context)
         val source=File(context.applicationInfo.sourceDir)
         val actual=Installation.describe(context,source)
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
         val created=mutableListOf<File>()
-        var staged: File?=null
         try {
             shelf.dir.mkdirs()
             repeat(3) { index ->
                 val file=File(shelf.dir,"isolated-same-code-${index+1}.apk")
                 source.copyTo(file,overwrite=true)
-                file.appendBytes(byteArrayOf((index+1).toByte()))
                 created+=file
                 val record=JSONObject().put("source","GitHub Release")
                     .put("repo","retention/isolated-same-code").put("tag","v${index+1}")
@@ -400,19 +387,15 @@ class AutoUpdateFlowTest {
                 assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
             }
             val before=created.associate { it.name to sha256File(it) }
-            staged=File.createTempFile("isolated-new-",".apk",context.cacheDir)
-            source.copyTo(staged,overwrite=true)
-            val asset=ReleaseApk(4,"isolated-new.apk",source.length(),null,releaseId=4)
             assertThrows(UpdateDeferred::class.java) {
-                shelf.save(staged!!,asset.name,actual,"GitHub Release","retention/isolated-same-code",
-                    "v4",asset)
+                shelf.cleanupPlan(actual.pkg,source.length(),
+                    IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true))
             }
             assertEquals(before,created.associate { it.name to sha256File(it) })
             assertTrue(created.all(File::isFile))
         } finally {
             created.filter(File::exists).forEach(shelf::delete)
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
-            staged?.delete()
         }
     }
     @Test fun unverifiableReleaseRecordsNeverBecomeGeneralCleanupCandidates() {
@@ -421,19 +404,17 @@ class AutoUpdateFlowTest {
         val actual=Installation.describe(context,source)
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
         val created=mutableListOf<File>()
-        var staged: File?=null
         try {
             shelf.dir.mkdirs()
             repeat(3) { index ->
                 val file=File(shelf.dir,"unsafe-release-${index+1}.apk")
                 source.copyTo(file,overwrite=true)
-                file.appendBytes(byteArrayOf((index+11).toByte()))
                 created+=file
                 val record=JSONObject().put("source","GitHub Release")
                     .put("repo","retention/unsafe").put("tag","v${index+1}")
                     .put("asset","unsafe:${index+1}").put("name",file.name)
-                    .put("package",actual.pkg).put("versionCode",actual.code-index-1)
-                    .put("versionName","unsafe-${index+1}").put("label",actual.label)
+                    .put("package",actual.pkg).put("versionCode",actual.code)
+                    .put("versionName",actual.version).put("label",actual.label)
                     .put("automatic",false).put("pending",false)
                     .put("minSdk",actual.sdk.min).put("targetSdk",actual.sdk.target)
                     .put("maxSdk",actual.sdk.max).put("sha256",sha256File(file))
@@ -446,19 +427,15 @@ class AutoUpdateFlowTest {
                 assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
             }
             val before=created.associate { it.name to sha256File(it) }
-            staged=File.createTempFile("unsafe-new-",".apk",context.cacheDir)
-            source.copyTo(staged,overwrite=true)
-            val asset=ReleaseApk(40,"unsafe-new.apk",source.length(),null,releaseId=40)
             assertThrows(UpdateDeferred::class.java) {
-                shelf.save(staged!!,asset.name,actual.copy(code=actual.code+1),"GitHub Release",
-                    "retention/unsafe","v40",asset)
+                shelf.cleanupPlan(actual.pkg,source.length(),
+                    IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true))
             }
             assertEquals(before,created.associate { it.name to sha256File(it) })
             assertTrue(created.all(File::isFile))
         } finally {
             created.filter(File::exists).forEach(shelf::delete)
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
-            staged?.delete()
         }
     }
     @Test fun vpnWifiPreferenceDefaultsOffAndPersistsIndependently() {
