@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.HttpURLConnection
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AutoUpdateFlowTest {
@@ -250,6 +251,13 @@ class AutoUpdateFlowTest {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             inst.uiAutomation.grantRuntimePermission(context.packageName,android.Manifest.permission.POST_NOTIFICATIONS)
         AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
+        // This fixture is intentionally not attached to a Catalog registration.  Drain lifecycle
+        // reconciliation before creating it; an older queued reconcile would correctly filter the
+        // fixture out and cancel its notification, racing this direct publishReady contract test.
+        context.getSystemService(JobScheduler::class.java).cancel(42044)
+        inst.waitForIdleSync()
+        AutoUpdates.submitReconcile(context) {}.get(10,TimeUnit.SECONDS)
+        inst.waitForIdleSync()
         val shelf=SavedShelf(context)
         val source=File(context.applicationInfo.sourceDir)
         val info=Installation.describe(context,source)
@@ -350,16 +358,72 @@ class AutoUpdateFlowTest {
             assertFalse(AutoSettings(context).vpnWifiAllowed)
         } finally { settings.vpnWifiAllowed = original }
     }
-    @Test fun periodicJobIsPersistedAndIndependentSwitchCancelsIt() {
+    @Test fun periodicJobUsesLatestFinishAndIndependentSwitchCancelsIt() {
         val settings=AutoSettings(context)
-        settings.periodicEnabled=true; AutoUpdates.schedule(context)
-        val job=context.getSystemService(JobScheduler::class.java).allPendingJobs.single { it.id==42042 }
-        assertTrue(job.isPersisted); assertEquals(6*60*60*1000L,job.intervalMillis)
-        settings.periodicEnabled=false; AutoUpdates.schedule(context)
-        assertFalse(context.getSystemService(JobScheduler::class.java).allPendingJobs.any { it.id==42042 })
-        settings.startupEnabled=false; settings.downloadEnabled=false
-        assertFalse(settings.startupEnabled); assertFalse(settings.periodicEnabled); assertFalse(settings.downloadEnabled)
-        val recreated=AutoSettings(context)
-        assertFalse(recreated.startupEnabled); assertFalse(recreated.periodicEnabled); assertFalse(recreated.downloadEnabled)
+        val scheduler=context.getSystemService(JobScheduler::class.java)
+        val prefs=settings.prefs
+        val originalSwitches=Triple(settings.startupEnabled,settings.periodicEnabled,settings.downloadEnabled)
+        val tracked=listOf("last-actual-check-finished-v1","periodic-initial-anchor-v1",
+            "periodic-retry-after-v1","job-generation-v1")
+        val original=tracked.associateWith { key -> prefs.all[key] }
+        val hour=60L*60L*1000L
+        try {
+            settings.periodicEnabled=false; AutoUpdates.schedule(context)
+            prefs.edit().remove("last-actual-check-finished-v1")
+                .remove("periodic-initial-anchor-v1").remove("periodic-retry-after-v1").commit()
+
+            val before=System.currentTimeMillis()
+            settings.startupEnabled=false; settings.downloadEnabled=false
+            settings.periodicEnabled=true; AutoUpdates.schedule(context)
+            val after=System.currentTimeMillis()
+            val initial=scheduler.allPendingJobs.single { it.id==42042 }
+            val anchor=prefs.getLong("periodic-initial-anchor-v1",0L)
+            assertTrue(initial.isPersisted)
+            assertFalse("The one-hour policy uses a rescheduled one-shot job",initial.isPeriodic)
+            assertTrue("The first schedule must persist an anchor",anchor in before..after)
+            assertTrue(initial.extras.getLong("job-generation",0L)>0L)
+            assertTrue(initial.minLatencyMillis in (hour-(after-before)-2_000L)..hour)
+            assertFalse(settings.startupEnabled)
+            assertFalse(settings.downloadEnabled)
+
+            // A later actual check (manual here) moves the deadline and replaces the older job.
+            val oldGeneration=initial.extras.getLong("job-generation")
+            val manualFinished=System.currentTimeMillis()
+            prefs.edit().putLong("last-actual-check-finished-v1",manualFinished)
+                .putLong("periodic-initial-anchor-v1",manualFinished).commit()
+            AutoUpdates.schedule(context)
+            val moved=scheduler.allPendingJobs.single { it.id==42042 }
+            assertTrue(moved.extras.getLong("job-generation")>oldGeneration)
+            assertTrue(moved.minLatencyMillis in (hour-2_000L)..hour)
+
+            // Even if the stale job reaches the service, the current finish makes it not due.
+            val finishedBefore=System.currentTimeMillis()-(30L*60L*1000L)
+            prefs.edit().putLong("last-actual-check-finished-v1",finishedBefore).commit()
+            AutoUpdates.submit(context) {}.get(10,TimeUnit.SECONDS)
+            assertEquals(finishedBefore,prefs.getLong("last-actual-check-finished-v1",0L))
+
+            settings.periodicEnabled=false; AutoUpdates.schedule(context)
+            assertFalse(scheduler.allPendingJobs.any { it.id==42042 })
+            assertFalse(prefs.contains("periodic-initial-anchor-v1"))
+            assertFalse(prefs.contains("periodic-retry-after-v1"))
+            val recreated=AutoSettings(context)
+            assertFalse(recreated.startupEnabled)
+            assertFalse(recreated.periodicEnabled)
+            assertFalse(recreated.downloadEnabled)
+        } finally {
+            settings.periodicEnabled=false; AutoUpdates.schedule(context)
+            val edit=prefs.edit()
+            tracked.forEach { key ->
+                when(val value=original[key]) {
+                    null -> edit.remove(key)
+                    is Long -> edit.putLong(key,value)
+                    else -> error("Unexpected fixture value for $key: $value")
+                }
+            }
+            edit.putBoolean("startup",originalSwitches.first)
+                .putBoolean("periodic",originalSwitches.second)
+                .putBoolean("download-v2",originalSwitches.third).commit()
+            if(originalSwitches.second) AutoUpdates.schedule(context)
+        }
     }
 }

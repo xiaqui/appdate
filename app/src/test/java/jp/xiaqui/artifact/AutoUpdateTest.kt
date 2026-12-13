@@ -144,137 +144,93 @@ class AutoUpdateTest {
         }
     }
 
-    @Test fun startupCheckRunsOncePerLaunchOrExternalReturnButNotForRedraw() {
-        val gate=ForegroundGate()
-        assertTrue(gate.started())
-        assertFalse(gate.started())
-        gate.stopped(changingConfiguration=false)
-        gate.stopped(changingConfiguration=false)
-        assertTrue(gate.started())
-        gate.stopped(changingConfiguration=true)
-        assertFalse(gate.started())
+    @Test fun startupCheckRunsOnlyAtTheFirstScreenDisplayInAProcess() {
+        val gate=FirstScreenGate()
+        assertTrue(gate.firstDisplay())
+        // Return, internal navigation, redraw, and configuration recreation share this process gate.
+        repeat(4) { assertFalse(gate.firstDisplay()) }
+        // A process recreated by Android has a new gate and therefore one new startup check.
+        assertTrue(FirstScreenGate().firstDisplay())
     }
-    @Test fun startupRequestsCoalesceButKeepANewForegroundCheckDuringWork() {
-        val requests = CoalescedRequests()
-        assertTrue(requests.request())
-        assertFalse(requests.request())
-        assertTrue(requests.next())
-        assertFalse(requests.request())
-        assertFalse(requests.request())
-        assertTrue(requests.next())
-        assertFalse(requests.next())
-        assertTrue(requests.request())
-        assertTrue(requests.next())
-        assertFalse(requests.next())
-    }
-    @Test fun oppositeAutomaticRequestsShareOneSuccessfulCheckWhileQueuedOrRunning() {
-        for ((first,second) in listOf(
-            AutoTrigger.STARTUP to AutoTrigger.PERIODIC,
-            AutoTrigger.PERIODIC to AutoTrigger.STARTUP)) {
-            val checks=AutoCheckCoalescer()
-            val initial=checks.request(first,0)
-            val following=checks.request(second,1)
-            val run=requireNotNull(checks.begin(initial,"same"))
-            checks.finish(run,"same",40_000)
-            assertNull(checks.begin(following,"same"))
-        }
-    }
-    @Test fun automaticRequestReceiptIsLightweightAndKeepsOnlyOrderingData() {
-        val checks=AutoCheckCoalescer()
-        val request=checks.request(AutoTrigger.STARTUP,123)
-        assertEquals(AutoTrigger.STARTUP,request.trigger)
-        assertEquals(123L,request.requestedAt)
-        assertEquals(1L,request.id)
-    }
-    @Test fun oppositeAutomaticRequestUsesItsReceiptTimeNotExecutorDelay() {
-        val checks=AutoCheckCoalescer()
-        val first=checks.request(AutoTrigger.STARTUP,0)
-        val run=requireNotNull(checks.begin(first,"same"))
-        checks.finish(run,"same",10_000)
-        val within=checks.request(AutoTrigger.PERIODIC,40_000)
-        assertNull(checks.begin(within,"same"))
 
-        val boundary=AutoCheckCoalescer()
-        val boundaryRun=requireNotNull(boundary.begin(
-            boundary.request(AutoTrigger.PERIODIC,0),"same"))
-        boundary.finish(boundaryRun,"same",100)
-        val atThirty=boundary.request(AutoTrigger.STARTUP,30_100)
-        assertNull(boundary.begin(atThirty,"same"))
+    @Test fun periodicDeadlineUsesTheLastActualFinishAndExactBoundary() {
+        val hour=60L*60L*1000L
+        val at1400=14L*hour
+        assertEquals(hour,periodicPlan(at1400,at1400,0).delay)
+        assertEquals(20L*60L*1000L,periodicPlan(at1400+40L*60L*1000L,at1400,0).delay)
+        assertFalse(periodicPlan(at1400+hour-1,at1400,0).due)
+        assertTrue(periodicPlan(at1400+hour,at1400,0).due)
     }
-    @Test fun automaticCoverageIsNotReusedOrAppliedToIndependentRequests() {
-        fun completed(): AutoCheckCoalescer {
-            val checks=AutoCheckCoalescer()
-            val run=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
-            checks.finish(run,"same",100)
-            return checks
-        }
-        val expired=completed()
-        assertNotNull(expired.begin(expired.request(AutoTrigger.PERIODIC,30_101),"same"))
 
-        val sameTrigger=completed()
-        assertNotNull(sameTrigger.begin(sameTrigger.request(AutoTrigger.STARTUP,101),"same"))
-
-        val changed=completed()
-        assertNotNull(changed.begin(changed.request(AutoTrigger.PERIODIC,101),"changed"))
-
-        val once=completed()
-        assertNull(once.begin(once.request(AutoTrigger.PERIODIC,101),"same"))
-        assertNotNull(once.begin(once.request(AutoTrigger.PERIODIC,102),"same"))
+    @Test fun manualFinishMovesTheExampleDeadlineFrom1500To1540() {
+        val minute=60_000L
+        val at1400=14L*60L*minute
+        val at1440=at1400+40L*minute
+        assertEquals(at1400+60L*minute,periodicPlan(at1400,at1400,0).deadline)
+        assertEquals(at1440+60L*minute,periodicPlan(at1440,at1440,0).deadline)
     }
-    @Test fun failedInterruptedOrRecreatedProcessNeverSuppressesTheNextCheck() {
-        for (failedIdentity in listOf<String?>(null,"changed")) {
-            val checks=AutoCheckCoalescer()
-            val first=checks.request(AutoTrigger.PERIODIC,0)
-            val next=checks.request(AutoTrigger.STARTUP,1)
-            val run=requireNotNull(checks.begin(first,"same"))
-            checks.finish(run,failedIdentity,40_000)
-            assertNotNull(checks.begin(next,"same"))
-        }
-        val prior=AutoCheckCoalescer()
-        val run=requireNotNull(prior.begin(prior.request(AutoTrigger.STARTUP,0),"same"))
-        prior.finish(run,"same",100)
-        val recreated=AutoCheckCoalescer()
-        assertNotNull(recreated.begin(recreated.request(AutoTrigger.PERIODIC,101),"same"))
+
+    @Test fun periodicPlanSurvivesRestartAndHandlesWallClockChanges() {
+        val hour=3_600_000L
+        assertEquals(30L*60_000L,periodicPlan(10L*hour+30L*60_000L,10L*hour,0).delay)
+        assertTrue(periodicPlan(12L*hour,10L*hour,0).due) // clock moved forward
+        val backwards=periodicPlan(9L*hour,10L*hour,0)
+        assertEquals(9L*hour,backwards.base)
+        assertEquals(hour,backwards.delay)
+        val noHistory=periodicPlan(5L*hour,0,0)
+        assertEquals(5L*hour,noHistory.base)
+        assertEquals(hour,noHistory.delay)
     }
-    @Test fun newerFailedRunClearsOlderSuccessfulCoverage() {
-        val checks=AutoCheckCoalescer()
-        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
-        checks.finish(first,"same",100)
 
-        val newer=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,101),"same"))
-        checks.finish(newer,null,200)
-
-        val opposite=checks.request(AutoTrigger.PERIODIC,201)
-        assertNotNull(checks.begin(opposite,"same"))
+    @Test fun abnormalPriorProcessBecomesAnInterruptedFinishBaseline() {
+        assertEquals(12_345L,recoveredCheckFinish("old-process","new-process",12_345L))
+        assertNull(recoveredCheckFinish("same-process","same-process",12_345L))
+        assertNull(recoveredCheckFinish(null,"new-process",12_345L))
     }
-    @Test fun pendingManualOperationPreventsAutomaticCoverageFromReappearing() {
-        val checks=AutoCheckCoalescer()
-        val automatic=checks.request(AutoTrigger.STARTUP,0)
-        val manual=checks.beginManualOperation()
-        val first=requireNotNull(checks.begin(automatic,"same"))
-        checks.finish(first,"same",100)
-        checks.finishManualOperation(manual)
 
-        val opposite=checks.request(AutoTrigger.PERIODIC,101)
-        assertNotNull(checks.begin(opposite,"same"))
-
-        val during=AutoCheckCoalescer()
-        val running=requireNotNull(during.begin(during.request(AutoTrigger.PERIODIC,0),"same"))
-        val intervening=during.beginManualOperation()
-        during.finishManualOperation(intervening)
-        during.finish(running,"same",100)
-        assertNotNull(during.begin(during.request(AutoTrigger.STARTUP,101),"same"))
+    @Test fun apkOnlyManualPathDoesNotOwnAnActualCheckMarker() {
+        assertTrue(tracksAutomaticCheck(AutoTrigger.STARTUP))
+        assertTrue(tracksAutomaticCheck(AutoTrigger.PERIODIC))
+        assertFalse(tracksAutomaticCheck(AutoTrigger.MANUAL))
     }
+
+    @Test fun aBusyPeriodicJobGetsABoundedRetryWithoutMovingTheDeadline() {
+        val now=1_000_000L
+        assertEquals(RetryPlan(0,0),periodicRetryPlan(now,now-1))
+        assertEquals(RetryPlan(now+60_000L,60_000L),periodicRetryPlan(now,now+60_000L))
+        assertEquals(RetryPlan(now+900_000L,900_000L),periodicRetryPlan(now,Long.MAX_VALUE))
+    }
+
+    @Test fun onlyTheCurrentPeriodicJobCallbackCanReleaseOwnership() {
+        val jobs=PeriodicJobOwnership()
+        val old=jobs.acquire()
+        val current=jobs.acquire()
+        assertTrue(jobs.active())
+        assertFalse(jobs.release(old)) // delayed stop/destroy callback from the old Job
+        assertTrue(jobs.active())
+        assertTrue(jobs.release(current))
+        assertFalse(jobs.active())
+        assertFalse(jobs.release(current)) // duplicate completion is harmless
+    }
+
+    @Test fun stoppingAnOldSameIdRunCannotRemoveTheNewRun() {
+        val registry=JobRunRegistry<ScheduledJobRunKey,String>()
+        val oldStart=ScheduledJobRunKey(42042,1)
+        val newStart=ScheduledJobRunKey(42042,2)
+
+        registry.put(oldStart,"old")
+        registry.put(newStart,"new")
+
+        // onStopJob receives a fresh Binder copy, but its persisted generation is stable.
+        assertEquals("old",registry.remove(ScheduledJobRunKey(42042,1)))
+        assertEquals("new",registry.remove(ScheduledJobRunKey(42042,2)))
+    }
+
     @Test fun oldManualFinishCannotClearANewerPendingOperation() {
         val released=mutableListOf<String>()
         val slot=ManualOperationSlot()
-        val checks=AutoCheckCoalescer()
         fun accept(label: String): ManualOperationSlot.Operation {
-            val gate=checks.beginManualOperation()
-            return slot.accept {
-                checks.finishManualOperation(gate)
-                released.add(label)
-            }
+            return slot.accept { released.add(label) }
         }
         val old=accept("old")
         assertTrue(slot.start(old))
@@ -293,10 +249,6 @@ class AutoUpdateTest {
         assertFalse(slot.cancelPending())
         assertEquals(listOf("old","new"),released)
 
-        // With both manual gates released, a successful entry can cover one opposite request.
-        val automatic=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,0),"same"))
-        checks.finish(automatic,"same",100)
-        assertNull(checks.begin(checks.request(AutoTrigger.PERIODIC,101),"same"))
     }
     @Test fun overlappingStartedManualOperationsReleaseIndependentlyOnce() {
         var oldReleases=0
@@ -315,17 +267,6 @@ class AutoUpdateTest {
         slot.finish(newer)
         slot.finish(newer)
         assertEquals(1,newReleases)
-    }
-    @Test fun startupPayloadCoalescingPreservesOneNewRequestDuringWork() {
-        val pending=CoalescedAutoRequests()
-        fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,id)
-        assertTrue(pending.request(request(1)))
-        assertFalse(pending.request(request(2)))
-        assertEquals(2L,pending.next()?.id)
-        assertFalse(pending.request(request(3)))
-        assertEquals(3L,pending.next()?.id)
-        assertNull(pending.next())
-        assertTrue(pending.request(request(4)))
     }
     @Test fun renamedLabelsRemainSamePackageButNewPackageNeverUpdates() {
         val changed=installed.copy(label="New Label",code=3)

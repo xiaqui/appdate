@@ -285,7 +285,7 @@ open class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (appForeground.started()) AutoUpdates.startup(this)
+        if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
     }
     override fun onResume() {
         super.onResume()
@@ -308,11 +308,6 @@ open class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         installAttempt?.updateForeground(resumed && hasFocus)
         if (hasFocus) offerInstalledApp()
-    }
-
-    override fun onStop() {
-        appForeground.stopped(isChangingConfigurations)
-        super.onStop()
     }
 
     private fun protectSaved(file: File) {

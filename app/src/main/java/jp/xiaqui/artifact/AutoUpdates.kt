@@ -7,17 +7,19 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.os.SystemClock
+import android.os.PersistableBundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.security.MessageDigest
-import java.util.UUID
 
-private val automaticStateGeneration=AtomicLong(0)
+private const val LAST_CHECK_FINISHED="last-actual-check-finished-v1"
+private const val INITIAL_ANCHOR="periodic-initial-anchor-v1"
+private const val RUNNING_CHECK_PROCESS="actual-check-running-process-v1"
+private const val PERIODIC_RETRY_AFTER="periodic-retry-after-v1"
+private const val JOB_GENERATION="job-generation-v1"
+private const val JOB_GENERATION_EXTRA="job-generation"
 
 internal class AutoSettings(context: Context) {
     val prefs=context.getSharedPreferences("automatic-updates-v1",Context.MODE_PRIVATE)
@@ -35,19 +37,30 @@ internal class AutoSettings(context: Context) {
                 .putBoolean("independent-switches-v2", true)
                 .commit()
         }
+        recoveredCheckFinish(prefs.getString(RUNNING_CHECK_PROCESS,null),batchProcessId,
+            System.currentTimeMillis())?.let { recovered ->
+            // This is a scheduling baseline only. BatchResults separately keeps the run interrupted.
+            prefs.edit().putLong(LAST_CHECK_FINISHED,recovered)
+                .putLong(INITIAL_ANCHOR,recovered).remove(RUNNING_CHECK_PROCESS)
+                .remove(PERIODIC_RETRY_AFTER).commit()
+        }
     }
     var startupEnabled: Boolean
         get()=prefs.getBoolean("startup",true)
-        set(value) { prefs.edit().putBoolean("startup",value).commit(); automaticStateGeneration.incrementAndGet() }
+        set(value) { prefs.edit().putBoolean("startup",value).commit() }
     var periodicEnabled: Boolean
         get()=prefs.getBoolean("periodic",false)
-        set(value) { prefs.edit().putBoolean("periodic",value).commit(); automaticStateGeneration.incrementAndGet() }
+        set(value) {
+            val edit=prefs.edit().putBoolean("periodic",value)
+            if (!value) edit.remove(INITIAL_ANCHOR).remove(PERIODIC_RETRY_AFTER)
+            edit.commit()
+        }
     var downloadEnabled: Boolean
         get()=prefs.getBoolean("download-v2",true)
-        set(value) { prefs.edit().putBoolean("download-v2",value).commit(); automaticStateGeneration.incrementAndGet() }
+        set(value) { prefs.edit().putBoolean("download-v2",value).commit() }
     var vpnWifiAllowed: Boolean
         get() = prefs.getBoolean("vpn-wifi-allowed", false)
-        set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit(); automaticStateGeneration.incrementAndGet() }
+        set(value) { prefs.edit().putBoolean("vpn-wifi-allowed", value).commit() }
     fun state(): String {
         val summary=prefs.getString("summary","自動確認は未実行").orEmpty()
         val status=if (AutoUpdates.busy()) "確認中・キャッシュを表示" else "最終処理"
@@ -160,45 +173,6 @@ internal fun networkState(context: Context): NetworkState {
     return networkState(context, manager, active, caps)
 }
 
-/** Hash only local state that can change what an automatic check must do. */
-internal fun automaticCheckIdentity(context: Context): String = runCatching {
-    val settings=AutoSettings(context)
-    val network=networkState(context)
-    val activeNetwork=context.getSystemService(ConnectivityManager::class.java).activeNetwork?.toString().orEmpty()
-    val catalog=Catalog(context)
-    val vault=StoredAuth(context)
-    val rows=catalog.names().sorted().map { repo ->
-        val registration=requireNotNull(catalog.get(repo))
-        val sources=catalog.sources(registration).sortedBy { it.key }
-        val identity=registration.appIdentity ?: knownAppIdentity(
-            registration.inspected.values + sources.flatMap { it.inspected.values })
-        val installed=identity?.pkg?.let { pkg ->
-            Installation.installed(context,pkg).also { current ->
-                if (current==null && !Installation.absenceKnown(context)) error("Package visibility unavailable")
-            }
-        }
-        buildString {
-            append(registration.repo).append('|').append(registration.previews).append('|')
-            append(registration.refreshBaseRevision ?: registration.revision).append('|')
-            append(registration.sourceChoice).append('|').append(registration.appIdentity).append('|')
-            append(installed?.let { "${it.pkg}:${it.code}:${it.signer}:${it.sdk.min}:${it.sdk.target}:${it.sdk.max}" }.orEmpty())
-            for (source in sources) {
-                val credential=if(source.provider==PROVIDER_GITHUB) vault.githubVersion(source.repository)
-                else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
-                append('|').append(source.key).append(':').append(source.provider).append(':')
-                    .append(source.server).append(':').append(source.repositoryId).append(':')
-                    .append(source.repository).append(':').append(source.priority).append(':')
-                    .append(source.authKey).append(':').append(source.approved).append(':').append(credential)
-            }
-        }
-    }
-    val value=listOf(automaticStateGeneration.get(),settings.startupEnabled,settings.periodicEnabled,settings.downloadEnabled,
-        settings.vpnWifiAllowed,network.connected,network.wifi,network.uncertain,activeNetwork,
-        network.vpnWifiException,rows).joinToString("\u0000")
-    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
-}.getOrElse { "unavailable:${UUID.randomUUID()}" }
-
 internal fun requireApkNetwork(context: Context, operation: String, override: Boolean = false) {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
     val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -245,52 +219,113 @@ internal fun manualRefreshBusy(accepted: AtomicBoolean, running: AtomicBoolean):
 
 internal object AutoUpdates {
     private const val JOB=42042
+    private const val CHECK_INTERVAL=60L*60L*1000L
+    private const val BUSY_RETRY=15L*60L*1000L
     private const val CHANNEL="prepared-updates"
     private const val NOTICE=42043
     val running=AtomicBoolean(false)
     private val manualRefreshAccepted=AtomicBoolean(false)
-    private val automaticChecks=AutoCheckCoalescer()
-    private val startupRequests=CoalescedAutoRequests()
+    private val periodicJobs=PeriodicJobOwnership()
     private val checkedFiles=java.util.concurrent.ConcurrentHashMap<String,Pair<java.io.File,String>>()
     private fun key(repo: String, a: ReleaseApk) = "$repo:${a.identity()}:${a.releaseId}:${a.checksum}"
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
     fun busy(): Boolean = manualRefreshBusy(manualRefreshAccepted,running)
-    fun schedule(context: Context) {
-        val manager=context.getSystemService(JobScheduler::class.java)
-        val settings=AutoSettings(context)
+
+    private fun plan(settings: AutoSettings, now: Long): PeriodicPlan {
+        val prefs=settings.prefs
+        var anchor=prefs.getLong(INITIAL_ANCHOR,0L)
+        val last=prefs.getLong(LAST_CHECK_FINISHED,0L)
+        if (last <= 0L && anchor <= 0L) {
+            anchor=now
+            prefs.edit().putLong(INITIAL_ANCHOR,anchor).commit()
+        }
+        val result=periodicPlan(now,last,anchor,CHECK_INTERVAL)
+        if ((result.base != last && last > now) ||
+            (result.base != anchor && last <= 0L && anchor > now)) {
+            if (last > 0L) prefs.edit().putLong(LAST_CHECK_FINISHED,result.base).commit()
+            else prefs.edit().putLong(INITIAL_ANCHOR,result.base).commit()
+        }
+        return result
+    }
+
+    private fun nextJobGeneration(settings: AutoSettings, now: Long = System.currentTimeMillis()): Long {
+        val previous=settings.prefs.getLong(JOB_GENERATION,0L)
+        val generation=maxOf(now,previous+1L)
+        settings.prefs.edit().putLong(JOB_GENERATION,generation).commit()
+        return generation
+    }
+
+    @Synchronized fun schedule(context: Context) {
+        val app=context.applicationContext
+        val manager=app.getSystemService(JobScheduler::class.java)
+        val settings=AutoSettings(app)
         if(!settings.periodicEnabled) { manager.cancel(JOB); return }
-        if(manager.allPendingJobs.any { it.id==JOB }) return
+        if (periodicJobs.active()) return
+        val now=System.currentTimeMillis()
+        val rawRetry=settings.prefs.getLong(PERIODIC_RETRY_AFTER,0L)
+        val retry=periodicRetryPlan(now,rawRetry,BUSY_RETRY)
+        if (retry.after > 0L && retry.after != rawRetry)
+            settings.prefs.edit().putLong(PERIODIC_RETRY_AFTER,retry.after).commit()
+        val delay=maxOf(plan(settings,now).delay,retry.delay)
+        val extras=PersistableBundle().apply { putLong(JOB_GENERATION_EXTRA,nextJobGeneration(settings,now)) }
         manager.schedule(JobInfo.Builder(JOB,ComponentName(context,UpdateJobService::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6*60*60*1000L).setPersisted(true)
+            .setExtras(extras)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(delay).setPersisted(true)
             .setBackoffCriteria(30*60*1000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
     }
+
+    private fun recordCheckFinished(context: Context) {
+        val settings=AutoSettings(context)
+        val now=System.currentTimeMillis()
+        settings.prefs.edit().putLong(LAST_CHECK_FINISHED,now)
+            .putLong(INITIAL_ANCHOR,now).remove(RUNNING_CHECK_PROCESS)
+            .remove(PERIODIC_RETRY_AFTER).commit()
+        // The active Job reschedules only after jobFinished; replacing its own ID here can stop it.
+        if (!periodicJobs.active()) schedule(context)
+    }
+
+    private fun periodicDue(context: Context): Boolean {
+        val settings=AutoSettings(context)
+        val now=System.currentTimeMillis()
+        return settings.periodicEnabled &&
+            settings.prefs.getLong(PERIODIC_RETRY_AFTER,0L) <= now && plan(settings,now).due
+    }
+
+    private fun deferBusyPeriodic(context: Context) {
+        AutoSettings(context).prefs.edit()
+            .putLong(PERIODIC_RETRY_AFTER,System.currentTimeMillis()+BUSY_RETRY).commit()
+    }
+
     fun startup(context: Context) {
         val app=context.applicationContext
         schedule(app)
-        val request=automaticRequest(AutoTrigger.STARTUP)
-        if (startupRequests.request(request)) startStartupWorker(app)
-    }
-    private fun startStartupWorker(app: Context) {
-        executor.submit {
-            while (true) {
-                val request=startupRequests.next() ?: break
-                runCatching { reconcile(app) }
-                runCatching { if (AutoSettings(app).startupEnabled) runAutomatic(app,request) }
-            }
-        }
+        if (AutoSettings(app).startupEnabled) executor.submit { runAutomatic(app,AutoTrigger.STARTUP) }
     }
     fun reconcileAsync(context: Context) { val app=context.applicationContext; executor.submit { runCatching { reconcile(app) } } }
     fun submitReconcile(context: Context, done: () -> Unit): Future<*> =
         executor.submit { try { reconcile(context.applicationContext) } finally { done() } }
-    fun scheduleReconcile(context: Context) {
+    @Synchronized fun scheduleReconcile(context: Context) {
+        val extras=PersistableBundle().apply {
+            putLong(JOB_GENERATION_EXTRA,nextJobGeneration(AutoSettings(context)))
+        }
         context.getSystemService(JobScheduler::class.java).schedule(
-            JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java)).setOverrideDeadline(0).build())
+            JobInfo.Builder(42044,ComponentName(context,UpdateJobService::class.java))
+                .setExtras(extras).setOverrideDeadline(0).build())
     }
+    fun beginPeriodicJob() = periodicJobs.acquire()
     fun submit(context: Context, finished: () -> Unit): Future<*> {
         val app=context.applicationContext
-        val request=automaticRequest(AutoTrigger.PERIODIC)
-        return executor.submit { try { runAutomatic(app,request) } finally { finished() } }
+        return executor.submit {
+            try {
+                if (periodicDue(app)) runAutomatic(app,AutoTrigger.PERIODIC)
+            } finally {
+                finished()
+            }
+        }
+    }
+    fun periodicJobFinished(context: Context, token: Long) {
+        if (periodicJobs.release(token)) schedule(context.applicationContext)
     }
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
@@ -307,30 +342,38 @@ internal object AutoUpdates {
                     if (!running.compareAndSet(false,true)) return@submit
                     acquired = true
                     synchronized(updateCheckLock) {
-                        val catalog=Catalog(app)
-                        val service=StoreService(app,catalog)
-                        val repos=refreshOrder(catalog)
-                        report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
-                        for (repo in repos) {
-                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            val initial=catalog.get(repo)
-                            if (initial == null) {
-                                report?.record(null)
-                                continue
-                            }
-                            service.refreshOnNetwork(initial) {
+                        try {
+                            val catalog=Catalog(app)
+                            val service=StoreService(app,catalog)
+                            val repos=refreshOrder(catalog)
+                            AutoSettings(app).prefs.edit()
+                                .putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
+                            report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
+                            for (repo in repos) {
                                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            }
-                            val current=catalog.get(repo)
-                            val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
-                                rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
-                                    Installation.installed(app,pkg)
+                                val initial=catalog.get(repo)
+                                if (initial == null) {
+                                    report?.record(null)
+                                    continue
                                 }
+                                service.refreshOnNetwork(initial) {
+                                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                                }
+                                val current=catalog.get(repo)
+                                val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
+                                    rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
+                                        Installation.installed(app,pkg)
+                                    }
+                                }
+                                report?.record(row)
                             }
-                            report?.record(row)
+                            catalog.convergeSources()
+                            report?.complete()
+                        } finally {
+                            // A started manual check advances the baseline on success, partial
+                            // failure, or interruption. A request rejected before this block does not.
+                            recordCheckFinished(app)
                         }
-                        catalog.convergeSources()
-                        report?.complete()
                     }
                 } catch(e: Exception) {
                     report?.fail(e)
@@ -366,27 +409,20 @@ internal object AutoUpdates {
         private val finished=AtomicBoolean(false)
         fun finish() { if (finished.compareAndSet(false,true)) finishAction() }
     }
-    fun manualOperation(): ManualCoverage {
-        val id=automaticChecks.beginManualOperation()
-        automaticStateGeneration.incrementAndGet()
-        return ManualCoverage {
-            automaticStateGeneration.incrementAndGet()
-            automaticChecks.finishManualOperation(id)
-        }
-    }
+    fun manualOperation() = ManualCoverage { }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
         AutoTrigger.STARTUP -> settings.startupEnabled
         AutoTrigger.PERIODIC -> settings.periodicEnabled
         AutoTrigger.MANUAL -> true
     }
-    private fun automaticRequest(trigger: AutoTrigger) = automaticChecks.request(trigger,SystemClock.elapsedRealtime())
+    private fun runAutomatic(context: Context, trigger: AutoTrigger) {
+        performRun(context,trigger)
+    }
 
-    private fun runAutomatic(context: Context, request: AutoCheckRequest) {
-        val identity=automaticCheckIdentity(context)
-        val run=automaticChecks.begin(request,identity) ?: return
-        val completed=performRun(context,request.trigger)
-        val finalIdentity=automaticCheckIdentity(context)
-        automaticChecks.finish(run,finalIdentity.takeIf { completed && it==run.identity },SystemClock.elapsedRealtime())
+    /** Runs one user-requested metadata check and records its finish before releasing the check lock. */
+    fun <T> manualCheck(context: Context, check: () -> T): T = synchronized(updateCheckLock) {
+        AutoSettings(context).prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
+        try { check() } finally { recordCheckFinished(context.applicationContext) }
     }
 
     fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,ManualUpdate>?=null) {
@@ -400,6 +436,7 @@ internal object AutoUpdates {
         val prefs=settings.prefs
         if (!running.compareAndSet(false,true)) {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()
+            else if (trigger==AutoTrigger.PERIODIC) deferBusyPeriodic(context)
             return false
         }
         prefs.edit().putLong("running-redraw",System.currentTimeMillis()).commit()
@@ -413,6 +450,11 @@ internal object AutoUpdates {
         try {
             synchronized(updateCheckLock) {
             if (!enabled(settings,trigger)) return false
+            // A persisted finish may have moved the deadline after this Job was queued.
+            if (trigger==AutoTrigger.PERIODIC && !periodicDue(context)) return false
+            try {
+            if (tracksAutomaticCheck(trigger))
+                prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
             prefs.edit().putLong("attempt",System.currentTimeMillis())
                 .putString("summary","前回処理は未完了・再試行可能").commit()
             val catalog=Catalog(context); val service=StoreService(context,catalog)
@@ -503,6 +545,10 @@ internal object AutoUpdates {
             catalog.convergeSources()
             reconcile(context)
             completed = failures==0 && held==0
+            } finally {
+                // MANUAL here is an APK download-only path. Metadata checks use manualCheck().
+                if (tracksAutomaticCheck(trigger)) recordCheckFinished(context)
+            }
             }
         } catch(e: Exception) {
             batchRun?.fail(e)
@@ -566,21 +612,48 @@ internal object AutoUpdates {
 }
 
 class UpdateJobService : JobService() {
-    private val tasks=mutableMapOf<Int,Future<*>>()
-    private val tokens=mutableMapOf<Int,Int>()
-    private var serial=0
+    private class JobRun(val periodicOwner: Long?) { var task: Future<*>? = null }
+    private val runs=JobRunRegistry<ScheduledJobRunKey,JobRun>()
+    private fun key(params: JobParameters) =
+        ScheduledJobRunKey(params.jobId,params.extras.getLong(JOB_GENERATION_EXTRA,0L))
     override fun onStartJob(params: JobParameters): Boolean {
-        val token=++serial; tokens[params.jobId]=token
+        val key=key(params)
+        val periodicOwner=if(params.jobId==42042) AutoUpdates.beginPeriodicJob() else null
+        val run=JobRun(periodicOwner); runs.put(key,run)
         val done: () -> Unit = { android.os.Handler(mainLooper).post {
-            if(tokens[params.jobId]==token) { tasks.remove(params.jobId); tokens.remove(params.jobId); jobFinished(params,false) }
+            if(runs.remove(key,run)) {
+                jobFinished(params,false)
+                run.periodicOwner?.let { AutoUpdates.periodicJobFinished(this,it) }
+            }
         }; Unit }
-        tasks[params.jobId]=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
+        try {
+            run.task=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
+        } catch (failure: RuntimeException) {
+            runs.remove(key,run)
+            run.periodicOwner?.let { owner ->
+                android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+            }
+            return false
+        }
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
-        tokens.remove(params.jobId); tasks.remove(params.jobId)?.cancel(true); return true
+        val run=runs.remove(key(params)) ?: return false
+        run.task?.cancel(true)
+        run.periodicOwner?.let { owner ->
+            android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+        }
+        return false
     }
-    override fun onDestroy() { tasks.values.forEach { it.cancel(true) }; tasks.clear(); tokens.clear(); super.onDestroy() }
+    override fun onDestroy() {
+        runs.drain().forEach { run ->
+            run.task?.cancel(true)
+            run.periodicOwner?.let { owner ->
+                android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+            }
+        }
+        super.onDestroy()
+    }
 }
 class UpdateEvents : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

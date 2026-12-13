@@ -241,3 +241,37 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、JUnit 27件成功。旧worker終了後に新規pending operationを取り消す差戻し順序、複数started operationの独立した一回解放、全gate解放後の実際の自動確認入口と反対triggerの一回集約を決定的に確認した。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` も成功した。
 - 別担当が固定head `11db1084cf7dabaf081166aa1d3ea10a885a3645` を独立再レビューし、未解決P0・P1・P2なし。MainActivityの取消、StoreActivityのshutdownNow、受付置換、開始/取消競合、exactly-once解放とgate残留なし、前回確認済みロジックが差分外であることを確認した。本記録を含む最終headはPR #29の完了通知に記載する。
 - 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobService取消・Wi-Fi切替、多数登録時性能、実Release要求回数、0.9.14からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #29を倫へ再返却する。
+
+## 2026-12-13　AppDate 0.9.16/code33　発注準備
+
+- 社長の「たすk」受領、0.9.15/code32 PR #29の「まじおk」による検収承認・mergeを確認。新規起動時のみ自動確認・復帰時通信なし・種類/成否を問わず前回確認終了から1時間後に定期確認を実装する。
+- 基点main/TASK: `f12216b97cb3b51eee8b91f868020f43e7acc606`（TASK blob `25440466fe7a944dc6e9a4e677dcfe311132f142`）、対象branch `work/startup-only-hourly-check`。版0.9.16/code33、未公開tagを確認済み。既存署名・配布物・設定・データ互換を維持。
+- 論君はこのbranchのDraft PRに対するxiaquiの新規 `WORK_PILOT_START` コメント受領後に着手。実装・軽量試験・独立レビュー（担当自身のレビュー記録を追跡可能にする）・指摘修正・再試験・進捗/完了記録と通知まで。自己承認、verify-preview、重いCI、正式署名/配送、Release公開、mergeは禁止。発注ID・開始head・最終head・試験結果は受領時/完了時に追記。
+
+### PR #30 AppDate Auto Dev完了
+
+- 元発注コメントID `7667799110`、開始head `825e10da9ff40cb6c4eb19c2d2705381924d2d61`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じIDの開始・完了がないことを確認して着手した。
+- 0.9.16/code33へ更新。プロセス内の最初の画面表示を一度だけ通すgateへ置き換え、Job/Receiverが先にプロセスを生成しても画面表示まで消費しない。Store/Main/Savedの通常復帰・画面内移動・回転ではRelease通信を起動せず、導入状態・保存APK・通知のローカル照合を維持した。プロセス再生成では新しいgateとなる。
+- 起動時・手動一括・手動個別・登録直後の初回確認・定期の実確認終了時刻を一つ保存し、成功・失敗・一部失敗・中断を問わず1時間後以降へ永続単発Jobを予約し直す。開始前skip、ローカル照合、APK解析・一括取得だけは基準を動かさない。実行直前に設定・deadline・busy retryを再確認し、古いJobは新しい終了時刻を越えて通信しない。定期Job自身を置換しないよう `jobFinished` 後に再予約し、別処理中は終了基準を偽装せず15分以内のbounded retryとした。OFFはJob・初期anchor・retryを解除し、再起動・時計後退・実行中プロセス終了も即時loopや架空成功を作らず回収する。6時間周期と30秒集約・状態hashを撤去した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイル。Archive/AutoUpdate/TLSのJUnit 38件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、旧6時間周期・30秒集約の残存静的検査、`git diff --check` に成功した。実API要求や1時間sleepは使用していない。実装・レビュー修正headは `24900ebcdd458ea874d2b5ce2e60037ad37e9fab`。
+- 別担当が固定head `24900ebcdd458ea874d2b5ce2e60037ad37e9fab` を独立レビュー。初回P1としてAPK-only MANUALの異常終了marker残留と、GitHub登録・Forgejo承認・共通PAT新規repoの初回Release確認が終了基準へ未反映の2件、P2として定期OFF後のbusy retry残留を指摘した。markerをSTARTUP/PERIODICだけへ限定し、各初回確認を共通 `manualCheck` に統合し、OFF時にanchor/retryを消去して修正・再試験した。期限到来Jobが別処理中の場合のbounded retryも追加。再レビューは指摘3件解消、未解決P0・P1・P2なし。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler・プロセス強制終了・時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認で、倫の意図審査後の重いCI・社長実機検収へ引き継ぐ。対象headのpull_request/push workflow runは0件で、重いCIを起動していない。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ返す。今回の複合イベント指示に従いGitHub Conversationへの追加通知コメントは投稿せず、PR本文と本記録を完了通知とする。
+
+### PR #30 倫の差戻し対応完了
+
+- 再発注コメントID `7668155638`、倫の指摘コメントID `7668155318`、開始head `7c700ce63ff68310ab521fab0d75a9e256a7f3e5`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。最新TASKのうち倫が指定した2件だけを修正した。
+- 定期Jobの実行をowner tokenで管理し、完了・停止・破棄・投入失敗のcallbackは自身のownerだけを解除・再予約する。さらに `JobInfo` の永続 `PersistableBundle` へ単調なgenerationを保存し、Binder越しで別インスタンスとなる `JobParameters` も `(jobId, generation)` で同じ実行へ対応付けた。旧Jobの遅延停止・完了・破棄callbackは新しい同一job IDのFutureやownerを解除せず、重複callbackも無害とした。
+- `MainActivity` のローカル照合を `onResume` へ戻し、`onPause → onResume` だけの復帰でも導入状態・保存APK・通知を照合する。初回表示では照合を1回だけ実行し、Release通信を開始するfirst-screen gateは `onStart` に独立して維持した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件成功。同一job IDの旧/新generation、Binder copy相当の別Key、旧owner・重複callback、復帰照合を含む。配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check`、`MainActivity` の照合入口が1箇所である静的検査も成功した。実装・レビュー修正headは `aa1c7dc657dc9dad2fba4e672eefecac0425a0fa`。
+- 別担当が固定headを独立レビュー。初回P2としてjob IDだけで旧停止が新ownerを取り違える競合、再レビューP1として `JobParameters` のオブジェクト同一性がBinder越しに保証されない問題を検出した。永続generation方式へ修正して再試験し、最終再レビューは未解決P0・P1・P2なし。倫への引き継ぎを妨げる指摘なし。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler停止・再受付・プロセス破棄、時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。
+
+### PR #30 倫のCI差戻し対応完了
+
+- 再発注コメントID `7668700016`、倫のCI指摘コメントID `7668699579`、開始head `42e3f924ab5f4fc84d576355401129a91d6daa78`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`（TASK blob `25440466fe7a944dc6e9a4e677dcfe311132f142`）。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
+- CI run 49083137796はverify成功、API23/24/29/34のdevice jobが全て旧6時間periodic job期待で失敗し、API29では通知fixtureの5秒timeoutも併発していた。製品側は既に永続単発Jobと最新の実確認終了から1時間後の仕様を実装済みであり、製品・workflowは変更せず `AutoUpdateFlowTest.kt` だけを更新した。
+- 定期Job試験を、初回anchor、永続・非periodic単発Job、最新の実確認終了による1時間延期、generation前進、期限前の旧Job no-op、OFF時のJob/anchor/retry解除、起動時・取得設定との独立性を検証する決定的な内容へ置換した。API23を含め `minLatencyMillis` を直接確認し、期限前no-opは終了時刻を30分前へ固定して誤実行を見逃さない。androidTest全体を検索し、旧6時間値・旧interval期待の残存がないことを確認した。
+- API29通知timeoutは、Catalogに属さない直接 `publishReady` fixtureが、先行試験から非同期で残った正規reconcileにより空集合として取り消される競合が原因だった。fixture作成前にreconcile Jobを取消し、main idleと同じsingle-thread executor上のreconcile barrierで先行queueを排出するようにした。5秒timeout、通知表示、通知タップの検証は維持し、timeout延長や検証削除はしていない。
+- Android 35 stub環境でmain Kotlin全ソース、単体試験ソース、変更したinstrumentation sourceをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。固定head `86f0a66e0cae6e4e38eeb406265a9ffd3f039c67` の独立レビュー初回で、期限前no-opの同一millisecond偽陰性とAPI23の遅延未検証をP2として検出し、上記の固定時刻化とAPI条件撤去後に再試験した。再レビュー最終判定は未解決P0・P1・P2なし。
+- API23/24/29/34の実instrumentation再実行、正式Gradle unit/lint/build、実端末検証は未実施で、CI成功を主張しない。自己承認、倫の意図審査、`verify-preview`・重いCIの起動/再実行、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。本記録を含む最終headはPR #30の完了通知に記載する。

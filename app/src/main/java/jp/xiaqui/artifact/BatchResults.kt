@@ -6,114 +6,87 @@ import java.util.UUID
 internal val updateCheckLock = Any()
 internal val batchProcessId: String = UUID.randomUUID().toString()
 
-internal class CoalescedRequests {
-    private var pending = false
-    private var running = false
+internal fun recoveredCheckFinish(runningProcess: String?, currentProcess: String, now: Long): Long? =
+    now.takeIf { !runningProcess.isNullOrBlank() && runningProcess != currentProcess }
 
-    @Synchronized fun request(): Boolean {
-        pending = true
-        if (running) return false
-        running = true
-        return true
-    }
+/** Process-local gate. A process created by a receiver/job remains unused until a screen appears. */
+internal class FirstScreenGate {
+    private var shown = false
 
-    @Synchronized fun next(): Boolean {
-        if (!pending) {
-            running = false
-            return false
-        }
-        pending = false
+    @Synchronized fun firstDisplay(): Boolean {
+        if (shown) return false
+        shown = true
         return true
     }
 }
 
-internal data class AutoCheckRequest(
-    val id: Long,
-    val trigger: AutoTrigger,
-    val requestedAt: Long
-)
+internal data class PeriodicPlan(val base: Long, val deadline: Long, val delay: Long) {
+    val due: Boolean get() = delay == 0L
+}
 
-internal data class AutoCheckRun(
-    val requestId: Long,
-    val trigger: AutoTrigger,
-    val identity: String,
-    val manualEpoch: Long
-)
+internal data class RetryPlan(val after: Long, val delay: Long)
 
-/** Process-local gate for one opposite automatic trigger covered by a successful check. */
-internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
-    private data class Success(
-        val requestId: Long,
-        val trigger: AutoTrigger,
-        val identity: String,
-        val completedAt: Long
-    )
+internal fun periodicRetryPlan(now: Long, retryAfter: Long,
+    retryWindow: Long = 15L * 60L * 1000L): RetryPlan {
+    require(retryWindow > 0)
+    val after = when {
+        retryAfter <= now -> 0L
+        retryAfter > now + retryWindow -> now + retryWindow
+        else -> retryAfter
+    }
+    return RetryPlan(after,(after-now).coerceAtLeast(0L))
+}
 
+internal fun tracksAutomaticCheck(trigger: AutoTrigger) = trigger != AutoTrigger.MANUAL
+
+/** Only the current JobService callback may release and reschedule the periodic job. */
+internal class PeriodicJobOwnership {
     private var serial = 0L
-    private var success: Success? = null
-    private var manualSerial = 0L
-    private var manualEpoch = 0L
-    private val manualOperations = mutableSetOf<Long>()
+    private var owner = 0L
 
-    @Synchronized fun request(trigger: AutoTrigger, now: Long): AutoCheckRequest {
-        require(trigger != AutoTrigger.MANUAL)
-        return AutoCheckRequest(++serial, trigger, now)
+    @Synchronized fun acquire(): Long {
+        val token = ++serial
+        owner = token
+        return token
     }
 
-    @Synchronized fun begin(request: AutoCheckRequest, identity: String): AutoCheckRun? {
-        val prior = success
-        val queuedOrRunning = prior != null && request.id > prior.requestId &&
-            request.requestedAt <= prior.completedAt
-        val nearby = prior != null && request.requestedAt >= prior.completedAt &&
-            request.requestedAt - prior.completedAt <= nearbyMillis
-        if (prior != null && request.trigger != prior.trigger && identity == prior.identity &&
-            (queuedOrRunning || nearby)) {
-            success = null // One completed check can satisfy only one opposite request.
-            return null
-        }
-        success = null // A newer independent automatic run supersedes older coverage.
-        return AutoCheckRun(request.id, request.trigger, identity, manualEpoch)
-    }
+    @Synchronized fun active() = owner != 0L
 
-    @Synchronized fun finish(run: AutoCheckRun, successfulIdentity: String?, now: Long) {
-        success = successfulIdentity?.takeIf {
-            manualOperations.isEmpty() && run.manualEpoch == manualEpoch
-        }?.let { Success(run.requestId, run.trigger, it, now) }
-    }
-
-    @Synchronized fun beginManualOperation(): Long {
-        manualEpoch++
-        success = null
-        val id=++manualSerial
-        manualOperations.add(id)
-        return id
-    }
-
-    @Synchronized fun finishManualOperation(id: Long) {
-        if (manualOperations.remove(id)) {
-            manualEpoch++
-            success = null
-        }
+    @Synchronized fun release(token: Long): Boolean {
+        if (owner != token) return false
+        owner = 0L
+        return true
     }
 }
 
-internal class CoalescedAutoRequests {
-    private var pending: AutoCheckRequest? = null
-    private var running = false
+/** Stable across Binder copies of JobParameters; generation comes from persisted JobInfo extras. */
+internal data class ScheduledJobRunKey(val jobId: Int, val generation: Long)
 
-    @Synchronized fun request(request: AutoCheckRequest): Boolean {
-        pending = request
-        if (running) return false
-        running = true
+/** Keeps overlapping JobService executions separate even when they share a scheduler job ID. */
+internal class JobRunRegistry<K : Any, V> {
+    private val runs = mutableMapOf<K,V>()
+
+    fun put(key: K, value: V) { runs[key] = value }
+    fun remove(key: K): V? = runs.remove(key)
+    fun remove(key: K, value: V): Boolean {
+        if (runs[key] !== value) return false
+        runs.remove(key)
         return true
     }
+    fun drain(): List<V> = runs.values.toList().also { runs.clear() }
+}
 
-    @Synchronized fun next(): AutoCheckRequest? {
-        val request = pending
-        if (request == null) running = false
-        pending = null
-        return request
-    }
+/**
+ * Computes the next one-hour deadline using wall time so it survives process/device restarts.
+ * A future timestamp means the wall clock moved backwards; rebasing to now avoids a long lockout.
+ */
+internal fun periodicPlan(now: Long, lastFinished: Long, initialAnchor: Long,
+    interval: Long = 60L * 60L * 1000L): PeriodicPlan {
+    require(interval > 0)
+    val recorded = lastFinished.takeIf { it > 0 } ?: initialAnchor.takeIf { it > 0 } ?: now
+    val base = recorded.coerceAtMost(now)
+    val deadline = if (base > Long.MAX_VALUE - interval) Long.MAX_VALUE else base + interval
+    return PeriodicPlan(base, deadline, (deadline - now).coerceAtLeast(0L))
 }
 
 /**
@@ -180,20 +153,7 @@ internal class ManualOperationSlot {
     }
 }
 
-internal val appForeground = ForegroundGate()
-
-internal class ForegroundGate {
-    private var active = 0
-    private var background = true
-    @Synchronized fun started(): Boolean {
-        active++
-        return background.also { background = false }
-    }
-    @Synchronized fun stopped(changingConfiguration: Boolean) {
-        active = (active - 1).coerceAtLeast(0)
-        if (active == 0 && !changingConfiguration) background = true
-    }
-}
+internal val firstScreen = FirstScreenGate()
 
 internal enum class CheckMethod(val label: String) {
     MANUAL("手動確認"), STARTUP("自動確認（起動時）"), PERIODIC("自動確認（定期）")
