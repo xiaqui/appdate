@@ -275,3 +275,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - API29通知timeoutは、Catalogに属さない直接 `publishReady` fixtureが、先行試験から非同期で残った正規reconcileにより空集合として取り消される競合が原因だった。fixture作成前にreconcile Jobを取消し、main idleと同じsingle-thread executor上のreconcile barrierで先行queueを排出するようにした。5秒timeout、通知表示、通知タップの検証は維持し、timeout延長や検証削除はしていない。
 - Android 35 stub環境でmain Kotlin全ソース、単体試験ソース、変更したinstrumentation sourceをコンパイルし、Archive/AutoUpdate/TLSのJUnit 40件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。固定head `86f0a66e0cae6e4e38eeb406265a9ffd3f039c67` の独立レビュー初回で、期限前no-opの同一millisecond偽陰性とAPI23の遅延未検証をP2として検出し、上記の固定時刻化とAPI条件撤去後に再試験した。再レビュー最終判定は未解決P0・P1・P2なし。
 - API23/24/29/34の実instrumentation再実行、正式Gradle unit/lint/build、実端末検証は未実施で、CI成功を主張しない。自己承認、倫の意図審査、`verify-preview`・重いCIの起動/再実行、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ再返却する。本記録を含む最終headはPR #30の完了通知に記載する。
+
+## 2026-12-13　AppDate 0.9.17/code34　発注準備
+
+- 社長の「たすk」受領、0.9.16/code33 PR #30検収承認・merge済み。Issue #10の未導入更新APK過剰保護を修正する。
+- 基点main/TASK: `4ac036f3382e38af59772818bff43898ee340cd7`（TASK blob `409cab46b018c5e6ebc95ae92948d855a051f08e`）、対象branch `work/retention-update-generations`。0.9.17/code34、未公開tagを確認済み。
+- 論君は対象Draft PRへの新規 `WORK_PILOT_START` コメント受領後、最新TASKの現行節だけを実装・軽量試験・独立レビュー・修正・再試験・進捗/完了記録・通知する。開始時に発注IDとheadを、完了時に固定レビューhead・結果・未実施事項を記録。自己承認、verify-preview、重いCI、正式署名/配送、Release公開、mergeは禁止。
