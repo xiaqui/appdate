@@ -164,6 +164,7 @@ internal fun networkState(context: Context): NetworkState {
 internal fun automaticCheckIdentity(context: Context): String = runCatching {
     val settings=AutoSettings(context)
     val network=networkState(context)
+    val activeNetwork=context.getSystemService(ConnectivityManager::class.java).activeNetwork?.toString().orEmpty()
     val catalog=Catalog(context)
     val vault=StoredAuth(context)
     val rows=catalog.names().sorted().map { repo ->
@@ -192,7 +193,7 @@ internal fun automaticCheckIdentity(context: Context): String = runCatching {
         }
     }
     val value=listOf(automaticStateGeneration.get(),settings.startupEnabled,settings.periodicEnabled,settings.downloadEnabled,
-        settings.vpnWifiAllowed,network.connected,network.wifi,network.uncertain,
+        settings.vpnWifiAllowed,network.connected,network.wifi,network.uncertain,activeNetwork,
         network.vpnWifiException,rows).joinToString("\u0000")
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
@@ -296,6 +297,7 @@ internal object AutoUpdates {
 
     fun manualRefresh(context: Context): Boolean {
         if (!acceptManualRefresh(manualRefreshAccepted)) return false
+        manualStateChanged()
         val app=context.applicationContext
         return try {
             executor.submit {
@@ -346,8 +348,13 @@ internal object AutoUpdates {
         }
     }
 
-    fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit) = executor.submit {
-        try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() }
+    fun manual(context: Context, approved: Map<String,ManualUpdate>, override: Boolean, done: () -> Unit): Future<*> {
+        manualStateChanged()
+        return executor.submit { try { run(context.applicationContext, AutoTrigger.MANUAL, override, approved) } finally { done() } }
+    }
+    fun manualStateChanged() {
+        automaticStateGeneration.incrementAndGet()
+        automaticChecks.invalidate()
     }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
         AutoTrigger.STARTUP -> settings.startupEnabled

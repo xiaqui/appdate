@@ -75,6 +75,8 @@ internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
     @Synchronized fun finish(run: AutoCheckRun, successfulIdentity: String?, now: Long) {
         success = successfulIdentity?.let { Success(run.requestId, run.trigger, it, now) }
     }
+
+    @Synchronized fun invalidate() { success = null }
 }
 
 internal class CoalescedAutoRequests {

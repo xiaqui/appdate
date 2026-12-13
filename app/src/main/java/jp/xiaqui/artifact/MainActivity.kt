@@ -225,6 +225,7 @@ open class MainActivity : Activity() {
     }
 
     private fun downloadRelease(link: ReleaseLink, apk: ReleaseApk, override: Boolean) {
+        AutoUpdates.manualStateChanged()
         val directory = session
         work("APKをダウンロード中…", {
             directory.deleteRecursively()
@@ -253,6 +254,7 @@ open class MainActivity : Activity() {
     }
 
     private fun persist(entry: String?) {
+        AutoUpdates.manualStateChanged()
         val directory = session
         val staged = File(directory, "input.apk")
         work("APKを確認中…", {

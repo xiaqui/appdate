@@ -240,6 +240,15 @@ class AutoUpdateTest {
         val opposite=checks.request(AutoTrigger.PERIODIC,"same",201)
         assertNotNull(checks.begin(opposite,"same"))
     }
+    @Test fun manualOperationInvalidatesSuccessfulCoverage() {
+        val checks=AutoCheckCoalescer()
+        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+        checks.finish(first,"same",100)
+        checks.invalidate()
+
+        val opposite=checks.request(AutoTrigger.PERIODIC,"same",101)
+        assertNotNull(checks.begin(opposite,"same"))
+    }
     @Test fun startupPayloadCoalescingPreservesOneNewRequestDuringWork() {
         val pending=CoalescedAutoRequests()
         fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,"same",id)
