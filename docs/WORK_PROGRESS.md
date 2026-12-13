@@ -311,3 +311,12 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 再発注コメントID `7677410090`、倫の指摘コメントID `7677409510`、開始head `a23a3cb3fe3f8f3124584878fe1a12685c5ccde2`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
 - 遅延して届いた一致コメントID `7676678667` は、直前の対応完了後に同じ成果を再発注した重複として製品変更を開始せず、本差戻しの履歴へ明示する。Copilot再レビュー `PRR_kwDOVr3gX88AAAABeMd6VA`（database ID `6321306196`）はhead `a23a3cb3fe3f8f3124584878fe1a12685c5ccde2` と一致し、High 4件の解消と新規指摘なし、既存Low 1件のみを確認した。
 - その後の倫の再意図審査で、新規package保存時に `SavedShelf.cleanupPlan` の導入状態lookupへincoming packageが含まれず、安全な他package旧世代があっても全体上限時に必ず保留されるP1回帰を確認した。このため、固定実装head `db3809db1ad4062767380b42b15685a664cbcedc` への従前の独立レビュー合格は本対応について無効扱いとする。0.9.17/code34と最新TASK範囲を維持し、実経路回帰、独立再レビュー、必要な修正・再試験だけを行う。自己承認、意図審査、`verify-preview`、重いCI、正式配送、mergeは禁止のまま維持する。
+
+### PR #31 倫の再意図審査差戻し対応完了
+
+- 再発注コメントID `7677410090`、倫の指摘コメントID `7677409510`、開始head `a23a3cb3fe3f8f3124584878fe1a12685c5ccde2`、基点main `4ac036f3382e38af59772818bff43898ee340cd7`、TASK blob `409cab46b018c5e6ebc95ae92948d855a051f08e`。0.9.17/code34と現行TASK範囲を維持した。
+- `SavedShelf.cleanupPlan` が保存済みpackageに加えてincoming packageも一度だけ導入状態lookupするよう修正した。これにより、新規packageを24件上限の棚へ保存するときも、安全な他packageの旧通常世代を整理できる。lookup失敗、未導入と断定できない状態、incomingと導入済みアプリの署名不一致は従来どおり整理全体を保留する。
+- 実際の `SavedShelf.cleanupPlan` 経路へ、未保存の新規package、全24件、同一署名の安全な旧世代と保護対象の最新世代を構成する回帰を追加した。安全時は旧code 1だけを計画し、計画時に実体を削除しないこと、導入状態不明とincomingの異署名は `UpdateDeferred` で拒否することを固定した。
+- Android 35 compile-only stub環境でmain Kotlin全ソース、単体試験、androidTest全ソースをコンパイル成功。Archive / AutoUpdate / TLSのJUnit 48件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。独立レビュー初回はchecksum一覧なしfixtureへexpected hashを誤設定したP1を検出し、正当なno-checksum proofへ修正して同じ検証を再実行した。実instrumentationは実行していない。
+- 別担当 `/root/pr31_independent_review` が固定実装head `374dd81acc0fb123356816da087ccb3e801285c6` を独立再レビュー。incoming lookup契約、安全な旧世代の選択、absence unknown・lookup failure・異署名の拒否、proofと台帳hash照合、従前High 4件の維持を確認し、最終判定は「固定head `374dd81a` は未解決P0/P1/P2なし。独立レビュー合格。」となった。
+- 自己承認、倫の再意図審査、`verify-preview`、重いCI、正式Gradle unit/lint/build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #31を倫へ再返却する。本記録を含む最終headはPR #31の完了通知に記載する。
