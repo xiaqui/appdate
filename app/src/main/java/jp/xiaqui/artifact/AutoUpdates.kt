@@ -596,25 +596,22 @@ internal object AutoUpdates {
 }
 
 class UpdateJobService : JobService() {
-    private val tasks=mutableMapOf<Int,Future<*>>()
-    private val tokens=mutableMapOf<Int,Int>()
-    private val periodicOwners=mutableMapOf<Int,Long>()
-    private var serial=0
+    private class JobRun(val periodicOwner: Long?) { var task: Future<*>? = null }
+    private val runs=JobRunRegistry<JobParameters,JobRun>()
     override fun onStartJob(params: JobParameters): Boolean {
-        val token=++serial; tokens[params.jobId]=token
         val periodicOwner=if(params.jobId==42042) AutoUpdates.beginPeriodicJob() else null
-        periodicOwner?.let { periodicOwners[params.jobId]=it }
+        val run=JobRun(periodicOwner); runs.put(params,run)
         val done: () -> Unit = { android.os.Handler(mainLooper).post {
-            if(tokens[params.jobId]==token) {
-                tasks.remove(params.jobId); tokens.remove(params.jobId); jobFinished(params,false)
-                periodicOwners.remove(params.jobId)?.let { AutoUpdates.periodicJobFinished(this,it) }
+            if(runs.remove(params,run)) {
+                jobFinished(params,false)
+                run.periodicOwner?.let { AutoUpdates.periodicJobFinished(this,it) }
             }
         }; Unit }
         try {
-            tasks[params.jobId]=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
+            run.task=if(params.jobId==42044) AutoUpdates.submitReconcile(this,done) else AutoUpdates.submit(this,done)
         } catch (failure: RuntimeException) {
-            tokens.remove(params.jobId)
-            periodicOwners.remove(params.jobId)?.let { owner ->
+            runs.remove(params,run)
+            run.periodicOwner?.let { owner ->
                 android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
             }
             return false
@@ -622,17 +619,19 @@ class UpdateJobService : JobService() {
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
-        tokens.remove(params.jobId); tasks.remove(params.jobId)?.cancel(true)
-        periodicOwners.remove(params.jobId)?.let { owner ->
+        val run=runs.remove(params) ?: return false
+        run.task?.cancel(true)
+        run.periodicOwner?.let { owner ->
             android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
         }
         return false
     }
     override fun onDestroy() {
-        tasks.values.forEach { it.cancel(true) }; tasks.clear(); tokens.clear()
-        val owners=periodicOwners.values.toList(); periodicOwners.clear()
-        owners.forEach { owner ->
-            android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+        runs.drain().forEach { run ->
+            run.task?.cancel(true)
+            run.periodicOwner?.let { owner ->
+                android.os.Handler(mainLooper).post { AutoUpdates.periodicJobFinished(this,owner) }
+            }
         }
         super.onDestroy()
     }

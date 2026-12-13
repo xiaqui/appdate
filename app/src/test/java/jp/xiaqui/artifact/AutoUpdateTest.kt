@@ -212,6 +212,20 @@ class AutoUpdateTest {
         assertFalse(jobs.active())
         assertFalse(jobs.release(current)) // duplicate completion is harmless
     }
+
+    @Test fun stoppingAnOldSameIdRunCannotRemoveTheNewRun() {
+        data class Params(val jobId: Int)
+        val registry=JobRunRegistry<Params,String>()
+        val oldParams=Params(42042)
+        val newParams=Params(42042)
+
+        registry.put(oldParams,"old")
+        registry.put(newParams,"new")
+
+        assertEquals("old",registry.remove(oldParams))
+        assertEquals("new",registry.remove(newParams))
+    }
+
     @Test fun oldManualFinishCannotClearANewerPendingOperation() {
         val released=mutableListOf<String>()
         val slot=ManualOperationSlot()

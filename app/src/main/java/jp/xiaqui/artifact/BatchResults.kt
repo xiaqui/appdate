@@ -59,6 +59,20 @@ internal class PeriodicJobOwnership {
     }
 }
 
+/** Keeps overlapping JobService executions separate even when they share a scheduler job ID. */
+internal class JobRunRegistry<K : Any, V> {
+    private val runs = java.util.IdentityHashMap<K,V>()
+
+    fun put(key: K, value: V) { runs[key] = value }
+    fun remove(key: K): V? = runs.remove(key)
+    fun remove(key: K, value: V): Boolean {
+        if (runs[key] !== value) return false
+        runs.remove(key)
+        return true
+    }
+    fun drain(): List<V> = runs.values.toList().also { runs.clear() }
+}
+
 /**
  * Computes the next one-hour deadline using wall time so it survives process/device restarts.
  * A future timestamp means the wall clock moved backwards; rebasing to now avoids a long lockout.
