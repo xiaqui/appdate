@@ -290,3 +290,8 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 軽量検証は、Android 35 stub環境でmain Kotlin全ソース・単体試験・変更したinstrumentation sourceをコンパイルし、Archive/AutoUpdate/TLSのJUnit 45件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。最終修正後は変更3ファイルを増分再コンパイルし、追加ケースを含む `AutoUpdateTest` 30件とPython 36件を再実行して全件成功した。実API要求、実端末、長時間待機は使っていない。
 - 別担当が固定head `09661268d4fc4415115d0a02d88ae0c346531a1b` を独立レビュー。初回P1として未導入手動Releaseの最高code保護、P2として削除失敗注入と実APK証拠を指摘し修正。再レビューで同code曖昧候補が一般削除経路へ回るP1を検出し、候補除外後の実行試験で同系列の最新世代だけが整理される残存挙動も検出した。曖昧候補を含むpackage・署名系列の自動整理全体を保留して再試験し、最終再レビューは未解決P0・P1・P2なし、合格となった。
 - 正式Gradle unit/lint/build、API23/24/29/34 instrumentation実行、実端末での0.9.16からの上書き・保存上限・削除失敗・ストレージ不足・未導入APK保護は未確認で、倫の意図審査後の重いCIと社長実機検収へ引き継ぐ。自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #31を倫へ返す。
+
+### PR #31 倫の意図審査差戻し対応開始
+
+- 再発注コメントID `7672977017`、倫の指摘コメントID `7672976528`、開始head `e0266dfda7cc1769d2bcc0ca7a5489b9599999fa`。対象PRのコメント・branch・本記録に同じ再発注IDの開始・完了がないことを確認した。
+- 最新TASKの0.9.17/code34を維持し、同一実体再利用fixture、検証不能な保存APKの一般整理経路、同code曖昧系列全体の保護、versionName逆転と履歴/readyの回帰だけを修正・再試験・独立レビューする。自己承認、重いCI、正式配送、mergeは禁止のまま維持する。
