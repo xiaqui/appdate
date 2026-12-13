@@ -247,3 +247,13 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 社長の「たすk」受領、0.9.15/code32 PR #29の「まじおk」による検収承認・mergeを確認。新規起動時のみ自動確認・復帰時通信なし・種類/成否を問わず前回確認終了から1時間後に定期確認を実装する。
 - 基点main/TASK: `f12216b97cb3b51eee8b91f868020f43e7acc606`（TASK blob `25440466fe7a944dc6e9a4e677dcfe311132f142`）、対象branch `work/startup-only-hourly-check`。版0.9.16/code33、未公開tagを確認済み。既存署名・配布物・設定・データ互換を維持。
 - 論君はこのbranchのDraft PRに対するxiaquiの新規 `WORK_PILOT_START` コメント受領後に着手。実装・軽量試験・独立レビュー（担当自身のレビュー記録を追跡可能にする）・指摘修正・再試験・進捗/完了記録と通知まで。自己承認、verify-preview、重いCI、正式署名/配送、Release公開、mergeは禁止。発注ID・開始head・最終head・試験結果は受領時/完了時に追記。
+
+### PR #30 AppDate Auto Dev完了
+
+- 元発注コメントID `7667799110`、開始head `825e10da9ff40cb6c4eb19c2d2705381924d2d61`、基点main/TASK版 `f12216b97cb3b51eee8b91f868020f43e7acc606`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じIDの開始・完了がないことを確認して着手した。
+- 0.9.16/code33へ更新。プロセス内の最初の画面表示を一度だけ通すgateへ置き換え、Job/Receiverが先にプロセスを生成しても画面表示まで消費しない。Store/Main/Savedの通常復帰・画面内移動・回転ではRelease通信を起動せず、導入状態・保存APK・通知のローカル照合を維持した。プロセス再生成では新しいgateとなる。
+- 起動時・手動一括・手動個別・登録直後の初回確認・定期の実確認終了時刻を一つ保存し、成功・失敗・一部失敗・中断を問わず1時間後以降へ永続単発Jobを予約し直す。開始前skip、ローカル照合、APK解析・一括取得だけは基準を動かさない。実行直前に設定・deadline・busy retryを再確認し、古いJobは新しい終了時刻を越えて通信しない。定期Job自身を置換しないよう `jobFinished` 後に再予約し、別処理中は終了基準を偽装せず15分以内のbounded retryとした。OFFはJob・初期anchor・retryを解除し、再起動・時計後退・実行中プロセス終了も即時loopや架空成功を作らず回収する。6時間周期と30秒集約・状態hashを撤去した。
+- Android 35 stub環境でmain Kotlin全ソースと単体試験ソースをコンパイル。Archive/AutoUpdate/TLSのJUnit 38件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、旧6時間周期・30秒集約の残存静的検査、`git diff --check` に成功した。実API要求や1時間sleepは使用していない。実装・レビュー修正headは `24900ebcdd458ea874d2b5ce2e60037ad37e9fab`。
+- 別担当が固定head `24900ebcdd458ea874d2b5ce2e60037ad37e9fab` を独立レビュー。初回P1としてAPK-only MANUALの異常終了marker残留と、GitHub登録・Forgejo承認・共通PAT新規repoの初回Release確認が終了基準へ未反映の2件、P2として定期OFF後のbusy retry残留を指摘した。markerをSTARTUP/PERIODICだけへ限定し、各初回確認を共通 `manualCheck` に統合し、OFF時にanchor/retryを消去して修正・再試験した。期限到来Jobが別処理中の場合のbounded retryも追加。再レビューは指摘3件解消、未解決P0・P1・P2なし。
+- 正式Gradle unit/lint/build、API23/24/29/34 instrumentation、実端末のJobScheduler・プロセス強制終了・時計変更・Doze/通信制約、実Release要求回数、0.9.15からの上書きとデータ保持は未確認で、倫の意図審査後の重いCI・社長実機検収へ引き継ぐ。対象headのpull_request/push workflow runは0件で、重いCIを起動していない。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式鍵・署名、正式配送、Release公開、mergeは実施していない。Draft/openのPR #30を倫へ返す。今回の複合イベント指示に従いGitHub Conversationへの追加通知コメントは投稿せず、PR本文と本記録を完了通知とする。
