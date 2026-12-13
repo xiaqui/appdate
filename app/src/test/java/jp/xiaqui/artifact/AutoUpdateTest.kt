@@ -167,6 +167,90 @@ class AutoUpdateTest {
         assertTrue(requests.next())
         assertFalse(requests.next())
     }
+    @Test fun oppositeAutomaticRequestsShareOneSuccessfulCheckWhileQueuedOrRunning() {
+        for ((first,second) in listOf(
+            AutoTrigger.STARTUP to AutoTrigger.PERIODIC,
+            AutoTrigger.PERIODIC to AutoTrigger.STARTUP)) {
+            val checks=AutoCheckCoalescer()
+            val initial=checks.request(first,"same",0)
+            val following=checks.request(second,"same",1)
+            val run=requireNotNull(checks.begin(initial,"same"))
+            checks.finish(run,"same",40_000)
+            assertNull(checks.begin(following,"same"))
+        }
+    }
+    @Test fun oppositeAutomaticRequestUsesItsReceiptTimeNotExecutorDelay() {
+        val checks=AutoCheckCoalescer()
+        val first=checks.request(AutoTrigger.STARTUP,"same",0)
+        val run=requireNotNull(checks.begin(first,"same"))
+        checks.finish(run,"same",10_000)
+        val within=checks.request(AutoTrigger.PERIODIC,"same",40_000)
+        assertNull(checks.begin(within,"same"))
+
+        val boundary=AutoCheckCoalescer()
+        val boundaryRun=requireNotNull(boundary.begin(
+            boundary.request(AutoTrigger.PERIODIC,"same",0),"same"))
+        boundary.finish(boundaryRun,"same",100)
+        val atThirty=boundary.request(AutoTrigger.STARTUP,"same",30_100)
+        assertNull(boundary.begin(atThirty,"same"))
+    }
+    @Test fun automaticCoverageIsNotReusedOrAppliedToIndependentRequests() {
+        fun completed(): AutoCheckCoalescer {
+            val checks=AutoCheckCoalescer()
+            val run=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+            checks.finish(run,"same",100)
+            return checks
+        }
+        val expired=completed()
+        assertNotNull(expired.begin(expired.request(AutoTrigger.PERIODIC,"same",30_101),"same"))
+
+        val sameTrigger=completed()
+        assertNotNull(sameTrigger.begin(sameTrigger.request(AutoTrigger.STARTUP,"same",101),"same"))
+
+        val changed=completed()
+        assertNotNull(changed.begin(changed.request(AutoTrigger.PERIODIC,"changed",101),"changed"))
+
+        val once=completed()
+        assertNull(once.begin(once.request(AutoTrigger.PERIODIC,"same",101),"same"))
+        assertNotNull(once.begin(once.request(AutoTrigger.PERIODIC,"same",102),"same"))
+    }
+    @Test fun failedInterruptedOrRecreatedProcessNeverSuppressesTheNextCheck() {
+        for (failedIdentity in listOf<String?>(null,"changed")) {
+            val checks=AutoCheckCoalescer()
+            val first=checks.request(AutoTrigger.PERIODIC,"same",0)
+            val next=checks.request(AutoTrigger.STARTUP,"same",1)
+            val run=requireNotNull(checks.begin(first,"same"))
+            checks.finish(run,failedIdentity,40_000)
+            assertNotNull(checks.begin(next,"same"))
+        }
+        val prior=AutoCheckCoalescer()
+        val run=requireNotNull(prior.begin(prior.request(AutoTrigger.STARTUP,"same",0),"same"))
+        prior.finish(run,"same",100)
+        val recreated=AutoCheckCoalescer()
+        assertNotNull(recreated.begin(recreated.request(AutoTrigger.PERIODIC,"same",101),"same"))
+    }
+    @Test fun newerFailedRunClearsOlderSuccessfulCoverage() {
+        val checks=AutoCheckCoalescer()
+        val first=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",0),"same"))
+        checks.finish(first,"same",100)
+
+        val newer=requireNotNull(checks.begin(checks.request(AutoTrigger.STARTUP,"same",101),"same"))
+        checks.finish(newer,null,200)
+
+        val opposite=checks.request(AutoTrigger.PERIODIC,"same",201)
+        assertNotNull(checks.begin(opposite,"same"))
+    }
+    @Test fun startupPayloadCoalescingPreservesOneNewRequestDuringWork() {
+        val pending=CoalescedAutoRequests()
+        fun request(id: Long)=AutoCheckRequest(id,AutoTrigger.STARTUP,"same",id)
+        assertTrue(pending.request(request(1)))
+        assertFalse(pending.request(request(2)))
+        assertEquals(2L,pending.next()?.id)
+        assertFalse(pending.request(request(3)))
+        assertEquals(3L,pending.next()?.id)
+        assertNull(pending.next())
+        assertTrue(pending.request(request(4)))
+    }
     @Test fun renamedLabelsRemainSamePackageButNewPackageNeverUpdates() {
         val changed=installed.copy(label="New Label",code=3)
         assertTrue(updateEligible(changed,installed,23))

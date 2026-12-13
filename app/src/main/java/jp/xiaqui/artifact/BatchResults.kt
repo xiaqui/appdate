@@ -27,6 +27,75 @@ internal class CoalescedRequests {
     }
 }
 
+internal data class AutoCheckRequest(
+    val id: Long,
+    val trigger: AutoTrigger,
+    val identity: String,
+    val requestedAt: Long
+)
+
+internal data class AutoCheckRun(
+    val requestId: Long,
+    val trigger: AutoTrigger,
+    val identity: String
+)
+
+/** Process-local gate for one opposite automatic trigger covered by a successful check. */
+internal class AutoCheckCoalescer(private val nearbyMillis: Long = 30_000L) {
+    private data class Success(
+        val requestId: Long,
+        val trigger: AutoTrigger,
+        val identity: String,
+        val completedAt: Long
+    )
+
+    private var serial = 0L
+    private var success: Success? = null
+
+    @Synchronized fun request(trigger: AutoTrigger, identity: String, now: Long): AutoCheckRequest {
+        require(trigger != AutoTrigger.MANUAL)
+        return AutoCheckRequest(++serial, trigger, identity, now)
+    }
+
+    @Synchronized fun begin(request: AutoCheckRequest, identity: String): AutoCheckRun? {
+        val prior = success
+        val queuedOrRunning = prior != null && request.id > prior.requestId &&
+            request.requestedAt <= prior.completedAt
+        val nearby = prior != null && request.requestedAt >= prior.completedAt &&
+            request.requestedAt - prior.completedAt <= nearbyMillis
+        if (prior != null && request.trigger != prior.trigger && request.identity == prior.identity &&
+            identity == prior.identity && (queuedOrRunning || nearby)) {
+            success = null // One completed check can satisfy only one opposite request.
+            return null
+        }
+        success = null // A newer independent automatic run supersedes older coverage.
+        return AutoCheckRun(request.id, request.trigger, identity)
+    }
+
+    @Synchronized fun finish(run: AutoCheckRun, successfulIdentity: String?, now: Long) {
+        success = successfulIdentity?.let { Success(run.requestId, run.trigger, it, now) }
+    }
+}
+
+internal class CoalescedAutoRequests {
+    private var pending: AutoCheckRequest? = null
+    private var running = false
+
+    @Synchronized fun request(request: AutoCheckRequest): Boolean {
+        pending = request
+        if (running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized fun next(): AutoCheckRequest? {
+        val request = pending
+        if (request == null) running = false
+        pending = null
+        return request
+    }
+}
+
 internal val appForeground = ForegroundGate()
 
 internal class ForegroundGate {
