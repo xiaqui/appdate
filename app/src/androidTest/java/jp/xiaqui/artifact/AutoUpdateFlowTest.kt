@@ -382,8 +382,7 @@ class AutoUpdateFlowTest {
             assertFalse("The one-hour policy uses a rescheduled one-shot job",initial.isPeriodic)
             assertTrue("The first schedule must persist an anchor",anchor in before..after)
             assertTrue(initial.extras.getLong("job-generation",0L)>0L)
-            if(android.os.Build.VERSION.SDK_INT>=24)
-                assertTrue(initial.minLatencyMillis in (hour-(after-before)-2_000L)..hour)
+            assertTrue(initial.minLatencyMillis in (hour-(after-before)-2_000L)..hour)
             assertFalse(settings.startupEnabled)
             assertFalse(settings.downloadEnabled)
 
@@ -395,11 +394,11 @@ class AutoUpdateFlowTest {
             AutoUpdates.schedule(context)
             val moved=scheduler.allPendingJobs.single { it.id==42042 }
             assertTrue(moved.extras.getLong("job-generation")>oldGeneration)
-            if(android.os.Build.VERSION.SDK_INT>=24)
-                assertTrue(moved.minLatencyMillis in (hour-2_000L)..hour)
+            assertTrue(moved.minLatencyMillis in (hour-2_000L)..hour)
 
             // Even if the stale job reaches the service, the current finish makes it not due.
-            val finishedBefore=prefs.getLong("last-actual-check-finished-v1",0L)
+            val finishedBefore=System.currentTimeMillis()-(30L*60L*1000L)
+            prefs.edit().putLong("last-actual-check-finished-v1",finishedBefore).commit()
             AutoUpdates.submit(context) {}.get(10,TimeUnit.SECONDS)
             assertEquals(finishedBefore,prefs.getLong("last-actual-check-finished-v1",0L))
 
