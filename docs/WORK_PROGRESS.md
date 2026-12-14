@@ -361,3 +361,10 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 停止指示より前に、Android 35 compile-only stub環境でmain Kotlin全ソースと単体試験をコンパイルし、Release / ReleaseProviders / AcceptanceRelease / Store / AutoUpdate / TLSのJUnit 97件、配送Python 36件、`git diff --check` に成功した。main・単体・androidTest全Kotlinソースもcompile-onlyで成功した。正式Gradle unit/lint/build、実instrumentation、実API、実端末は未実施で、速度改善の実測主張はしていない。
 - 独立レビュー、Copilotレビュー、レビュー指摘修正、完了記録・完了通知は未着手。週間利用枠残り3％のため、新規実装・追加調査・追加試験・レビューを開始せず、このcheckpointをpushして停止する。
 - 再開時はPR #33のbranch `work/lazy-release-history` を最新化し、この停止記録とcheckpoint以降の差分を確認する。まず固定headを軽量再検証し、独立レビュー（Copilotを利用できなければ別担当）へ渡す。指摘修正と必要最小限の再試験後、最終headを本書へ追記してPRへ完了通知し、倫の意図審査へ引き継ぐ。自己承認、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま維持する。
+
+### PR #33 再開確認と独立レビュー（2026-12-14）
+
+- 既存発注ID `7694937427` を再利用。bundleから実装 `7d0b905e1d2dddcb325ae3fba42d6c189f494a91` と停止記録 `ff90cfeb66d85ac49c86c2cce8cafe01efe3eb4e` を元のSHAで復元。照合時のリモートは開始head `f102cddf7f08abd7a60e4612bd45d400b614e8f2`。bundleはfast-forward可能。正式なGit書き込み認証の設定が復元反映に必要。
+- 停止前のコンパイル・JUnit 97件の結果を引き継ぎ、固定checkpointで `git diff --check` と配送Python 36件を再確認した。重いCI・配送・実端末検収は今回の確認対象外。
+- 別担当の独立レビューでP1が未解決。GitHub/Forgejoの列挙順に依存した早期停止で、従来の公開日時順と候補が変わる。既知検収IDが通常版へ分類変更された場合は次の通常候補も取り逃す。部分一覧から外れた検収版が削除・分類変更後も許可され得る。既知のSHA256SUMS不一致が後続通常版公開による履歴縮小で失われ、古い保存proofを再許可し得る。代替配布元が過去版にのみ持つ同一digestを必要時に探索する経路がない。
+- P2は、GitHub単独登録で永続Asset判定のsource key不一致、一部履歴/解析の二重保持、一覧で未選択ReleaseのAssetを取得すること、早期終了試験が満杯ページで後続要求を検出しないこと。履歴を縮小する前に既存台帳の検証根拠と検収の安全停止を保ち、公開日時順を保証できない場合の取得範囲を決める必要がある。現checkpointを品質審査合格・実装完了とは扱わない。
