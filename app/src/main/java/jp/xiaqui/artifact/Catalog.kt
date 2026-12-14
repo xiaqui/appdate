@@ -91,6 +91,7 @@ private fun releaseJson(release: StoreRelease): JSONObject {
         .put("commit", release.commit).put("preview", release.preview).put("sourceKey", release.sourceKey).put("assets", assets)
         .put("acceptance", release.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })
         .put("acceptanceError", release.acceptanceError).put("current", release.current)
+        .apply { if (!release.assetsComplete) put("assetsComplete", false) }
 }
 
 private fun release(j: JSONObject): StoreRelease {
@@ -115,7 +116,7 @@ private fun release(j: JSONObject): StoreRelease {
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),
-        assets, commit, sourceKey, acceptance, acceptanceError, j.optBoolean("current", true))
+        assets, commit, sourceKey, acceptance, acceptanceError, j.optBoolean("current", true), assetsComplete = j.optBoolean("assetsComplete", true))
 }
 
 internal object CatalogCodec {

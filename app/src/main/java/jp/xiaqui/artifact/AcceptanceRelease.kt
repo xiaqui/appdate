@@ -87,8 +87,10 @@ internal class CurrentReleases(private val includePreviews: Boolean, prior: List
         val priorById = prior.associateBy { it.id }
         // Unconfirmed saved assets must not regain permission merely because the partial list omitted them.
         return guarded + (tracked - present).map { id ->
-            (priorById[id] ?: StoreRelease(id, "", "", false, emptyList()))
-                .copy(current = false, assets = emptyList(), body = "", assetsComplete = id in seen)
+            val previous = priorById[id] ?: StoreRelease(id, "", "", false, emptyList())
+            val observed = id in seen
+            previous.copy(current = false, assets = if (observed) emptyList() else previous.assets,
+                body = "", assetsComplete = observed)
         }
     }
 }

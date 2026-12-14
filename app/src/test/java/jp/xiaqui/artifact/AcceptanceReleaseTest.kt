@@ -98,7 +98,7 @@ class AcceptanceReleaseTest {
         assertEquals(listOf(newer), result.normalReleases())
         assertEquals(changed.copy(current = false), result.single { it.id == 2L })
         val unavailable = result.single { it.id == 3L }
-        assertTrue(unavailable.assets.isEmpty())
+        assertEquals(missing.assets, unavailable.assets)
         assertFalse(unavailable.assetsComplete)
     }
 

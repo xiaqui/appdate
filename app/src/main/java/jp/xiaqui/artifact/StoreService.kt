@@ -84,10 +84,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             r.sources.isEmpty() && asset.sourceKey == "github" && it.provider == PROVIDER_GITHUB) }
         ?: throw ImportFailure("APKの配布元を確認できません。更新確認をやり直してください。")
 
-    private fun trackedReleaseIds(source: DistributionSource): Set<Long> {
-        val key = integrity.sourceKey(source)
-        return shelf.trackedReleaseIds(key) + integrity.trackedReleaseIds(key)
-    }
+    private fun trackedReleaseIds(source: DistributionSource): Set<Long> =
+        shelf.trackedReleaseIds(integrity.sourceKey(source))
 
     private fun binding(origin: DistributionSource, asset: ReleaseApk) =
         ReleaseBinding(integrity.sourceKey(origin), asset.releaseId, asset.id, asset.name, asset.checksum,

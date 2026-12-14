@@ -180,11 +180,6 @@ internal class ReleaseIntegrity(context: Context) {
             throw ImportFailure("Release APKはAppDateの配布元一覧またはGitHub Releaseページから取得してください。")
     }
 
-    fun trackedReleaseIds(source: String): Set<Long> = prefs.all.asSequence()
-        .filter { it.key.startsWith("proof|") }.mapNotNull {
-            runCatching { ReleaseBinding.read(JSONObject(it.value as String)) }.getOrNull()
-        }.filter { it.releaseId > 0 && sameSource(it.source, source) }.map { it.releaseId }.toSet()
-
     fun reject(binding: ReleaseBinding) = synchronized(repoDataLock) {
         if (!prefs.edit().putBoolean("rejected|${proofKey(binding)}", true).commit())
             throw ChecksumFailure("照合の拒否状態を保存できません。")
@@ -214,7 +209,7 @@ internal class ReleaseIntegrity(context: Context) {
         val observed = sources.flatMap { (source, _) -> source.history.filter { it.id == binding.releaseId } }
         if (observed.isEmpty()) return binding.acceptance == null
         return observed.all { release ->
-            release.acceptance == binding.acceptance &&
+            release.assetsComplete && release.acceptance == binding.acceptance &&
                 (if (binding.acceptance == null) !release.legacyAcceptance else release.current && release.acceptanceError.isEmpty()) &&
                 release.assets.any { it.id == binding.assetId && it.name == binding.name && it.checksum == binding.list }
         }

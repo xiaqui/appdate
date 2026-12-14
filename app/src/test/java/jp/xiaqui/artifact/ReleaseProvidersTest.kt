@@ -256,6 +256,24 @@ class ReleaseProvidersTest {
         }
     }
 
+    @Test fun forgejoChecksTheUnseenSavedReleaseByIdAndRetainsItsEvidenceOnFailure() {
+        val source = source("forge", 0)
+        val old = StoreRelease(7, "old", "2026-01", false,
+            listOf(ReleaseApk(8, "old.apk", 3, null, sourceKey = source.key, releaseId = 7)), sourceKey = source.key)
+        val paths = mutableListOf<String>()
+        val provider = ForgejoProvider({ "token" }) { url ->
+            paths += url.file
+            if (url.path.endsWith("/7")) Reply(url, 503, "")
+            else Reply(url, 200, """[{"id":2,"tag_name":"v1","assets":[{"id":9,"name":"app.apk","size":3}]}]""",
+                mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\""))
+        }
+        val releases = provider.current(source.copy(history = listOf(old)), true, setOf(7))
+        assertEquals(2L, releases.normalReleases().single().id)
+        assertEquals(old.copy(current = false, assetsComplete = false), releases.single { it.id == 7L })
+        assertEquals(listOf("/sub/api/v1/repos/owner/repo0/releases?limit=50&page=1",
+            "/sub/api/v1/repos/owner/repo0/releases/7"), paths)
+    }
+
     @Test fun forgejoDownloadAcceptsStandardReleasePathOnThePinnedRepository() {
         val source = source("forge", 0)
         val body = "apk"
