@@ -327,3 +327,8 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 社長「たすk」。現行TASK.mdの0.9.18節のみ実行対象。基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`。
 - 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。実装・軽量試験・独立レビュー・修正・完了記録と通知は論君担当。自己承認・重CI・署名・配送・mergeは禁止。
 - 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
+
+### PR #32 AppDate Auto Dev開始
+
+- 発注コメントID `7692460445`、開始head `2defe465421feb087d3d992213695f695c0792d5`、基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`、TASK blob `58d398868c5076e0c300ee79d4af88b2585d3a43`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認した。
+- 現行0.9.18/code35節だけを対象に、通常Release APKの保持を同一packageName・同一署名の最新取得1件へ簡素化する。全24件・512MiB・3世代の固定上限、導入状態・復旧候補による世代保護、無関係packageの保存時解析を撤去し、必要な署名・hash・proof・使用中・由来分類・失敗時保全を維持する。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release、mergeは禁止のまま進める。
