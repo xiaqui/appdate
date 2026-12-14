@@ -346,13 +346,14 @@ class AutoUpdateFlowTest {
         val fixtureSigner="FIXTURE-SIGNER"
         val installed=ApkInfo(fixturePackage,"Bubble","0.4.6",21,fixtureSigner,ApkSdk(23,35))
         val described=mutableMapOf<String,ApkInfo>()
+        var installedLookups=0
         val shelf=SavedShelf(context,
             apkDescribe={ file -> described[file.name] ?: Installation.describe(context,file) },
-            installedLookup={ pkg -> if(pkg==fixturePackage) installed else Installation.installed(context,pkg) },
-            absenceKnownLookup={ true })
+            installedLookup={ pkg -> installedLookups++; if(pkg==fixturePackage) installed else Installation.installed(context,pkg) })
         val created=mutableListOf<File>()
+        var activeProtection: File?=null
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
-        fun save(code: Long, version: String, body: Int): File {
+        fun save(code: Long, version: String, body: Int, automatic: Boolean = true): File {
             val staged=File.createTempFile("controlled-generation-",".apk",context.cacheDir)
             staged.writeBytes(ByteArray(32) { body.toByte() })
             val name="bubble-$code.apk"
@@ -360,97 +361,110 @@ class AutoUpdateFlowTest {
             val asset=ReleaseApk(code,name,staged.length(),null,releaseId=code)
             val binding=ReleaseBinding("github|retention/controlled",code,code,name,null)
             return shelf.save(staged,name,info,"GitHub Release","retention/controlled","v$code",
-                asset,automatic=true,bindings=listOf(binding)).also {
+                asset,automatic=automatic,bindings=listOf(binding)).also {
                     described[it.name]=info; created+=it
                 }
         }
+        fun seed(code: Long, version: String, body: Int): File {
+            val file=File(shelf.dir,"controlled-existing-$code.apk")
+            shelf.dir.mkdirs()
+            file.writeBytes(ByteArray(32) { body.toByte() })
+            val info=installed.copy(code=code,version=version)
+            val binding=ReleaseBinding("github|retention/controlled",code,code,file.name,null)
+            val record=JSONObject().put("source","GitHub Release").put("repo","retention/controlled")
+                .put("tag","v$code").put("asset","fixture:$code").put("name",file.name)
+                .put("package",fixturePackage).put("versionCode",code).put("versionName",version)
+                .put("label",info.label).put("automatic",true).put("pending",true)
+                .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
+                .put("sha256",sha256File(file)).put("signer",fixtureSigner).put("savedAt",code)
+                .put("bindings",JSONArray().put(binding.json()))
+            assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
+            described[file.name]=info
+            created+=file
+            return file
+        }
         try {
-            val recovery=save(21,"0.4.6",21)
-            val oldUpdate=save(22,"0.5.0",22)
-            val newerUpdate=save(23,"0.5.1",23)
+            val activeOld=seed(19,"0.4.4",19).also { activeProtection=it }
+            shelf.protect(activeOld)
+            val recovery=seed(21,"0.4.6",21)
+            val oldUpdate=seed(22,"0.5.0",22)
+            val newerUpdate=seed(23,"0.5.1",23)
             val newest=save(24,"0.4.7",24)
-            assertTrue(recovery.exists())
+            assertTrue(activeOld.exists())
+            assertFalse(recovery.exists())
             assertFalse(oldUpdate.exists())
-            assertTrue(newerUpdate.exists())
+            assertFalse(newerUpdate.exists())
             assertTrue(newest.exists())
+            assertEquals("Cleanup must not inspect installed packages",0,installedLookups)
+            assertTrue(shelf.describe(recovery).contains("自動整理済み"))
             assertTrue(shelf.describe(oldUpdate).contains("自動整理済み"))
+            assertTrue(shelf.describe(newerUpdate).contains("自動整理済み"))
             val ready=shelf.ready().single { it.second.pkg==fixturePackage }
             assertEquals(newest.canonicalFile,ready.first.canonicalFile)
             assertEquals(24,ready.second.code)
             assertEquals("0.4.7",ready.second.version)
 
+            shelf.release(activeOld); activeProtection=null
+            val manualOld=save(20,"0.4.5",20,automatic=false)
+            assertTrue(manualOld.exists() && newest.exists())
+            val next=save(25,"0.5.2",25)
+            assertFalse(activeOld.exists())
+            assertFalse(manualOld.exists())
+            assertFalse(newest.exists())
+            assertTrue(next.exists())
+
             val conflict=File.createTempFile("controlled-same-code-",".apk",context.cacheDir)
             conflict.writeBytes(ByteArray(32) { 99 })
-            val conflictAsset=ReleaseApk(240,"bubble-24-other.apk",conflict.length(),null,releaseId=240)
-            val conflictBinding=ReleaseBinding("github|retention/controlled",240,240,
+            val conflictAsset=ReleaseApk(250,"bubble-25-other.apk",conflict.length(),null,releaseId=250)
+            val conflictBinding=ReleaseBinding("github|retention/controlled",250,250,
                 conflictAsset.name,null)
-            assertThrows(UpdateDeferred::class.java) {
-                shelf.save(conflict,conflictAsset.name,installed.copy(code=24,version="other"),
-                    "GitHub Release","retention/controlled","other",conflictAsset,
-                    bindings=listOf(conflictBinding))
-            }
-            assertTrue("Deferred distinct same-code input remains available to retry or discard",conflict.exists())
-            conflict.delete()
+            val distinct=shelf.save(conflict,conflictAsset.name,installed.copy(code=25,version="other"),
+                "GitHub Release","retention/controlled","other",conflictAsset,
+                bindings=listOf(conflictBinding)).also { described[it.name]=installed.copy(code=25,version="other"); created+=it }
+            assertTrue(next.exists() && distinct.exists())
         } finally {
+            activeProtection?.let(shelf::release)
             created.filter(File::exists).forEach(shelf::delete)
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }
-    @Test fun newPackageAtGlobalLimitUsesSafeOldGenerationAndKeepsInstallSafety() {
-        val oldPackage="jp.xiaqui.fixture.retention.old"
+    @Test fun unrelatedPackagesAreNotInspectedLookedUpHashedOrDeleted() {
         val incomingPackage="jp.xiaqui.fixture.retention.new"
-        val oldSigner="OLD-FIXTURE-SIGNER"
         val incomingSigner="NEW-FIXTURE-SIGNER"
-        val described=mutableMapOf<String,ApkInfo>()
-        var absenceKnown=true
-        var incomingLocal: ApkInfo?=null
+        var described=0
+        var lookedUp=0
         val shelf=SavedShelf(context,
-            apkDescribe={ file -> described[file.name] ?: Installation.describe(context,file) },
-            installedLookup={ pkg -> if(pkg==incomingPackage) incomingLocal else null },
-            absenceKnownLookup={ absenceKnown })
+            apkDescribe={ described++; throw AssertionError("Unrelated APK must not be described") },
+            installedLookup={ lookedUp++; throw AssertionError("Installed state must not be queried during cleanup") })
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
         val created=mutableListOf<File>()
-        fun retain(index: Int, pkg: String, code: Long, signer: String, savedAt: Long) {
+        fun retain(index: Int) {
+            val pkg="jp.xiaqui.fixture.retention.keep.$index"
+            val signer="KEEP-FIXTURE-SIGNER-$index"
             val file=File(shelf.dir,"new-package-limit-$index.apk")
             file.writeBytes(ByteArray(32) { (index+1).toByte() })
             created+=file
-            val info=ApkInfo(pkg,"Retention fixture","$code",code,signer,ApkSdk(23,35))
-            described[file.name]=info
+            val info=ApkInfo(pkg,"Retention fixture","1",1,signer,ApkSdk(23,35))
             val binding=ReleaseBinding("github|retention/new-package-limit",index.toLong()+1,
                 index.toLong()+1,file.name,null)
             val record=JSONObject().put("source","GitHub Release")
-                .put("repo","retention/new-package-limit").put("tag","v$code")
+                .put("repo","retention/new-package-limit").put("tag","v1")
                 .put("asset","fixture:$index").put("name",file.name)
-                .put("package",pkg).put("versionCode",code).put("versionName","$code")
+                .put("package",pkg).put("versionCode",1).put("versionName","1")
                 .put("label",info.label).put("automatic",false).put("pending",false)
                 .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target)
-                .put("maxSdk",info.sdk.max).put("sha256",sha256File(file))
-                .put("signer",signer).put("savedAt",savedAt)
+                .put("maxSdk",info.sdk.max).put("sha256","intentionally-not-read")
+                .put("signer",signer).put("savedAt",index+1L)
                 .put("bindings",JSONArray().put(binding.json()))
             assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
         }
         try {
             shelf.dir.mkdirs()
-            retain(0,oldPackage,1,oldSigner,1)
-            retain(1,oldPackage,2,oldSigner,2)
-            repeat(22) { index ->
-                retain(index+2,"jp.xiaqui.fixture.retention.keep.$index",1,
-                    "KEEP-FIXTURE-SIGNER-$index",index.toLong()+3)
-            }
+            repeat(25,::retain)
             val incoming=IncomingUpdate(incomingPackage,1,incomingSigner,true)
-            assertEquals(listOf(created.first().name),shelf.cleanupPlan(incomingPackage,32,incoming))
-            assertTrue("Planning must not remove files",created.all(File::isFile))
-
-            absenceKnown=false
-            assertThrows(UpdateDeferred::class.java) {
-                shelf.cleanupPlan(incomingPackage,32,incoming)
-            }
-
-            absenceKnown=true
-            incomingLocal=ApkInfo(incomingPackage,"Other signer","1",1,"OTHER-SIGNER",ApkSdk(23,35))
-            assertThrows(UpdateDeferred::class.java) {
-                shelf.cleanupPlan(incomingPackage,32,incoming)
-            }
+            assertTrue(shelf.cleanupPlan(incomingPackage,incoming).isEmpty())
+            assertEquals(0,described)
+            assertEquals(0,lookedUp)
             assertTrue(created.all(File::isFile))
         } finally {
             created.forEach(File::delete)
@@ -504,10 +518,8 @@ class AutoUpdateFlowTest {
                 assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
             }
             val before=created.associate { it.name to sha256File(it) }
-            assertThrows(UpdateDeferred::class.java) {
-                shelf.cleanupPlan(actual.pkg,source.length(),
-                    IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true))
-            }
+            assertTrue(shelf.cleanupPlan(actual.pkg,
+                IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true)).isEmpty())
             assertEquals(before,created.associate { it.name to sha256File(it) })
             assertTrue(created.all(File::isFile))
         } finally {
@@ -515,39 +527,42 @@ class AutoUpdateFlowTest {
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }
-    @Test fun unverifiableReleaseRecordsNeverBecomeGeneralCleanupCandidates() {
-        val shelf=SavedShelf(context)
-        val source=File(context.applicationInfo.sourceDir)
-        val actual=Installation.describe(context,source)
+    @Test fun cleanupIndependentlyProtectsSignerImportAcceptanceAndBadHash() {
+        val pkg="jp.xiaqui.fixture.retention.safety"
+        val signer="FIXTURE-SIGNER"
+        val described=mutableMapOf<String,ApkInfo>()
+        val shelf=SavedShelf(context,apkDescribe={ file -> requireNotNull(described[file.name]) })
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
         val created=mutableListOf<File>()
+        fun retain(name: String, code: Long, actualSigner: String = signer,
+            repo: String = "retention/safety", asset: String = "fixture:$code",
+            acceptance: Boolean = false, validHash: Boolean = true): File {
+            val file=File(shelf.dir,name).apply { writeBytes(ByteArray(32) { code.toByte() }) }
+            val info=ApkInfo(pkg,"Safety fixture","$code",code,actualSigner,ApkSdk(23,35))
+            described[file.name]=info
+            created+=file
+            val record=JSONObject().put("source",if(repo.isBlank()) "File import" else "GitHub Release")
+                .put("repo",repo).put("tag","v$code").put("asset",asset).put("name",file.name)
+                .put("package",pkg).put("versionCode",code).put("versionName","$code")
+                .put("label",info.label).put("automatic",false).put("pending",false)
+                .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
+                .put("sha256",if(validHash) sha256File(file) else "0".repeat(64))
+                .put("signer",actualSigner).put("savedAt",code)
+            if(acceptance) record.put("acceptancePr",31)
+            assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
+            return file
+        }
         try {
             shelf.dir.mkdirs()
-            repeat(3) { index ->
-                val file=File(shelf.dir,"unsafe-release-${index+1}.apk")
-                source.copyTo(file,overwrite=true)
-                created+=file
-                val record=JSONObject().put("source","GitHub Release")
-                    .put("repo","retention/unsafe").put("tag","v${index+1}")
-                    .put("asset","unsafe:${index+1}").put("name",file.name)
-                    .put("package",actual.pkg).put("versionCode",actual.code)
-                    .put("versionName",actual.version).put("label",actual.label)
-                    .put("automatic",false).put("pending",false)
-                    .put("minSdk",actual.sdk.min).put("targetSdk",actual.sdk.target)
-                    .put("maxSdk",actual.sdk.max).put("sha256",sha256File(file))
-                    .put("signer",actual.signer).put("savedAt",index+1L)
-                when(index) {
-                    0 -> record.put("signer","")
-                    1 -> record.put("acceptancePr",31)
-                    else -> record.put("sha256","0".repeat(64))
-                }
-                assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
-            }
+            val safe=retain("safe-normal.apk",1)
+            val otherSigner=retain("different-signer.apk",2,actualSigner="OTHER-SIGNER")
+            val imported=retain("imported.apk",3,repo="",asset="")
+            val acceptance=retain("acceptance.apk",4,acceptance=true)
+            val badHash=retain("bad-hash.apk",5,validHash=false)
+            val unknown=File(shelf.dir,"unknown.apk").apply { writeText("unknown") }.also(created::add)
             val before=created.associate { it.name to sha256File(it) }
-            assertThrows(UpdateDeferred::class.java) {
-                shelf.cleanupPlan(actual.pkg,source.length(),
-                    IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true))
-            }
+            assertEquals(listOf(safe.name),shelf.cleanupPlan(pkg,IncomingUpdate(pkg,10,signer,true)))
+            assertTrue(listOf(otherSigner,imported,acceptance,badHash,unknown).none { it.name==safe.name })
             assertEquals(before,created.associate { it.name to sha256File(it) })
             assertTrue(created.all(File::isFile))
         } finally {

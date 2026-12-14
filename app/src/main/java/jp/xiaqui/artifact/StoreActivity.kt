@@ -903,7 +903,7 @@ class StoreActivity : Activity() {
     private fun open(file: File) = startActivity(Intent(this, SavedActivity::class.java).putExtra("saved", file.name))
     private fun library() {
         page("保存したAPK")
-        label("1パッケージ3世代、全24件・約${decimalMb(MAX_SHELF_BYTES)}まで。削除する世代は自分で選べます。")
+        label("1 APKは約${decimalMb(MAX_INPUT)}まで。同じアプリの安全な旧通常版は上位版の保存後に整理します。ほかは自分で削除できます。")
         val files = service.shelf.entries()
         if (files.isEmpty()) label("保存したAPKはありません。")
         files.forEach { file ->

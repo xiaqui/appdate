@@ -8,8 +8,7 @@ import java.io.File
 /** Keep original filenames and v1 ledger keys; legacy files need no destructive migration. */
 internal class SavedShelf(private val context: Context,
     private val apkDescribe: (File) -> ApkInfo = { Installation.describe(context,it) },
-    private val installedLookup: (String) -> ApkInfo? = { Installation.installed(context,it) },
-    private val absenceKnownLookup: () -> Boolean = { Installation.absenceKnown(context) }) {
+    private val installedLookup: (String) -> ApkInfo? = { Installation.installed(context,it) }) {
     private val catalog = Catalog(context)
     private val integrity = ReleaseIntegrity(context)
     val dir = File(context.filesDir, "apks")
@@ -156,11 +155,10 @@ internal class SavedShelf(private val context: Context,
         writeBindings(r, bindings)
         val incoming = IncomingUpdate(info.pkg, info.code, info.signer,
             repo != null && asset != null && normalOrigin(r) && info.sdk.supports(android.os.Build.VERSION.SDK_INT))
-        val plan = cleanupPlan(info.pkg, staged.length(), incoming)
+        val plan = cleanupPlan(info.pkg, incoming)
         var reserved: File? = null
         val saved = try {
-            ApkStore(dir).save(staged, name, info.pkg, enforceFilenamePackageLimit = false,
-                plannedRemovals = plan.toSet()) { file ->
+            ApkStore(dir).save(staged, name, info.pkg) { file ->
                 reserved = file
                 if (!ledger.edit().putString(file.name, r.toString()).commit())
                     throw ImportFailure("APKの検証履歴を保存できません。")
@@ -169,11 +167,7 @@ internal class SavedShelf(private val context: Context,
             reserved?.takeUnless(File::exists)?.let { ledger.edit().remove(it.name).commit() }
             throw failure
         }
-        completeRetention(plan, ::removeRetainedApk) {
-            if (saved.exists()) {
-                if (saved.delete()) ledger.edit().remove(saved.name).commit()
-            }
-        }
+        completeRetention(plan, ::removeRetainedApk)
         if (plan.isNotEmpty()) onCleanup(plan.size)
         saved
     }
@@ -201,57 +195,31 @@ internal class SavedShelf(private val context: Context,
             if (!ledger.edit().putString(file.name,r.toString()).commit()) throw ImportFailure("APKの保護設定を保存できません。")
         }
     }
-    internal fun cleanupPlan(pkg: String, bytes: Long, incoming: IncomingUpdate): List<String> = synchronized(lock) {
-        val files = dir.listFiles().orEmpty().filter(File::isFile)
-        val records = files.associateWith(::record)
-        val inspected = files.associateWith { file -> runCatching { apkDescribe(file) } }
-        val sizes = files.map { file ->
-            val r = records[file]
-            val actual = inspected.getValue(file).getOrNull()
-            RetainedApk(file.name, actual?.pkg ?: retainedPackage(file.name, r?.optString("package").orEmpty()),
-                actual?.code ?: 0, actual?.signer.orEmpty(), file.length(),
-                r?.optLong("savedAt")?.takeIf { it > 0 } ?: file.lastModified(),
-                r?.optBoolean("automatic") == true || !r?.optString("asset").isNullOrBlank() &&
-                    !r?.optString("repo").isNullOrBlank(),
-                file.name in active, valid = false)
+    internal fun cleanupPlan(pkg: String, incoming: IncomingUpdate): List<String> = synchronized(lock) {
+        if (!incoming.valid || incoming.pkg != pkg || incoming.signer.isBlank()) return@synchronized emptyList()
+        val rows = dir.listFiles().orEmpty().filter(File::isFile).mapNotNull { file ->
+            val record = record(file) ?: return@mapNotNull null
+            if (record.optString("package") != pkg) return@mapNotNull null
+            file to record
         }
-        if (storageFits(sizes, pkg, bytes)) {
-            if (incoming.valid && sizes.any {
-                    it.pkg == incoming.pkg && it.signer == incoming.signer && it.code == incoming.code
-                }) throw UpdateDeferred("同じversionCode・署名の別APKを安全に識別できないため、保存を保留しました。")
-            return@synchronized emptyList()
-        }
-        val local = (sizes.map { it.pkg } + incoming.pkg).distinct().associateWith {
-            runCatching { installedLookup(it) }
-        }
-        val absenceKnown = absenceKnownLookup()
-        val rows = files.zip(sizes).map { (file, size) ->
-            val r = records[file]
-            val actual = inspected.getValue(file).getOrNull()
-            val recordedSdk = r?.let { ApkSdk(it.optInt("minSdk"),it.optInt("targetSdk"),it.optInt("maxSdk")) }
-            val metadataMatches = r != null && actual != null && actual.signer.isNotBlank() &&
-                r.optString("package") == actual.pkg && r.optString("signer") == actual.signer &&
-                r.optLong("versionCode") == actual.code && recordedSdk == actual.sdk
-            val authorized = metadataMatches && runCatching { authorizedHash(file,requireNotNull(r)) }.isSuccess
-            val installed = local[size.pkg]?.getOrNull()
-            val awaitingInstall = r?.optBoolean("pending") == true &&
-                (installed == null || installed.signer != size.signer || installed.code < size.code)
-            val manualUpdate = installed != null && installed.signer == size.signer && installed.code < size.code
-            val compatibleRecovery = installed != null && installed.signer == size.signer &&
-                installed.code >= size.code && authorized && recordedSdk?.let {
-                    it.min == 0 || it.supports(android.os.Build.VERSION.SDK_INT)
-                } == true
-            val normalCandidate = metadataMatches && normalOrigin(requireNotNull(r)) && authorized &&
-                !r.optString("repo").isNullOrBlank() && !r.optString("asset").isNullOrBlank() &&
-                requireNotNull(actual).sdk.supports(android.os.Build.VERSION.SDK_INT)
-            size.copy(protected = size.protected || awaitingInstall || manualUpdate || !normalCandidate,
-                valid = compatibleRecovery,
-                normalCandidate = normalCandidate, replaceableUpdate = normalCandidate && !size.protected)
-        }
-        retentionPlan(rows, pkg, bytes, incoming) {
-            retentionInstalled(local.getValue(it), absenceKnown)
-        }
-            ?: throw UpdateDeferred("保存上限です。使用中・未導入の更新APK・復旧候補・元を再取得できない取り込みAPKを保護しています。")
+        if (rows.any { (_, record) -> record.optString("signer") == incoming.signer &&
+                record.optLong("versionCode") >= incoming.code }) return@synchronized emptyList()
+        val inspected = rows.associate { (file, _) -> file to runCatching { apkDescribe(file) }.getOrNull() }
+        val ambiguous = inspected.values.filterNotNull().filter {
+            it.pkg == pkg && it.signer == incoming.signer && it.code > 0
+        }.groupingBy(ApkInfo::code).eachCount().filterValues { it > 1 }.keys
+        rows.mapNotNull { (file, record) ->
+            val actual = inspected[file] ?: return@mapNotNull null
+            val recordedSdk = ApkSdk(record.optInt("minSdk"),record.optInt("targetSdk"),record.optInt("maxSdk"))
+            val matches = actual.pkg == pkg && actual.signer == incoming.signer && actual.signer.isNotBlank() &&
+                record.optString("signer") == actual.signer && record.optLong("versionCode") == actual.code &&
+                recordedSdk == actual.sdk
+            if (!matches || actual.code >= incoming.code || actual.code in ambiguous || file.name in active ||
+                !normalOrigin(record) || record.optString("repo").isBlank() || record.optString("asset").isBlank() ||
+                !actual.sdk.supports(android.os.Build.VERSION.SDK_INT) ||
+                runCatching { authorizedHash(file,record) }.isFailure) return@mapNotNull null
+            file.name to (record.optLong("savedAt").takeIf { it > 0 } ?: file.lastModified())
+        }.sortedWith(compareBy<Pair<String,Long>> { it.second }.thenBy { it.first }).map { it.first }
     }
 
     internal fun removeRetainedApk(name: String) = synchronized(lock) {
@@ -294,7 +262,7 @@ internal class SavedShelf(private val context: Context,
             if (r?.has("repo") == true) append(" · " + catalog.canonical(r.optString("repo")) + " " + r.optString("tag"))
             append("\n保存 " + StoreTime.local(r?.optLong("savedAt",file.lastModified()) ?: file.lastModified()))
             if (r?.has("package") == true) append("\n" + r.optString("package") + " " + r.optString("versionName") + " (" + r.optLong("versionCode") + ")")
-            if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち（保護）" else "・安全な旧世代のみ整理対象")
+            if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち" else "・上位版保存時に旧世代を整理可能")
             if (!file.isFile && r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
             if (!file.isFile) append("\n実体が見つかりません。履歴を保持しています。")
         }

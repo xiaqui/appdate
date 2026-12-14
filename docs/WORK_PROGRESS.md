@@ -320,3 +320,25 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 compile-only stub環境でmain Kotlin全ソース、単体試験、androidTest全ソースをコンパイル成功。Archive / AutoUpdate / TLSのJUnit 48件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。独立レビュー初回はchecksum一覧なしfixtureへexpected hashを誤設定したP1を検出し、正当なno-checksum proofへ修正して同じ検証を再実行した。実instrumentationは実行していない。
 - 別担当 `/root/pr31_independent_review` が固定実装head `374dd81acc0fb123356816da087ccb3e801285c6` を独立再レビュー。incoming lookup契約、安全な旧世代の選択、absence unknown・lookup failure・異署名の拒否、proofと台帳hash照合、従前High 4件の維持を確認し、最終判定は「固定head `374dd81a` は未解決P0/P1/P2なし。独立レビュー合格。」となった。
 - 自己承認、倫の再意図審査、`verify-preview`、重いCI、正式Gradle unit/lint/build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #31を倫へ再返却する。本記録を含む最終headはPR #31の完了通知に記載する。
+
+
+## 2026-12-14 0.9.18/code35 APK保持仕様簡素化 — 発注準備
+
+- 社長「たすk」。現行TASK.mdの0.9.18節のみ実行対象。基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`。
+- 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。実装・軽量試験・独立レビュー・修正・完了記録と通知は論君担当。自己承認・重CI・署名・配送・mergeは禁止。
+- 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
+
+### PR #32 AppDate Auto Dev開始
+
+- 発注コメントID `7692460445`、開始head `2defe465421feb087d3d992213695f695c0792d5`、基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`、TASK blob `58d398868c5076e0c300ee79d4af88b2585d3a43`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認した。
+- 現行0.9.18/code35節だけを対象に、通常Release APKの保持を同一packageName・同一署名の最新取得1件へ簡素化する。全24件・512MiB・3世代の固定上限、導入状態・復旧候補による世代保護、無関係packageの保存時解析を撤去し、必要な署名・hash・proof・使用中・由来分類・失敗時保全を維持する。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release、mergeは禁止のまま進める。
+
+### PR #32 AppDate Auto Dev完了
+
+- 発注コメントID `7692460445`。固定実装・独立レビューhead `a58f1d4830eac19ab9517a88944cd8a4d862bb7a`、基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`、TASK blob `58d398868c5076e0c300ee79d4af88b2585d3a43`。0.9.18/code35の現行節だけを実施した。
+- `ApkStore` の1package 3世代・全24件・512 MiB固定上限と、導入状態・復旧候補・全体容量に依存する旧`retentionPlan`を削除した。単体128 MiB上限は維持。正常な上位versionCodeの通常Releaseを保存して台帳を確定した後だけ、台帳で同じpackageNameへ絞った同一署名・再取得可能な旧通常版を整理する。無関係packageのAPK解析・導入lookup・hash・削除をしない。
+- 手動下位版は保存済み上位版を消さず、次の正常な上位版保存時に整理可能とした。同一bytes再利用、同code異実体・異署名・台帳なし不明・repo/assetなし取り込み・検収・不正hash・使用中の保護、save-before-delete、removedAt履歴、ready/pendingを維持した。整理の初回・途中失敗でも正常保存済みの新APKを破棄しない。
+- Bubble相当code21/22/23→24、使用中保護、手動20→25、同code異実体、同一bytes、同code複数、異package 25件非解析、異署名・取り込み・検収・不正hash・不明候補、保存/取消/整理失敗、ready/履歴を回帰化した。25件以上と疎ファイル合計512 MiB超を固定上限で拒否しない単体試験も追加した。
+- Android 35 compile-only stub環境でmain・単体・androidTestの全Kotlinソースをコンパイル成功。Archive / AutoUpdateのJUnit 35件、固定上限撤去のStore JUnit 1件、配送Python回帰36件、版情報・applicationId・minSdk照合、`git diff --check` に成功した。実instrumentationと正式Gradle unit/lint/buildは未実施。
+- 別担当 `/root/pr32_independent_review` が初回head `ce400f06153c988c630a76463d60282a21536af1` をレビューし、保護条件が同code曖昧性だけでも通る試験不足P2を1件指摘した。各条件を別codeで個別に踏む試験へ修正し、固定head `a58f1d4830eac19ab9517a88944cd8a4d862bb7a` を再レビュー。最終原文判定は「未解決P0/P1/P2なし。独立レビュー合格」。利用可能なGitHub操作にCopilotレビュー依頼専用経路がなかったため、別担当レビューを採用した。
+- 自己承認、倫の意図審査、`verify-preview`、重いCI、正式Gradle build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #32を倫へ返却し、本記録を含む最終headは完了通知に記載する。

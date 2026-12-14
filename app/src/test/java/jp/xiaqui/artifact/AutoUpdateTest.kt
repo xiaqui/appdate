@@ -12,155 +12,23 @@ class AutoUpdateTest {
     }
 
     private val installed=ApkInfo("pkg","Old Name","2",2,"AA",ApkSdk(23,35))
-    private fun row(code: Long, auto: Boolean=true, pending: Boolean=false) = RetainedApk(
-        "pkg~$code.apk","pkg",code,"AA",100,code,auto,pending,true,
-        normalCandidate=true,replaceableUpdate=true)
-    @Test fun cleanupKeepsRecoveryPendingAndNonReacquirableImports() {
-        val rows=listOf(row(1),row(2),row(3,pending=true))
-        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows,"pkg",100){installed})
-        assertNull(retentionPlan(rows.map { it.copy(reacquirable=false) },"pkg",100){installed})
-        assertNull(retentionPlan(rows.map { it.copy(protected=true) },"pkg",100){installed})
-        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows,"pkg",100){null})
-        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows.map { it.copy(valid=false) },"pkg",100){installed})
-    }
-    @Test fun globalLimitAndUnknownLegacyAreProtected() {
-        val unknown=(1..24).map { row(it.toLong(),auto=false).copy(pkg="other$it",name="other$it.apk") }
-        assertNull(retentionPlan(unknown,"pkg",100){installed})
-        val huge=listOf(row(1).copy(bytes=512L*1024*1024),row(2))
-        assertEquals(listOf("pkg~1.apk"),retentionPlan(huge,"pkg",100){null})
-        assertEquals(emptyList<String>(),retentionPlan(listOf(row(2)),"pkg",100){installed})
-    }
-    @Test fun unsafeOrUncertainRowsAreNeverGeneralCleanupCandidates() {
-        val unsafe=row(1).copy(normalCandidate=false,replaceableUpdate=false)
-        assertNull(retentionPlan(listOf(unsafe,row(2).copy(protected=true),row(3).copy(protected=true)),
-            "pkg",100){installed})
-        assertNull(retentionInstalled(Result.success<ApkInfo?>(null),true))
-        assertThrows(SecurityException::class.java) {
-            retentionInstalled(Result.success<ApkInfo?>(null),false)
-        }
-        assertThrows(SecurityException::class.java) {
-            retentionInstalled(Result.failure<ApkInfo?>(SecurityException("lookup failed")),true)
-        }
-    }
-    @Test fun perPackageLimitNeverDeletesAnUnrelatedOlderApk() {
-        val other=row(1).copy(name="other-old.apk",pkg="other",time=0)
-        val rows=listOf(other,row(1),row(2),row(3))
-        assertEquals(listOf("pkg~1.apk"),retentionPlan(rows,"pkg",100){ requested ->
-            if (requested=="other") installed.copy(pkg="other") else installed
-        })
-    }
-    @Test fun countAndCapacityChooseOldestWithStableTies() {
-        val rows = (1..24).map { index ->
-            row(if(index % 2 == 0) 2L else 1L).copy(name = "release-%02d.apk".format(index),
-                pkg = "pkg${(index+1)/2}",
-                bytes = 21L * 1024 * 1024, time = 2, protected = index == 1)
-        }.reversed()
-        assertEquals(listOf("release-03.apk"), retentionPlan(rows, "next", 100) { null })
-        assertEquals(listOf("release-03.apk", "release-05.apk", "release-07.apk"),
-            retentionPlan(rows, "next", 60L * 1024 * 1024) { null })
-    }
-
-    @Test fun higherVerifiedUpdateReplacesOnlyOlderSafeGeneration() {
-        val local=installed.copy(code=21)
-        val rows=listOf(
-            row(21).copy(valid=true,normalCandidate=true,replaceableUpdate=true),
-            row(22,pending=true).copy(normalCandidate=true,replaceableUpdate=true),
-            row(23,pending=true).copy(normalCandidate=true,replaceableUpdate=true)
-        )
-        val incoming=IncomingUpdate("pkg",24,"AA",valid=true)
-        assertEquals(listOf("pkg~22.apk"),retentionPlan(rows,"pkg",100,incoming){local})
-        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(code=23)){local})
-        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(code=22)){local})
-        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(valid=false)){local})
-        assertNull(retentionPlan(rows,"pkg",100,incoming.copy(signer="BB")){local})
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(rows,"pkg",100,incoming){null})
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(rows,"pkg",100,incoming.copy(code=20)){null})
-        assertNull(retentionPlan(rows,"pkg",100,incoming){throw SecurityException()})
-    }
-
-    @Test fun ambiguousOrUnsafeUpdatesRemainProtected() {
-        val local=installed.copy(code=21)
-        val recovery=row(21).copy(valid=true,normalCandidate=true,replaceableUpdate=true)
-        val duplicateA=row(22,pending=true).copy(name="a.apk",normalCandidate=true,replaceableUpdate=true)
-        val duplicateB=row(22,pending=true).copy(name="b.apk",normalCandidate=true,replaceableUpdate=true)
-        val newest=row(23,pending=true).copy(name="newest.apk",normalCandidate=true,replaceableUpdate=true)
-        assertNull(retentionPlan(listOf(recovery,duplicateA,duplicateB,newest),"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){local})
-        assertNull(retentionPlan(listOf(recovery,duplicateA.copy(replaceableUpdate=false),
-            newest.copy(replaceableUpdate=false)),"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){local})
-        assertNull(retentionPlan(listOf(recovery,duplicateA.copy(reacquirable=false),
-            newest.copy(reacquirable=false)),"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){local})
-        val unsafeUpper=newest.copy(code=25,name="unsafe-upper.apk",replaceableUpdate=false)
-        assertNull(retentionPlan(listOf(recovery,duplicateA,unsafeUpper),"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){local})
-
-        val lower=row(20).copy(name="lower.apk")
-        val unsafeSibling=duplicateB.copy(name="unsafe-sibling.apk",protected=true,
-            normalCandidate=false,replaceableUpdate=false)
-        assertNull(retentionPlan(listOf(lower,duplicateA.copy(protected=false),unsafeSibling,
-            newest.copy(protected=false)),"pkg",100,IncomingUpdate("pkg",24,"AA",true)){null})
-    }
-
-    @Test fun uninstalledManualAndAutomaticReleasesKeepTheirHighestCode() {
-        fun saved(code: Long, protected: Boolean) = row(code,pending=protected).copy(
-            normalCandidate=true,replaceableUpdate=true)
-        val manual=listOf(saved(21,false),saved(22,false),saved(23,false))
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(manual,"pkg",100,
-            IncomingUpdate("pkg",20,"AA",true)){null})
-        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
-        val automatic=listOf(saved(21,true),saved(22,true),saved(23,true))
-        assertNull(retentionPlan(automatic,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(automatic,"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){null})
-
-        val duplicateA=saved(22,false).copy(name="manual-22-a.apk")
-        val duplicateB=saved(22,false).copy(name="manual-22-b.apk")
-        val newer=saved(23,false).copy(name="manual-23.apk")
-        val older=saved(21,false).copy(name="manual-21.apk")
-        assertNull(retentionPlan(listOf(older,duplicateA,duplicateB,newer),"pkg",100,
-            IncomingUpdate("pkg",24,"AA",true)){null})
-    }
 
     @Test fun versionCodeWinsWhenVersionNameGoesBackwards() {
         val bubble=installed.copy(version="0.4.7",code=24)
         val previous=installed.copy(version="0.5.1",code=23)
         assertTrue(updateEligible(bubble,previous,23))
-        assertEquals(listOf("pkg~21.apk"),retentionPlan(listOf(
-            row(21),row(22),row(23)),"pkg",100,IncomingUpdate("pkg",24,"AA",true)){previous})
         val ready=newestReady(listOf(java.io.File("bubble-23.apk") to previous,
             java.io.File("bubble-24.apk") to bubble))
         assertEquals(24,ready.single().second.code)
         assertEquals("0.4.7",ready.single().second.version)
     }
 
-    @Test fun distinctSameCodeAndSignerMismatchNeverMakeCleanupSpace() {
-        val manual=listOf(row(21),row(22),row(23))
-        assertNull(retentionPlan(listOf(row(23)),"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
-        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",23,"AA",true)){null})
-        assertNull(retentionPlan(manual,"pkg",100,IncomingUpdate("pkg",24,"BB",true)){
-            installed.copy(code=20)
-        })
-        val global=(1..24).map { index -> row(1).copy(name="other-$index.apk",pkg="other-$index") }
-        assertNull(retentionPlan(global,"pkg",100,IncomingUpdate("pkg",24,"BB",true)) { requested ->
-            if (requested=="pkg") installed.copy(code=20) else null
-        })
-        assertNull(retentionPlan(global,"pkg",100,IncomingUpdate("pkg",24,"AA",true)) { requested ->
-            if (requested=="pkg") throw SecurityException("lookup failed") else null
-        })
-
-        val otherSigner=row(23).copy(name="bb-23.apk",signer="BB")
-        assertEquals(listOf("bb-23.apk"),retentionPlan(listOf(row(21),row(22),otherSigner),
-            "pkg",100,IncomingUpdate("pkg",24,"BB",true)){null})
-    }
-
-    @Test fun retentionFailureNeverDiscardsBothOldAndNewCandidates() {
+    @Test fun retentionFailureAlwaysKeepsTheNewCandidate() {
         var discarded=false
         assertThrows(ImportFailure::class.java) {
-            completeRetention(listOf("old"),{ throw ImportFailure("failed") },{ discarded=true })
+            completeRetention(listOf("old")) { throw ImportFailure("failed") }
         }
-        assertTrue(discarded)
+        assertFalse(discarded)
 
         val removed=mutableListOf<String>()
         discarded=false
@@ -168,7 +36,7 @@ class AutoUpdateTest {
             completeRetention(listOf("old-1","old-2"),{ name ->
                 if(name=="old-2") throw ImportFailure("failed")
                 removed+=name
-            },{ discarded=true })
+            })
         }
         assertEquals(listOf("old-1"),removed)
         assertFalse(discarded)
@@ -192,16 +60,6 @@ class AutoUpdateTest {
         assertFalse(downloadAllowed(classifyNetwork(true, false, true, false, false), true, true))
     }
 
-    @Test fun retentionUsesLedgerPackageWhenFilenamePrefixWasTruncated() {
-        val longPackage="jp.xiaqui."+"a".repeat(120)
-        assertEquals(longPackage,retainedPackage("${longPackage.take(90)}~1.apk",longPackage))
-        assertEquals("legacy.pkg",retainedPackage("legacy.pkg~1.apk",""))
-        val collidingPackage=longPackage.dropLast(1)+"b"
-        val rows=listOf(row(1).copy(pkg=longPackage),row(2).copy(pkg=longPackage),row(3).copy(pkg=longPackage),
-            row(1).copy(name="collision.apk",pkg=collidingPackage))
-        assertTrue(storageFits(rows,collidingPackage,100))
-        assertFalse(storageFits(rows,longPackage,100))
-    }
     @Test fun batchRequiresAnInspectedCompatibleUpdateAndRechecksConsent() {
         val asset = ReleaseApk(1, "one.apk", 76_827_017, null, releaseId = 1)
         val release = StoreRelease(1, "v3", "2026", false, listOf(asset))
@@ -231,9 +89,6 @@ class AutoUpdateTest {
         assertEquals("New Name　2 → 3　76.8 MB\n\n合計 約76.8 MB", manualDownloadSummary(listOf(candidate)))
         assertEquals("76.8 MB", decimalMb(asset.size))
         assertEquals("153.7 MB", decimalMb(asset.size * 2))
-        assertEquals("536.9 MB", decimalMb(MAX_SHELF_BYTES))
-        assertTrue(storageFits(emptyList(), installed.pkg, 536_870_912))
-        assertFalse(storageFits(emptyList(), installed.pkg, 536_870_913))
     }
     @Test fun wifiConsentAndThrottleAreExplicit() {
         assertFalse(downloadAllowed(NetworkState(true,false),true,false))

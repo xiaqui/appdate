@@ -52,12 +52,12 @@ class ArchiveTest {
         assertNotEquals(first, second)
         assertTrue(first.exists() && second.exists())
     }
-    @Test fun failedNewSaveDoesNotApplyPlannedRemoval() {
+    @Test fun failedLedgerReservationLeavesOldAndStagedFiles() {
         val dir=temp.newFolder()
         val old=File(dir,"old.apk").apply { writeText("old") }
         val staged=temp.newFile().apply { writeText("new") }
         assertThrows(ImportFailure::class.java) {
-            ApkStore(dir).save(staged,"new.apk",plannedRemovals=setOf(old.name)) {
+            ApkStore(dir).save(staged,"new.apk") {
                 throw ImportFailure("ledger failed")
             }
         }
