@@ -37,17 +37,32 @@ internal fun sourceIdentity(provider: String, server: String, repositoryId: Long
     ProviderIdentity(provider, if (provider == PROVIDER_GITHUB) "https://github.com" else normalizeServer(server), repositoryId)
 
 internal interface ReleaseProvider {
-    fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease>
+    fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long> = emptySet()): List<StoreRelease>
     fun history(source: DistributionSource): List<StoreRelease>
+    fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk?
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
     fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray
 }
 
 internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider {
-    override fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease> =
-        withSource(source, api.current(ReleaseLink(source.repository, null, null, true), includePreviews))
+    override fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long>): List<StoreRelease> =
+        withSource(source, api.current(ReleaseLink(source.repository, null, null, true), includePreviews,
+            source.history.map { it.copy(sourceKey = PROVIDER_GITHUB) }, tracked))
     override fun history(source: DistributionSource): List<StoreRelease> =
         withSource(source, api.history(ReleaseLink(source.repository, null, null, true)))
+    override fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk? {
+        val excluded = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
+        val link = ReleaseLink(source.repository, null, null, true)
+        return api.findAsset(link, excluded, allowed) { matches(it.copy(sourceKey = source.key)) }
+            ?.copy(sourceKey = source.key)
+    }
+
+    fun browse(source: DistributionSource): List<StoreRelease> =
+        withSource(source, api.browse(ReleaseLink(source.repository, null, null, true)))
+
+    fun browseDetails(source: DistributionSource, release: StoreRelease): StoreRelease =
+        withSource(source, listOf(api.browseDetails(ReleaseLink(source.repository, null, null, true), release))).single()
+
     private fun withSource(source: DistributionSource, releases: List<StoreRelease>) =
         releases.map { release ->
             release.copy(sourceKey = source.key, assets = release.assets.map { it.copy(sourceKey = source.key) })
@@ -133,15 +148,17 @@ internal class ForgejoProvider(
         }
     }
 
-    override fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease> = buildList {
+    override fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long>): List<StoreRelease> {
+        val selection = CurrentReleases(includePreviews, source.history, tracked)
         releaseRows(source) { row ->
-            val release = storeRelease(source, row, includeBody = false)
-            if (release != null && release.legacyAcceptance) add(release)
-            val candidate = release?.takeIf { !it.legacyAcceptance && (includePreviews || !it.preview) }
-            if (candidate != null) add(candidate)
-            candidate == null
+            selection.visit(row.getLong("id"), row.getString("tag_name"),
+                row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease")) {
+                storeRelease(source, row, includeBody = false)
+            }
+            true
         }
-    }.distinctBy { it.id }
+        return selection.result(source.history)
+    }
 
     override fun history(source: DistributionSource): List<StoreRelease> = buildList {
         releaseRows(source) { row ->
@@ -149,6 +166,19 @@ internal class ForgejoProvider(
             true
         }
     }.distinctBy { it.id }.sortedByDescending { it.published }
+
+    override fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk? {
+        val excluded = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
+        var found: ReleaseApk? = null
+        releaseRows(source) { row ->
+            allowed()
+            if (row.getLong("id") !in excluded && !row.getString("tag_name").startsWith(ACCEPTANCE_TAG_PREFIX)) {
+                found = storeRelease(source, row, includeBody = false)?.assets?.firstOrNull(matches)
+            }
+            found == null
+        }
+        return found
+    }
 
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) {
         if (apk.size !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です。")

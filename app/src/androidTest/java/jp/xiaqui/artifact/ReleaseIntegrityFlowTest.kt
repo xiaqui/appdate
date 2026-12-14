@@ -15,6 +15,32 @@ class ReleaseIntegrityFlowTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val filename = "Forge-Mobile-v0.7.0.apk"
 
+    @Test fun observedChecksumRejectionRemainsAfterTheNextReleaseBecomesCurrent() {
+        val catalog = Catalog(context)
+        val repo = "checksum-fixture/tracked-${System.nanoTime()}"
+        val registration = catalog.register(null, repo, true)
+        val integrity = ReleaseIntegrity(context)
+        val attachment = ChecksumAsset(10, 80, "", "before")
+        val apk = ReleaseApk(2, "app.apk", 3, "a".repeat(64), releaseId = 1, checksum = attachment)
+        val previous = StoreRelease(1, "old", "2026-01", false, listOf(apk))
+        val proof = ReleaseBinding(integrity.github(repo), 1, 2, apk.name, attachment, apk.digest)
+        try {
+            integrity.remember(listOf(proof))
+            catalog.update(registration) { it.copy(history = listOf(previous)) }
+            assertTrue(integrity.permits(proof))
+            val next = StoreRelease(3, "new", "2026-02", false, listOf(apk.copy(id = 4, releaseId = 3)))
+            val changed = previous.copy(assets = listOf(apk.copy(checksum = attachment.copy(id = 11))))
+            val selection = CurrentReleases(true, listOf(previous), integrity.trackedReleaseIds(proof.source))
+            selection.visit(next.id, next.tag, next.published, next.preview) { next }
+            selection.visit(changed.id, changed.tag, changed.published, changed.preview) { changed }
+            catalog.update(registration) { it.copy(history = selection.result(listOf(previous))) }
+            assertFalse(integrity.permits(proof))
+            integrity.reject(proof)
+            catalog.update(registration) { it.copy(history = listOf(next)) }
+            assertFalse(ReleaseIntegrity(context).permits(proof))
+        } finally { catalog.remove(repo) }
+    }
+
     @Test fun fallbackStillRequiresProofFromEarlierSourceWithEqualPriority() {
         val catalog = Catalog(context)
         val repo = "checksum-fixture/equal-priority"

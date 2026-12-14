@@ -49,28 +49,35 @@ internal fun retainRemovedAcceptance(fresh: List<StoreRelease>, previous: List<S
     return guarded + removed
 }
 
-/**
- * Update checks intentionally stop after the current normal candidate. Missing rows therefore
- * cannot prove that an older acceptance release was removed. Keep those safety records until a
- * targeted lookup or full browsing request can classify them.
- */
-internal fun retainAcceptanceForPartialCurrent(fresh: List<StoreRelease>, previous: List<StoreRelease>): List<StoreRelease> {
-    val result = fresh.toMutableList()
-    val byId = fresh.associateBy { it.sourceKey to it.id }
-    previous.acceptanceReleases().forEach { prior ->
-        val replacement = byId[prior.sourceKey to prior.id]
-        when {
-            replacement == null -> result += prior
-            replacement.acceptance != null && replacement.acceptance == prior.acceptance -> Unit
-            replacement.acceptance == null && prior.acceptance == null && replacement.acceptanceError.isNotEmpty() -> Unit
-            else -> {
-                result.removeAll { it.sourceKey == prior.sourceKey && it.id == prior.id }
-                result += prior.copy(current = false,
-                    acceptanceError = "同じRelease IDの検収分類が変更されたため安全停止しました。")
-            }
+/** Scan publication metadata without loading attachments for older, unrelated releases. */
+internal class CurrentReleases(private val includePreviews: Boolean, prior: List<StoreRelease>,
+    private val tracked: Set<Long>) {
+    private val priorAcceptance = prior.acceptanceReleases().map { it.id }.toSet()
+    private val retained = linkedMapOf<Long, StoreRelease>()
+    private var latest: StoreRelease? = null
+
+    fun visit(id: Long, tag: String, published: String, preview: Boolean, load: () -> StoreRelease?) {
+        val acceptance = tag.startsWith(ACCEPTANCE_TAG_PREFIX) || id in priorAcceptance
+        val eligible = !acceptance && (includePreviews || !preview) &&
+            (latest?.let { published > it.published } ?: true)
+        if (!acceptance && id !in tracked && !eligible) return
+        val release = load() ?: return
+        if (acceptance || id in tracked) retained.putIfAbsent(id, release)
+        if (eligible && !release.legacyAcceptance) latest = release
+    }
+
+    fun result(prior: List<StoreRelease>): List<StoreRelease> {
+        val candidate = latest
+        val observed = retained.values.filter { it.id != candidate?.id }.map {
+            if (it.legacyAcceptance) it else it.copy(current = false)
+        } + listOfNotNull(candidate)
+        val guarded = retainRemovedAcceptance(observed, prior)
+        val present = guarded.map { it.id }.toSet()
+        return guarded + (tracked - present).map { id ->
+            prior.firstOrNull { it.id == id }?.copy(current = false, assets = emptyList(), body = "")
+                ?: StoreRelease(id, "", "", false, emptyList(), current = false)
         }
     }
-    return result.distinctBy { Triple(it.sourceKey, it.id, it.current) }
 }
 
 internal fun fallbackAsset(sources: List<DistributionSource>, primaryKey: String,

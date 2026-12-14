@@ -226,6 +226,19 @@ class ReleaseProvidersTest {
         assertEquals(1, requests.size)
     }
 
+    @Test fun forgejoUsesPublicationTimeAcrossAFullPageEvenWhenTagOrderDisagrees() {
+        val requests = mutableListOf<Reply>()
+        val old = """{"id":2,"tag_name":"v99","published_at":"2026-01-01","assets":[{"id":9,"name":"app.apk","size":3}]}"""
+        val emptyRows = List(49) { """{"id":${it + 10},"tag_name":"empty","assets":[]}""" }
+        val first = (listOf(old) + emptyRows).joinToString(",", "[", "]")
+        val latest = old.replace("2026-01-01", "2026-02-01").replace("v99", "v1").replace(""""id":2""", """"id":3""")
+        val provider = ForgejoProvider({ "token" }) {
+            Reply(it, 200, listOf(first, "[$latest]")[requests.size]).also(requests::add)
+        }
+        assertEquals(3L, provider.current(source("forge", 0), true).single().id)
+        assertEquals(2, requests.size)
+    }
+
     @Test fun forgejoDownloadAcceptsStandardReleasePathOnThePinnedRepository() {
         val source = source("forge", 0)
         val body = "apk"

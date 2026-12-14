@@ -93,7 +93,7 @@ class ReleaseTest {
             assertThrows(ImportFailure::class.java) { service(Reply(status)).history(link) }
     }
 
-    @Test fun currentStopsAfterFirstEligibleCandidateAndHistoryKeepsBodyOnlyInMemory() {
+    @Test fun currentKeepsOneEligibleCandidateAndHistoryKeepsBodyOnlyInMemory() {
         val acceptance = """{"id":1,"tag_name":"appdate-acceptance/v1/pr-7/${"a".repeat(40)}","target_commitish":"${"a".repeat(40)}","published_at":"2026-03-03T00:00:00Z","assets":[]}"""
         val apkless = """{"id":2,"tag_name":"v3","published_at":"2026-03-02T00:00:00Z","assets":[]}"""
         val preview = """{"id":3,"tag_name":"v2-preview","published_at":"2026-03-01T00:00:00Z","prerelease":true,"assets":[{"id":30,"name":"app.apk","size":3}]}"""
@@ -111,13 +111,41 @@ class ReleaseTest {
             .contains("changes and tests"))
     }
 
-    @Test fun currentCrossesAFullPageOnlyWhenTheCandidateIsStillUnknown() {
-        val apkless = """{"id":1,"tag_name":"empty","published_at":"2026-03-02T00:00:00Z","assets":[]}"""
-        val page = List(30) { apkless.replace("\"id\":1", "\"id\":${it + 1}") }.joinToString(",", "[", "]")
-        val candidate = """{"id":99,"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":[{"id":7,"name":"app.apk","size":3}]}"""
+    @Test fun currentChecksPublicationOrderAcrossPagesWithoutLoadingOlderAssets() {
+        val older = """{"id":1,"tag_name":"v99","published_at":"2026-01-01T00:00:00Z","assets":[{"id":8,"name":"app.apk","size":3}]}"""
+        val unused = """{"id":2,"tag_name":"old","published_at":"2025-01-01T00:00:00Z"}"""
+        val page = (listOf(older) + List(29) { unused.replace("\"id\":2", "\"id\":${it + 2}") })
+            .joinToString(",", "[", "]")
+        val candidate = """{"id":99,"tag_name":"v1","published_at":"2026-03-02T00:00:00Z","assets":[{"id":7,"name":"app.apk","size":3}]}"""
         val found = service(Reply(200, page), Reply(200, "[$candidate]")).current(link, true)
         assertEquals(99L, found.single().id)
         assertEquals(listOf(1, 2), requests.map { it.url.query.substringAfter("&page=").toInt() })
+    }
+
+    @Test fun alternateSearchFindsAnOlderIdenticalAssetAndStopsAtTheMatch() {
+        val different = """{"id":4,"tag_name":"v2","assets":[{"id":11,"name":"app.apk","size":3,"digest":"sha256:${"0".repeat(64)}"}]}"""
+        val reserved = """{"id":3,"tag_name":"v1","assets":$publicAssets}"""
+        val old = reserved.replace(""""id":3""", """"id":2""")
+        val first = (listOf(different) + List(29) { """{"id":${it + 100},"tag_name":"empty","assets":[]}""" }).joinToString(",", "[", "]")
+        val api = service(Reply(200, first), Reply(200, "[$reserved,$old]"))
+        val matched = api.findAsset(publicLink, setOf(3), {}) { it.digest == apkSha }
+        assertEquals(2L, matched?.releaseId)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun browserOnlyLoadsMissingAttachmentsWhenTheReleaseIsSelected() {
+        val incomplete = """{"id":3,"tag_name":"v1","body":"notes","published_at":"2026"}"""
+        val complete = """{"id":3,"tag_name":"v1","body":"notes","published_at":"2026","assets":$publicAssets}"""
+        val api = service(Reply(200, "[$incomplete]"), Reply(200, complete))
+        val summary = api.browse(publicLink).single()
+        assertFalse(summary.assetsComplete)
+        assertTrue(summary.assets.isEmpty())
+        assertEquals(1, requests.size)
+        val details = api.browseDetails(publicLink, summary)
+        assertTrue(details.assetsComplete)
+        assertEquals("notes", details.body)
+        assertEquals(7L, details.assets.single().id)
+        assertTrue(requests.last().url.path.endsWith("/releases/3"))
     }
 
     @Test fun diagnosticsSeparateAnonymousDeniedAbsentAndInvalidAuth() {

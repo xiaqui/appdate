@@ -26,6 +26,13 @@ internal class SavedShelf(private val context: Context,
         }
     }
 
+    fun trackedReleaseIds(source: String): Set<Long> = synchronized(lock) {
+        dir.listFiles().orEmpty().asSequence().filter { it.isFile }
+            .mapNotNull(::record).flatMap { record -> runCatching { bindings(record) }.getOrDefault(emptyList()).asSequence() }
+            .filter { it.releaseId > 0 && integrity.sameSource(it.source, source) }
+            .map { it.releaseId }.toSet()
+    }
+
     private fun candidates(repo: String, asset: ReleaseApk, binding: ReleaseBinding? = null): List<File> {
         val oldKey = asset.legacyIdentity()
         val convertedGitHub = asset.sourceKey.startsWith("github|https://github.com|") && catalog.get(repo)?.let { registration ->

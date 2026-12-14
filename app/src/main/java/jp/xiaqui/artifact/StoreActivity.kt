@@ -524,9 +524,18 @@ class StoreActivity : Activity() {
                 itemsPage(browsing.releases) { h ->
                     val source = catalog.sources(r).firstOrNull { it.key == h.sourceKey }
                     val provider = if (source?.provider == PROVIDER_FORGEJO) "Forgejo" else "GitHub"
+                    val attachments = if (h.assetsComplete) "APK ${h.assets.size} 件" else "添付は選択時に確認"
                     button("${h.tag} · ${if (h.preview) "プレリリース" else "正式版"}\n" +
-                        "${StoreTime.published(h.published)} · APK ${h.assets.size} 件 · $provider") {
-                        releaseId = h.id; releaseSourceKey = h.sourceKey; offset = 0; render()
+                        "${StoreTime.published(h.published)} · $attachments · $provider") {
+                        if (h.assetsComplete) {
+                            releaseId = h.id; releaseSourceKey = h.sourceKey; offset = 0; render()
+                        } else work("Release詳細を取得中…", { service.browseDetails(r, h) }) { details ->
+                            if (selected == r.repo && browsedHistory === browsing) {
+                                browsedHistory = browsing.copy(releases = browsing.releases.map { if (it == h) details else it })
+                                releaseId = details.id; releaseSourceKey = details.sourceKey; offset = 0
+                            }
+                            render()
+                        }
                     }
                 }
                 button("Release一覧を再取得") {
@@ -889,7 +898,7 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false) {
+    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false, browsing: Boolean = false) {
         val state = TextView(this).apply { text = "保存状態を照合中…" }
         val action = Button(this).apply { isAllCaps = false; isEnabled = false; text = "APKを確認中…" }
         panel.addView(state)
@@ -907,7 +916,7 @@ class StoreActivity : Activity() {
                     fun prepare(override: Boolean) {
                         manualWork("APKを取得・照合・保存中…", {
                             var removed = 0
-                            val file = service.save(r, release, asset, onCleanup = { removed = it }, progress = ::publishStage) {
+                            val file = service.save(r, release, asset, onCleanup = { removed = it }, progress = ::publishStage, browsing = browsing) {
                                 requireApkNetwork(this, "取得", override)
                             }
                             file to removed
@@ -944,18 +953,16 @@ class StoreActivity : Activity() {
             if (meta == null) button("APK情報を確認") {
                 confirmApkNetwork("このAPKを今回だけ解析しますか？") { override ->
                     work("APKを解析中…", {
-                        service.inspect(r, a, progress = ::publishStage) {
+                        service.inspect(r, a, progress = ::publishStage, browsing = true) {
                             requireApkNetwork(this, "APK解析", override)
                         }
                     }) { info ->
-                        if (!service.catalog.sources(r).any { source ->
-                                source.history.any { release -> release.assets.any { it.identity() == a.identity() } }
-                            }) browsedInspected[a.identity()] = info
+                        browsedInspected[a.identity()] = info
                         render()
                     }
                 }
             }
-            apkAction(r, h, a)
+            apkAction(r, h, a, browsing = true)
         }
     }
 

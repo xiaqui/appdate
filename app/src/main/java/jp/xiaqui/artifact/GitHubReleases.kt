@@ -258,32 +258,37 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         }
     }
 
-    private fun storeRelease(link: ReleaseLink, row: JSONObject, includeBody: Boolean): StoreRelease? {
+    private fun storeRelease(link: ReleaseLink, row: JSONObject, includeBody: Boolean, deferAssets: Boolean = false): StoreRelease? {
         val id = row.getLong("id")
         val tag = row.getString("tag_name")
         val embedded = row.optJSONArray("assets")
         val classification = classifyAcceptance(tag, row.optString("target_commitish"))
-        val apks = (if (embedded == null || embedded.length() >= 30) assets(link.copy(tag = tag), id)
+        val complete = !deferAssets || embedded != null && embedded.length() < 30
+        val apks = if (!complete) emptyList() else
+            (if (embedded == null || embedded.length() >= 30) assets(link.copy(tag = tag), id)
             else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link, tag)
             ).map { it.copy(acceptance = classification.ref) }
-        if (apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
+        if (complete && apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
         return StoreRelease(id, tag, row.optString("published_at", row.optString("created_at")),
             row.optBoolean("prerelease"), apks,
             row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
             acceptance = classification.ref, acceptanceError = acceptanceContractError(classification, apks),
-            body = if (includeBody) row.optString("body") else "")
+            body = if (includeBody) row.optString("body") else "", assetsComplete = complete)
     }
 
-    /** Fetches only enough ordered pages to identify the current normal candidate. */
-    fun current(link: ReleaseLink, includePreviews: Boolean): List<StoreRelease> = buildList {
+    // List releases has no publication-time ordering contract.
+    fun current(link: ReleaseLink, includePreviews: Boolean, prior: List<StoreRelease> = emptyList(),
+        tracked: Set<Long> = emptySet()): List<StoreRelease> {
+        val selection = CurrentReleases(includePreviews, prior, tracked)
         releaseRows(link) { row ->
-            val release = storeRelease(link, row, includeBody = false)
-            if (release != null && release.legacyAcceptance) add(release)
-            val candidate = release?.takeIf { !it.legacyAcceptance && (includePreviews || !it.preview) }
-            if (candidate != null) add(candidate)
-            candidate == null
+            selection.visit(row.getLong("id"), row.getString("tag_name"),
+                row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease")) {
+                storeRelease(link, row, includeBody = false)
+            }
+            true
         }
-    }.distinctBy { it.id }
+        return selection.result(prior)
+    }
 
     /** Full history is browsing-only; callers must not put its bodies into CatalogCodec. */
     fun history(link: ReleaseLink): List<StoreRelease> = buildList {
@@ -292,6 +297,37 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             true
         }
     }.distinctBy { it.id }.sortedByDescending { it.published }
+
+    fun findAsset(link: ReleaseLink, excluded: Set<Long>, allowed: () -> Unit,
+        matches: (ReleaseApk) -> Boolean): ReleaseApk? {
+        var found: ReleaseApk? = null
+        releaseRows(link) { row ->
+            allowed()
+            if (row.getLong("id") !in excluded && !row.getString("tag_name").startsWith(ACCEPTANCE_TAG_PREFIX)) {
+                found = storeRelease(link, row, includeBody = false)?.assets?.firstOrNull(matches)
+            }
+            found == null
+        }
+        return found
+    }
+
+    fun browse(link: ReleaseLink): List<StoreRelease> = buildList {
+        releaseRows(link) { row ->
+            storeRelease(link, row, includeBody = true, deferAssets = true)?.let(::add)
+            true
+        }
+    }.distinctBy { it.id }.sortedByDescending { it.published }
+
+    fun browseDetails(link: ReleaseLink, release: StoreRelease): StoreRelease {
+        val row = json(link, "${link.apiBase}/${release.id}", ::JSONObject)
+        if (row.optBoolean("draft") || row.getLong("id") != release.id || row.getString("tag_name") != release.tag)
+            throw ImportFailure("Releaseが変更されました。履歴を再取得してください。")
+        val details = storeRelease(link, row, includeBody = true)
+            ?: release.copy(assets = emptyList(), assetsComplete = true, body = row.optString("body"))
+        if (details.legacyAcceptance)
+            throw ImportFailure("Releaseの分類が変更されました。履歴を再取得してください。")
+        return details
+    }
 
     private fun apkRows(rows: List<JSONObject>, releaseId: Long, link: ReleaseLink, tag: String?) = rows.mapNotNull { row ->
         val name = row.getString("name")

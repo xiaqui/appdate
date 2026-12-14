@@ -58,21 +58,42 @@ class AcceptanceReleaseTest {
         assertEquals(1, merged.normalReleases().size)
     }
 
-    @Test fun partialCurrentFetchNeverTreatsAnUnseenAcceptanceAsDeleted() {
+    @Test fun completeMetadataScanCancelsAnUnseenAcceptanceAndDropsUnrelatedHistory() {
         val accepted = release(2, ref)
         val normal = release(1)
-        val merged = retainAcceptanceForPartialCurrent(listOf(normal), listOf(accepted, release(9)))
-        assertEquals(listOf(normal, accepted), merged)
-        assertTrue(merged.single { it.id == accepted.id }.current)
+        val prior = listOf(accepted, release(9))
+        val selection = CurrentReleases(true, prior, emptySet())
+        selection.visit(normal.id, normal.tag, normal.published, normal.preview) { normal }
+        val merged = selection.result(prior)
+        assertFalse(merged.single { it.id == accepted.id }.current)
         assertEquals(listOf(normal), merged.normalReleases())
+        assertFalse(merged.any { it.id == 9L })
     }
 
-    @Test fun partialCurrentFetchStillStopsWhenAnAcceptanceIdChangesClassification() {
+    @Test fun changedAcceptanceIdCannotHideTheNextNormalCandidate() {
         val accepted = release(2, ref)
-        val merged = retainAcceptanceForPartialCurrent(listOf(release(2)), listOf(accepted))
-        assertTrue(merged.normalReleases().isEmpty())
-        assertFalse(merged.single().current)
-        assertEquals(ref, merged.single().acceptance)
+        val next = release(3)
+        val prior = listOf(accepted)
+        val selection = CurrentReleases(true, prior, emptySet())
+        selection.visit(2, "v2", "2027", false) { release(2) }
+        selection.visit(next.id, next.tag, next.published, next.preview) { next }
+        val merged = selection.result(prior)
+        assertEquals(listOf(next), merged.normalReleases())
+        assertFalse(merged.single { it.id == 2L }.current)
+    }
+
+    @Test fun trackedOnlyRowsKeepObservedChecksumChangeAndMissingAssetEvidence() {
+        val older = release(2)
+        val missing = release(3)
+        val newer = release(4).copy(published = "2027")
+        val changed = older.copy(assets = older.assets.map { it.copy(checksum = checksum.copy(id = 99)) })
+        val selection = CurrentReleases(true, listOf(older, missing), setOf(2, 3))
+        selection.visit(newer.id, newer.tag, newer.published, newer.preview) { newer }
+        selection.visit(changed.id, changed.tag, changed.published, changed.preview) { changed }
+        val result = selection.result(listOf(older, missing))
+        assertEquals(listOf(newer), result.normalReleases())
+        assertEquals(changed.copy(current = false), result.single { it.id == 2L })
+        assertTrue(result.single { it.id == 3L }.assets.isEmpty())
     }
 
     @Test fun reusedReleaseIdCannotChangeFromAcceptanceIntoNormal() {
@@ -83,6 +104,19 @@ class AcceptanceReleaseTest {
         assertFalse(merged.single().current)
         assertEquals(ref, merged.single().acceptance)
         assertTrue(merged.single().acceptanceError.isNotEmpty())
+    }
+
+    @Test fun codecReusesExactlyMatchingSourceProjectionAndKeepsPreviousFallback() {
+        val old = release(1).copy(sourceKey = "gh", current = false)
+        val current = release(2).copy(sourceKey = "gh")
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(old, current))
+        val registration = Registration("o/r", true, "r", history = listOf(current, old), sources = listOf(source))
+        val encoded = CatalogCodec.encode(registration)
+        assertEquals(0, JSONObject(encoded).getJSONArray("history").length())
+        assertEquals(registration.history, CatalogCodec.decode(encoded).history)
+        val previous = registration.copy(history = listOf(release(3)), sourceSelectionCurrent = false)
+        assertEquals(previous.history, CatalogCodec.decode(CatalogCodec.encode(previous)).history)
     }
 
     @Test fun codecKeepsClassificationAndCancellationState() {
