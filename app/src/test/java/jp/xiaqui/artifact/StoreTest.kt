@@ -4,6 +4,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.RandomAccessFile
 
 class StoreTest {
     @get:Rule val temp = TemporaryFolder()
@@ -217,13 +219,22 @@ class StoreTest {
         assertEquals("2026/11/13 18:26",StoreTime.published(raw,java.util.TimeZone.getTimeZone("UTC")))
         assertEquals("—",StoreTime.published("invalid"))
     }
-    @Test fun quotaKeepsOldFilesUntilExplicitDeletion() {
+    @Test fun storeHasNoGenerationCountOrAggregateByteQuota() {
         val dir = temp.newFolder()
         val store = ApkStore(dir)
-        val saved = (1..3).map { store.save(temp.newFile(), "same.apk", "pkg") }
-        assertThrows(ImportFailure::class.java) { store.save(temp.newFile(), "same.apk", "pkg") }
+        val saved = (1..25).map { index ->
+            store.save(temp.newFile().apply { writeText("$index") }, "same.apk", "pkg")
+        }
+        assertEquals(25,saved.size)
         assertTrue(saved.all { it.exists() })
-        saved.first().delete()
-        assertTrue(store.save(temp.newFile(),"same.apk","pkg").exists())
+
+        val sparse = (1..5).map { index ->
+            temp.newFile("sparse-$index.apk").apply {
+                RandomAccessFile(this,"rw").use { it.setLength(110L * 1024 * 1024) }
+            }
+        }
+        val large = sparse.mapIndexed { index, file -> store.save(file,"large-$index.apk","large.pkg") }
+        assertTrue(large.sumOf { it.length() } > 512L * 1024 * 1024)
+        assertTrue(large.all(File::exists))
     }
 }
