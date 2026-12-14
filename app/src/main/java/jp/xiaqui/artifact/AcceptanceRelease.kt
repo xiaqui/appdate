@@ -49,33 +49,46 @@ internal fun retainRemovedAcceptance(fresh: List<StoreRelease>, previous: List<S
     return guarded + removed
 }
 
-/** Scan publication metadata without loading attachments for older, unrelated releases. */
+/** Stop the candidate scan at the first eligible release in provider order. */
 internal class CurrentReleases(private val includePreviews: Boolean, prior: List<StoreRelease>,
     private val tracked: Set<Long>) {
     private val priorAcceptance = prior.acceptanceReleases().map { it.id }.toSet()
     private val retained = linkedMapOf<Long, StoreRelease>()
+    private val seen = mutableSetOf<Long>()
     private var latest: StoreRelease? = null
 
-    fun visit(id: Long, tag: String, published: String, preview: Boolean, load: () -> StoreRelease?) {
+    fun visit(id: Long, tag: String, preview: Boolean, load: () -> StoreRelease?): Boolean {
         val acceptance = tag.startsWith(ACCEPTANCE_TAG_PREFIX) || id in priorAcceptance
-        val eligible = !acceptance && (includePreviews || !preview) &&
-            (latest?.let { published > it.published } ?: true)
-        if (!acceptance && id !in tracked && !eligible) return
-        val release = load() ?: return
+        val eligible = !acceptance && (includePreviews || !preview)
+        if (!acceptance && id !in tracked && !eligible) return true
+        seen += id
+        val release = load() ?: return true
         if (acceptance || id in tracked) retained.putIfAbsent(id, release)
         if (eligible && !release.legacyAcceptance) latest = release
+        return latest == null
     }
 
-    fun result(prior: List<StoreRelease>): List<StoreRelease> {
+    fun result(prior: List<StoreRelease>, lookup: (Long) -> StoreRelease?): List<StoreRelease> {
+        for (id in (priorAcceptance + tracked) - seen) {
+            val release = try {
+                lookup(id)
+            } catch (failure: Exception) {
+                if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw InterruptedException()
+                null
+            }
+            if (release != null) retained[id] = release
+        }
         val candidate = latest
         val observed = retained.values.filter { it.id != candidate?.id }.map {
             if (it.legacyAcceptance) it else it.copy(current = false)
         } + listOfNotNull(candidate)
         val guarded = retainRemovedAcceptance(observed, prior)
         val present = guarded.map { it.id }.toSet()
+        val priorById = prior.associateBy { it.id }
+        // Unconfirmed saved assets must not regain permission merely because the partial list omitted them.
         return guarded + (tracked - present).map { id ->
-            prior.firstOrNull { it.id == id }?.copy(current = false, assets = emptyList(), body = "")
-                ?: StoreRelease(id, "", "", false, emptyList(), current = false)
+            (priorById[id] ?: StoreRelease(id, "", "", false, emptyList()))
+                .copy(current = false, assets = emptyList(), body = "", assetsComplete = id in seen)
         }
     }
 }

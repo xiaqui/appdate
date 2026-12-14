@@ -228,20 +228,26 @@ class ReleaseProvidersTest {
         assertEquals(1, requests.size)
     }
 
-    @Test fun forgejoUsesPublicationTimeAcrossAFullPageEvenWhenTagOrderDisagrees() {
+    @Test fun forgejoStopsAtFirstCandidateAndFollowsPaginationOnlyWhenNeeded() {
         val requests = mutableListOf<Reply>()
         val old = """{"id":2,"tag_name":"v99","published_at":"2026-01-01","assets":[{"id":9,"name":"app.apk","size":3}]}"""
         val emptyRows = List(49) { """{"id":${it + 10},"tag_name":"empty","assets":[]}""" }
         val first = (listOf(old) + emptyRows).joinToString(",", "[", "]")
         val latest = old.replace("2026-01-01", "2026-02-01").replace("v99", "v1").replace(""""id":2""", """"id":3""")
-        for ((page, headers) in listOf(
-            first to emptyMap(),
-            "[$old]" to mapOf("X-Total-Count" to "2"),
-            "[$old]" to mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\"")
+        val stops = ForgejoProvider({ "token" }) {
+            Reply(it, 200, listOf(first, "[$latest]")[requests.size]).also(requests::add)
+        }
+        assertEquals(2L, stops.current(source("forge", 0), true).single().id)
+        assertEquals(1, requests.size)
+
+        val empty = emptyRows.first()
+        for (headers in listOf(
+            mapOf("X-Total-Count" to "2"),
+            mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\"")
         )) {
             requests.clear()
             val provider = ForgejoProvider({ "token" }) {
-                if (requests.isEmpty()) Reply(it, 200, page, headers).also(requests::add)
+                if (requests.isEmpty()) Reply(it, 200, "[$empty]", headers).also(requests::add)
                 else Reply(it, 200, "[$latest]").also(requests::add)
             }
             assertEquals(3L, provider.current(source("forge", 0), true).single().id)

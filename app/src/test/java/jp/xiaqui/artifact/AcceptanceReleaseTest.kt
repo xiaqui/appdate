@@ -58,13 +58,13 @@ class AcceptanceReleaseTest {
         assertEquals(1, merged.normalReleases().size)
     }
 
-    @Test fun completeMetadataScanCancelsAnUnseenAcceptanceAndDropsUnrelatedHistory() {
+    @Test fun missingPriorAcceptanceIsRecheckedByIdAndUnrelatedHistoryIsDropped() {
         val accepted = release(2, ref)
         val normal = release(1)
         val prior = listOf(accepted, release(9))
         val selection = CurrentReleases(true, prior, emptySet())
-        selection.visit(normal.id, normal.tag, normal.published, normal.preview) { normal }
-        val merged = selection.result(prior)
+        selection.visit(normal.id, normal.tag, normal.preview) { normal }
+        val merged = selection.result(prior) { id -> assertEquals(2L, id); null }
         assertFalse(merged.single { it.id == accepted.id }.current)
         assertEquals(listOf(normal), merged.normalReleases())
         assertFalse(merged.any { it.id == 9L })
@@ -75,9 +75,9 @@ class AcceptanceReleaseTest {
         val next = release(3)
         val prior = listOf(accepted)
         val selection = CurrentReleases(true, prior, emptySet())
-        selection.visit(2, "v2", "2027", false) { release(2) }
-        selection.visit(next.id, next.tag, next.published, next.preview) { next }
-        val merged = selection.result(prior)
+        selection.visit(2, "v2", false) { release(2) }
+        selection.visit(next.id, next.tag, next.preview) { next }
+        val merged = selection.result(prior) { error("seen acceptance ID") }
         assertEquals(listOf(next), merged.normalReleases())
         assertFalse(merged.single { it.id == 2L }.current)
     }
@@ -88,12 +88,18 @@ class AcceptanceReleaseTest {
         val newer = release(4).copy(published = "2027")
         val changed = older.copy(assets = older.assets.map { it.copy(checksum = checksum.copy(id = 99)) })
         val selection = CurrentReleases(true, listOf(older, missing), setOf(2, 3))
-        selection.visit(newer.id, newer.tag, newer.published, newer.preview) { newer }
-        selection.visit(changed.id, changed.tag, changed.published, changed.preview) { changed }
-        val result = selection.result(listOf(older, missing))
+        assertFalse(selection.visit(newer.id, newer.tag, newer.preview) { newer })
+        val requested = mutableListOf<Long>()
+        val result = selection.result(listOf(older, missing)) { id ->
+            requested += id
+            changed.takeIf { it.id == id }
+        }
+        assertEquals(setOf(2L, 3L), requested.toSet())
         assertEquals(listOf(newer), result.normalReleases())
         assertEquals(changed.copy(current = false), result.single { it.id == 2L })
-        assertTrue(result.single { it.id == 3L }.assets.isEmpty())
+        val unavailable = result.single { it.id == 3L }
+        assertTrue(unavailable.assets.isEmpty())
+        assertFalse(unavailable.assetsComplete)
     }
 
     @Test fun reusedReleaseIdCannotChangeFromAcceptanceIntoNormal() {

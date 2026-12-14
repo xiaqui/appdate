@@ -111,15 +111,33 @@ class ReleaseTest {
             .contains("changes and tests"))
     }
 
-    @Test fun currentChecksPublicationOrderAcrossPagesWithoutLoadingOlderAssets() {
+    @Test fun currentStopsAtApiOrderCandidateEvenWhenLaterPagesHaveNewerPublication() {
         val older = """{"id":1,"tag_name":"v99","published_at":"2026-01-01T00:00:00Z","assets":[{"id":8,"name":"app.apk","size":3}]}"""
         val unused = """{"id":2,"tag_name":"old","published_at":"2025-01-01T00:00:00Z"}"""
         val page = (listOf(older) + List(29) { unused.replace("\"id\":2", "\"id\":${it + 2}") })
             .joinToString(",", "[", "]")
         val candidate = """{"id":99,"tag_name":"v1","published_at":"2026-03-02T00:00:00Z","assets":[{"id":7,"name":"app.apk","size":3}]}"""
         val found = service(Reply(200, page), Reply(200, "[$candidate]")).current(link, true)
-        assertEquals(99L, found.single().id)
+        assertEquals(1L, found.single().id)
+        assertEquals(listOf(1), requests.map { it.url.query.substringAfter("&page=").toInt() })
+        requests.clear()
+        val emptyPage = List(30) { """{"id":${it + 100},"tag_name":"empty","assets":[]}""" }.joinToString(",", "[", "]")
+        val next = service(Reply(200, emptyPage), Reply(200, "[$candidate]")).current(link, true)
+        assertEquals(99L, next.single().id)
         assertEquals(listOf(1, 2), requests.map { it.url.query.substringAfter("&page=").toInt() })
+    }
+
+    @Test fun partialCurrentListRechecksOnlySavedAndAcceptanceIds() {
+        val prior = StoreRelease(99, "appdate-acceptance/v1/pr-7/${"a".repeat(40)}", "2026", false, emptyList(),
+            acceptance = AcceptanceRef(7, "a".repeat(40)))
+        val saved = """{"id":7,"tag_name":"v1","published_at":"2025","assets":$publicAssets}"""
+        val api = service(Reply(200, publicHistory), Reply(404), Reply(200, saved))
+        val rows = api.current(publicLink, true, listOf(prior), setOf(7))
+        assertEquals(3L, rows.normalReleases().single().id)
+        assertFalse(rows.single { it.id == 99L }.current)
+        assertEquals("app.apk", rows.single { it.id == 7L }.assets.single().name)
+        assertEquals(listOf("/repos/o/public/releases", "/repos/o/public/releases/99", "/repos/o/public/releases/7"),
+            requests.map { it.url.path })
     }
 
     @Test fun alternateSearchFindsAnOlderIdenticalAssetAndStopsAtTheMatch() {

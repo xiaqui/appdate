@@ -31,9 +31,8 @@ class ReleaseIntegrityFlowTest {
             val next = StoreRelease(3, "new", "2026-02", false, listOf(apk.copy(id = 4, releaseId = 3)))
             val changed = previous.copy(assets = listOf(apk.copy(checksum = attachment.copy(id = 11))))
             val selection = CurrentReleases(true, listOf(previous), integrity.trackedReleaseIds(proof.source))
-            selection.visit(next.id, next.tag, next.published, next.preview) { next }
-            selection.visit(changed.id, changed.tag, changed.published, changed.preview) { changed }
-            catalog.update(registration) { it.copy(history = selection.result(listOf(previous))) }
+            selection.visit(next.id, next.tag, next.preview) { next }
+            catalog.update(registration) { it.copy(history = selection.result(listOf(previous)) { changed }) }
             assertFalse(integrity.permits(proof))
             integrity.reject(proof)
             catalog.update(registration) { it.copy(history = listOf(next)) }

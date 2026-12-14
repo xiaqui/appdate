@@ -101,7 +101,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             if (asset.checksum == null) continue
             val observedRelease = observed[release.id]
             val next = observedRelease?.assets?.firstOrNull { it.id == asset.id }
-            val attachmentChanged = observedRelease != null &&
+            val attachmentChanged = observedRelease?.assetsComplete == true &&
                 (next?.checksum != asset.checksum || asset.checksumDownloadDigest != null &&
                     next?.checksumDownloadDigest != asset.checksumDownloadDigest)
             if (attachmentChanged || release == failedRelease && reportedChecksumFailure(error, asset.name)) {

@@ -164,13 +164,15 @@ internal class ForgejoProvider(
     override fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long>): List<StoreRelease> {
         val selection = CurrentReleases(includePreviews, source.history, tracked)
         releaseRows(source) { row ->
-            selection.visit(row.getLong("id"), row.getString("tag_name"),
-                row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease")) {
+            selection.visit(row.getLong("id"), row.getString("tag_name"), row.optBoolean("prerelease")) {
                 storeRelease(source, row, includeBody = false)
             }
-            true
         }
-        return selection.result(source.history)
+        return selection.result(source.history) { id ->
+            val row = JSONObject(json(source, "${api(source)}/releases/$id"))
+            if (row.optBoolean("draft") || row.getLong("id") != id) null
+            else storeRelease(source, row, includeBody = false)
+        }
     }
 
     override fun history(source: DistributionSource): List<StoreRelease> = buildList {

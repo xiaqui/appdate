@@ -276,18 +276,19 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             body = if (includeBody) row.optString("body") else "", assetsComplete = complete)
     }
 
-    // List releases has no publication-time ordering contract.
     fun current(link: ReleaseLink, includePreviews: Boolean, prior: List<StoreRelease> = emptyList(),
         tracked: Set<Long> = emptySet()): List<StoreRelease> {
         val selection = CurrentReleases(includePreviews, prior, tracked)
         releaseRows(link) { row ->
-            selection.visit(row.getLong("id"), row.getString("tag_name"),
-                row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease")) {
+            selection.visit(row.getLong("id"), row.getString("tag_name"), row.optBoolean("prerelease")) {
                 storeRelease(link, row, includeBody = false)
             }
-            true
         }
-        return selection.result(prior)
+        return selection.result(prior) { id ->
+            val row = json(link, "${link.apiBase}/$id", ::JSONObject)
+            if (row.optBoolean("draft") || row.getLong("id") != id) null
+            else storeRelease(link, row, includeBody = false)
+        }
     }
 
     /** Full history is browsing-only; callers must not put its bodies into CatalogCodec. */
