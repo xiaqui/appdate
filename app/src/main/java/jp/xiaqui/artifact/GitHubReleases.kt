@@ -258,7 +258,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         }
     }
 
-    private fun storeRelease(link: ReleaseLink, row: JSONObject, includeBody: Boolean, deferAssets: Boolean = false): StoreRelease? {
+    private fun storeRelease(link: ReleaseLink, row: JSONObject, includeBody: Boolean, deferAssets: Boolean = false,
+        keepEmpty: Boolean = false): StoreRelease? {
         val id = row.getLong("id")
         val tag = row.getString("tag_name")
         val embedded = row.optJSONArray("assets")
@@ -268,7 +269,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             (if (embedded == null || embedded.length() >= 30) assets(link.copy(tag = tag), id)
             else apkRows((0 until embedded.length()).map(embedded::getJSONObject), id, link, tag)
             ).map { it.copy(acceptance = classification.ref) }
-        if (complete && apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
+        if (!keepEmpty && complete && apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
         return StoreRelease(id, tag, row.optString("published_at", row.optString("created_at")),
             row.optBoolean("prerelease"), apks,
             row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
@@ -287,7 +288,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         return selection.result(prior) { id ->
             val row = json(link, "${link.apiBase}/$id", ::JSONObject)
             if (row.optBoolean("draft") || row.getLong("id") != id) null
-            else storeRelease(link, row, includeBody = false)
+            else storeRelease(link, row, includeBody = false, keepEmpty = true)
         }
     }
 

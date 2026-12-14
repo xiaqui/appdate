@@ -117,7 +117,8 @@ internal class ForgejoProvider(
             out.toString("UTF-8")
         }
 
-    private fun storeRelease(source: DistributionSource, row: JSONObject, includeBody: Boolean): StoreRelease? {
+    private fun storeRelease(source: DistributionSource, row: JSONObject, includeBody: Boolean,
+        keepEmpty: Boolean = false): StoreRelease? {
         val assets = row.optJSONArray("assets") ?: JSONArray()
         val attachments = (0 until assets.length()).map(assets::getJSONObject)
         val releaseId = row.getLong("id")
@@ -132,7 +133,7 @@ internal class ForgejoProvider(
                 ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
                     asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
         }
-        if (apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
+        if (!keepEmpty && apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
         return StoreRelease(releaseId, tag, row.optString("published_at", row.optString("created_at")),
             row.optBoolean("prerelease"), apks, target, source.key, classification.ref,
             acceptanceContractError(classification, apks), body = if (includeBody) row.optString("body") else "")
@@ -171,7 +172,7 @@ internal class ForgejoProvider(
         return selection.result(source.history) { id ->
             val row = JSONObject(json(source, "${api(source)}/releases/$id"))
             if (row.optBoolean("draft") || row.getLong("id") != id) null
-            else storeRelease(source, row, includeBody = false)
+            else storeRelease(source, row, includeBody = false, keepEmpty = true)
         }
     }
 
