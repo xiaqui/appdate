@@ -96,13 +96,15 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     private fun rememberChecksumChanges(source: DistributionSource, previous: List<StoreRelease>,
         fresh: List<StoreRelease>, includePreviews: Boolean, error: String) {
         val observed = fresh.associateBy { it.id }
-        val failedRelease = if (CHECKSUM_ERROR in error) previous.normalReleases().firstOrNull { includePreviews || !it.preview } else null
+        val failedRelease = if (CHECKSUM_ERROR in error) previous.normalReleases().firstOrNull { checkedPreviews(source.freshnessContext, includePreviews) || !it.preview } else null
         for (release in previous) for (asset in release.assets) {
             if (asset.checksum == null) continue
-            val next = observed[release.id]?.assets?.firstOrNull { it.id == asset.id }
-            if (release == failedRelease && reportedChecksumFailure(error, asset.name) ||
-                (next != null && asset.checksumDownloadDigest != null &&
-                    next.checksumDownloadDigest != asset.checksumDownloadDigest)) {
+            val observedRelease = observed[release.id]
+            val next = observedRelease?.assets?.firstOrNull { it.id == asset.id }
+            val attachmentChanged = observedRelease != null &&
+                (next?.checksum != asset.checksum || asset.checksumDownloadDigest != null &&
+                    next?.checksumDownloadDigest != asset.checksumDownloadDigest)
+            if (attachmentChanged || release == failedRelease && reportedChecksumFailure(error, asset.name)) {
                 integrity.reject(binding(source, asset))
             }
         }

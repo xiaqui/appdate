@@ -214,7 +214,8 @@ internal class Catalog(context: Context) {
             }
         }
         return DistributionSource(key, PROVIDER_GITHUB, "https://github.com", r.githubId, r.repo, 100,
-            fetched = r.fetched, checked = r.checked, error = r.error, history = history, inspected = inspected)
+            fetched = r.fetched, checked = r.checked, error = r.error, history = history, inspected = inspected,
+            freshnessContext = r.freshnessContext)
     }
 
     fun sources(r: Registration): List<DistributionSource> = if (r.sources.isNotEmpty()) r.sources else listOf(legacySource(r))

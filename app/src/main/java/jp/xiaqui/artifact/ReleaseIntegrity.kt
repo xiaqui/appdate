@@ -18,6 +18,9 @@ internal const val CHECKSUM_UNAVAILABLE = "SHA256SUMS取得："
 internal fun reportedChecksumFailure(message: String, name: String): Boolean =
     message.lineSequence().any { it.removePrefix("$APK_INSPECTION_FAILED · ").startsWith("$name: $CHECKSUM_ERROR") }
 
+internal fun checkedPreviews(freshnessContext: String, fallback: Boolean): Boolean =
+    freshnessContext.substringBeforeLast('|').substringAfterLast('|').toBooleanStrictOrNull() ?: fallback
+
 internal class ChecksumFailure(reason: String, unavailable: Boolean = false) :
     ImportFailure((if (unavailable) CHECKSUM_UNAVAILABLE else CHECKSUM_ERROR) + reason)
 internal data class ChecksumAsset(val id: Long, val size: Long, val url: String, val updated: String)
@@ -203,7 +206,9 @@ internal class ReleaseIntegrity(context: Context) {
             catalog.sources(registration).asSequence().map { it to registration.previews }
         }.filter { (source, _) -> sameSource(sourceKey(source), binding.source) }.toList()
         if (binding.list != null && sources.any { (source, previews) ->
-                source.history.normalReleases().firstOrNull { previews || !it.preview }?.id == binding.releaseId &&
+                source.history.normalReleases().firstOrNull {
+                    checkedPreviews(source.freshnessContext, previews) || !it.preview
+                }?.id == binding.releaseId &&
                     reportedChecksumFailure(source.error, binding.name)
             }) return false
         val observed = sources.flatMap { (source, _) -> source.history.filter { it.id == binding.releaseId } }

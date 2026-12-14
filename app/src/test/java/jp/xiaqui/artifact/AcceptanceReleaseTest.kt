@@ -111,6 +111,8 @@ class AcceptanceReleaseTest {
         assertTrue(reportedChecksumFailure(report, "x86.apk"))
         assertFalse(reportedChecksumFailure(report, "arm.apk"))
         assertFalse(reportedChecksumFailure("x86.apk: ${CHECKSUM_UNAVAILABLE}HTTP 503", "x86.apk"))
+        assertTrue(checkedPreviews("github|https://github.com|21|o/r||true|auth", false))
+        assertFalse(checkedPreviews("github|https://github.com|21|o/r||false|", true))
     }
 
     @Test fun codecReusesExactlyMatchingSourceProjectionAndKeepsPreviousFallback() {
