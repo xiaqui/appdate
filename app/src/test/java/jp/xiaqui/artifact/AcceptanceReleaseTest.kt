@@ -58,6 +58,23 @@ class AcceptanceReleaseTest {
         assertEquals(1, merged.normalReleases().size)
     }
 
+    @Test fun partialCurrentFetchNeverTreatsAnUnseenAcceptanceAsDeleted() {
+        val accepted = release(2, ref)
+        val normal = release(1)
+        val merged = retainAcceptanceForPartialCurrent(listOf(normal), listOf(accepted, release(9)))
+        assertEquals(listOf(normal, accepted), merged)
+        assertTrue(merged.single { it.id == accepted.id }.current)
+        assertEquals(listOf(normal), merged.normalReleases())
+    }
+
+    @Test fun partialCurrentFetchStillStopsWhenAnAcceptanceIdChangesClassification() {
+        val accepted = release(2, ref)
+        val merged = retainAcceptanceForPartialCurrent(listOf(release(2)), listOf(accepted))
+        assertTrue(merged.normalReleases().isEmpty())
+        assertFalse(merged.single().current)
+        assertEquals(ref, merged.single().acceptance)
+    }
+
     @Test fun reusedReleaseIdCannotChangeFromAcceptanceIntoNormal() {
         val accepted = release(2, ref)
         val changed = release(2)

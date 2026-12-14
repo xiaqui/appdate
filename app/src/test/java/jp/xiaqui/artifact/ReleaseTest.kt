@@ -93,6 +93,33 @@ class ReleaseTest {
             assertThrows(ImportFailure::class.java) { service(Reply(status)).history(link) }
     }
 
+    @Test fun currentStopsAfterFirstEligibleCandidateAndHistoryKeepsBodyOnlyInMemory() {
+        val acceptance = """{"id":1,"tag_name":"appdate-acceptance/v1/pr-7/${"a".repeat(40)}","target_commitish":"${"a".repeat(40)}","published_at":"2026-03-03T00:00:00Z","assets":[]}"""
+        val apkless = """{"id":2,"tag_name":"v3","published_at":"2026-03-02T00:00:00Z","assets":[]}"""
+        val preview = """{"id":3,"tag_name":"v2-preview","published_at":"2026-03-01T00:00:00Z","prerelease":true,"assets":[{"id":30,"name":"app.apk","size":3}]}"""
+        val stable = """{"id":4,"tag_name":"v2","published_at":"2026-02-28T00:00:00Z","body":"changes and tests","assets":[{"id":40,"name":"app.apk","size":3}]}"""
+        val currentApi = service(Reply(200, "[$acceptance,$apkless,$preview,$stable]"))
+        val current = currentApi.current(link, includePreviews = false)
+        assertEquals(listOf(1L, 4L), current.map { it.id })
+        assertEquals("", current.last().body)
+        assertEquals(1, requests.size)
+
+        requests.clear()
+        val history = service(Reply(200, "[$stable]")).history(link)
+        assertEquals("changes and tests", history.single().body)
+        assertFalse(CatalogCodec.encode(Registration("o/r", true, "r", history = history))
+            .contains("changes and tests"))
+    }
+
+    @Test fun currentCrossesAFullPageOnlyWhenTheCandidateIsStillUnknown() {
+        val apkless = """{"id":1,"tag_name":"empty","published_at":"2026-03-02T00:00:00Z","assets":[]}"""
+        val page = List(30) { apkless.replace("\"id\":1", "\"id\":${it + 1}") }.joinToString(",", "[", "]")
+        val candidate = """{"id":99,"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":[{"id":7,"name":"app.apk","size":3}]}"""
+        val found = service(Reply(200, page), Reply(200, "[$candidate]")).current(link, true)
+        assertEquals(99L, found.single().id)
+        assertEquals(listOf(1, 2), requests.map { it.url.query.substringAfter("&page=").toInt() })
+    }
+
     @Test fun diagnosticsSeparateAnonymousDeniedAbsentAndInvalidAuth() {
         for (token in listOf(false, true)) {
             if (!token) auth.clear() else auth.use(link.repository, "fixtureSecret")

@@ -37,14 +37,19 @@ internal fun sourceIdentity(provider: String, server: String, repositoryId: Long
     ProviderIdentity(provider, if (provider == PROVIDER_GITHUB) "https://github.com" else normalizeServer(server), repositoryId)
 
 internal interface ReleaseProvider {
+    fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease>
     fun history(source: DistributionSource): List<StoreRelease>
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
     fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray
 }
 
 internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider {
+    override fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease> =
+        withSource(source, api.current(ReleaseLink(source.repository, null, null, true), includePreviews))
     override fun history(source: DistributionSource): List<StoreRelease> =
-        api.history(ReleaseLink(source.repository, null, null, true)).map { release ->
+        withSource(source, api.history(ReleaseLink(source.repository, null, null, true)))
+    private fun withSource(source: DistributionSource, releases: List<StoreRelease>) =
+        releases.map { release ->
             release.copy(sourceKey = source.key, assets = release.assets.map { it.copy(sourceKey = source.key) })
         }
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) =
@@ -93,35 +98,57 @@ internal class ForgejoProvider(
         val out = ByteArrayOutputStream(); transfer(it, out, 8L * 1024 * 1024); out.toString("UTF-8")
     }
 
-    override fun history(source: DistributionSource): List<StoreRelease> = buildList {
+    private fun storeRelease(source: DistributionSource, row: JSONObject, includeBody: Boolean): StoreRelease? {
+        val assets = row.optJSONArray("assets") ?: JSONArray()
+        val attachments = (0 until assets.length()).map(assets::getJSONObject)
+        val releaseId = row.getLong("id")
+        val tag = row.getString("tag_name")
+        val target = row.optString("target_commitish")
+        val classification = classifyAcceptance(tag, target)
+        val apks = attachments.mapNotNull { asset ->
+            val name = asset.optString("name")
+            val size = asset.optLong("size")
+            val id = asset.getLong("id")
+            if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
+                ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
+                    asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
+        }
+        if (apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
+        return StoreRelease(releaseId, tag, row.optString("published_at", row.optString("created_at")),
+            row.optBoolean("prerelease"), apks, target, source.key, classification.ref,
+            acceptanceContractError(classification, apks), body = if (includeBody) row.optString("body") else "")
+    }
+
+    private fun releaseRows(source: DistributionSource, visit: (JSONObject) -> Boolean) {
         var page = 1
         while (true) {
             val rows = JSONArray(json(source, "${api(source)}/releases?limit=50&page=$page"))
             for (index in 0 until rows.length()) {
                 val row = rows.getJSONObject(index)
                 if (row.optBoolean("draft")) continue
-                val assets = row.optJSONArray("assets") ?: JSONArray()
-                val attachments = (0 until assets.length()).map(assets::getJSONObject)
-                val releaseId = row.getLong("id")
-                val tag = row.getString("tag_name")
-                val target = row.optString("target_commitish")
-                val classification = classifyAcceptance(tag, target)
-                val apks = attachments.mapNotNull { asset ->
-                    val name = asset.optString("name")
-                    val size = asset.optLong("size")
-                    val id = asset.getLong("id")
-                    if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
-                        ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
-                            asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
-                }
-                if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(row.getLong("id"), tag,
-                    row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease"), apks,
-                    target, source.key, classification.ref, acceptanceContractError(classification, apks)))
+                if (!visit(row)) return
             }
             if (rows.length() < 50) break
             if (page++ >= 200) throw ImportFailure("Forgejo Release履歴が上限を超えています。")
         }
-    }.sortedByDescending { it.published }
+    }
+
+    override fun current(source: DistributionSource, includePreviews: Boolean): List<StoreRelease> = buildList {
+        releaseRows(source) { row ->
+            val release = storeRelease(source, row, includeBody = false)
+            if (release != null && release.legacyAcceptance) add(release)
+            val candidate = release?.takeIf { !it.legacyAcceptance && (includePreviews || !it.preview) }
+            if (candidate != null) add(candidate)
+            candidate == null
+        }
+    }.distinctBy { it.id }
+
+    override fun history(source: DistributionSource): List<StoreRelease> = buildList {
+        releaseRows(source) { row ->
+            storeRelease(source, row, includeBody = true)?.let(::add)
+            true
+        }
+    }.distinctBy { it.id }.sortedByDescending { it.published }
 
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) {
         if (apk.size !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です。")

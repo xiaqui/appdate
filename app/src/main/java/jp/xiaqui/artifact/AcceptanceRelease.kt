@@ -19,7 +19,7 @@ internal fun classifyAcceptance(tag: String, target: String): AcceptanceClassifi
     return AcceptanceClassification(ref)
 }
 
-private val StoreRelease.legacyAcceptance: Boolean
+internal val StoreRelease.legacyAcceptance: Boolean
     get() = tag.startsWith(ACCEPTANCE_TAG_PREFIX) || acceptance != null || acceptanceError.isNotEmpty()
 
 internal fun List<StoreRelease>.normalReleases() = filter { it.current && !it.legacyAcceptance }
@@ -47,6 +47,30 @@ internal fun retainRemovedAcceptance(fresh: List<StoreRelease>, previous: List<S
     val removed = previous.acceptanceReleases().filter { (it.sourceKey to it.id) !in present }
         .map { it.copy(current = false) }
     return guarded + removed
+}
+
+/**
+ * Update checks intentionally stop after the current normal candidate. Missing rows therefore
+ * cannot prove that an older acceptance release was removed. Keep those safety records until a
+ * targeted lookup or full browsing request can classify them.
+ */
+internal fun retainAcceptanceForPartialCurrent(fresh: List<StoreRelease>, previous: List<StoreRelease>): List<StoreRelease> {
+    val result = fresh.toMutableList()
+    val byId = fresh.associateBy { it.sourceKey to it.id }
+    previous.acceptanceReleases().forEach { prior ->
+        val replacement = byId[prior.sourceKey to prior.id]
+        when {
+            replacement == null -> result += prior
+            replacement.acceptance != null && replacement.acceptance == prior.acceptance -> Unit
+            replacement.acceptance == null && prior.acceptance == null && replacement.acceptanceError.isNotEmpty() -> Unit
+            else -> {
+                result.removeAll { it.sourceKey == prior.sourceKey && it.id == prior.id }
+                result += prior.copy(current = false,
+                    acceptanceError = "同じRelease IDの検収分類が変更されたため安全停止しました。")
+            }
+        }
+    }
+    return result.distinctBy { Triple(it.sourceKey, it.id, it.current) }
 }
 
 internal fun fallbackAsset(sources: List<DistributionSource>, primaryKey: String,

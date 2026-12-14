@@ -100,6 +100,10 @@ class StoreActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var selected: String? = null
     private var releaseId: Long? = null
+    private var releaseSourceKey: String? = null
+    private var historyRepo: String? = null
+    private var browsedHistory: ReleaseBrowseResult? = null
+    private val browsedInspected = mutableMapOf<String, ApkInfo>()
     private val vault by lazy { StoredAuth(this) }
     private val batch by lazy { BatchResults(this) }
     private val batchPrefs by lazy { getSharedPreferences("batch-result", MODE_PRIVATE) }
@@ -320,7 +324,10 @@ class StoreActivity : Activity() {
             val color = android.util.TypedValue()
             theme.resolveAttribute(android.R.attr.selectableItemBackground, color, true)
             setBackgroundResource(color.resourceId)
-            setOnClickListener { selected = r.repo; offset = 0; render() }
+            setOnClickListener {
+                selected = r.repo; releaseId = null; releaseSourceKey = null
+                historyRepo = null; browsedHistory = null; browsedInspected.clear(); offset = 0; render()
+            }
         }
         item.addView(TextView(this).apply {
             text = info.name; textSize = 16f; setTypeface(typeface, Typeface.BOLD)
@@ -412,12 +419,20 @@ class StoreActivity : Activity() {
         if (currentKey != selected) {
             selected = currentKey
             releaseId = null
+            releaseSourceKey = null
+            historyRepo = null
+            browsedHistory = null
+            browsedInspected.clear()
         }
         val r = currentKey?.let(catalog::get)
         if (r != null) {
-            val release = r.visible.firstOrNull { it.id == releaseId }
+            if (historyRepo != r.repo) browsedHistory = null
+            val release = browsedHistory?.releases?.firstOrNull {
+                it.id == releaseId && it.sourceKey == releaseSourceKey
+            }
             if (release != null) { assets(r, release); return }
             releaseId = null
+            releaseSourceKey = null
             page(r.repo)
             if (catalog.pendingAuth() != null) label("認証移行の完了待ち。登録を編集→保存で再試行してください。旧認証は保持しています。")
             label(if (r.previews) "最新の対象：正式版＋プレリリース" else "最新の対象：正式版のみ")
@@ -494,10 +509,33 @@ class StoreActivity : Activity() {
             button("更新を確認 / 再試行") { refresh(listOf(r)) }
             button("個別PATの設定・再認証") { auth(r) }
             button("登録を編集") { edit(r) }
-            label("Release履歴", true)
-            itemsPage(r.visible) { h ->
-                button("${h.tag} · ${if (h.preview) "プレリリース" else "正式版"}\n${StoreTime.published(h.published)} · APK ${h.assets.size} 件") {
-                    releaseId = h.id; offset = 0; render()
+            label("Release履歴（この画面だけの一時取得）", true)
+            val browsing = browsedHistory
+            if (browsing == null) button("過去のRelease一覧を取得") {
+                work("Release履歴を取得中…", { service.browseHistory(r) }) { result ->
+                    if (selected == r.repo) {
+                        historyRepo = r.repo; browsedHistory = result; browsedInspected.clear(); offset = 0
+                    }
+                    render()
+                }
+            } else {
+                browsing.errors.forEach { label("履歴取得失敗 · $it") }
+                if (browsing.releases.isEmpty() && browsing.errors.isEmpty()) label("対象のReleaseはありません。")
+                itemsPage(browsing.releases) { h ->
+                    val source = catalog.sources(r).firstOrNull { it.key == h.sourceKey }
+                    val provider = if (source?.provider == PROVIDER_FORGEJO) "Forgejo" else "GitHub"
+                    button("${h.tag} · ${if (h.preview) "プレリリース" else "正式版"}\n" +
+                        "${StoreTime.published(h.published)} · APK ${h.assets.size} 件 · $provider") {
+                        releaseId = h.id; releaseSourceKey = h.sourceKey; offset = 0; render()
+                    }
+                }
+                button("Release一覧を再取得") {
+                    work("Release履歴を再取得中…", { service.browseHistory(r) }) { result ->
+                        if (selected == r.repo) {
+                            historyRepo = r.repo; browsedHistory = result; browsedInspected.clear(); offset = 0
+                        }
+                        render()
+                    }
                 }
             }
             button("登録を削除") {
@@ -793,7 +831,14 @@ class StoreActivity : Activity() {
                 }
                 catalog.convergeSources()
             }
-        })
+        }) {
+            val active = selected?.let(catalog::get)
+            if (active != null && rows.any { it.repo == active.repo } && active.error.isEmpty()) {
+                historyRepo = null; browsedHistory = null; browsedInspected.clear()
+                releaseId = null; releaseSourceKey = null
+            }
+            render()
+        }
     }
     private fun checksumOption(source: String) {
         val required = service.integrity.required(source)
@@ -884,16 +929,30 @@ class StoreActivity : Activity() {
         page(h.tag)
         label(r.repo + " · " + StoreTime.published(h.published))
         label("Release対象コミット " + h.commit.ifBlank { "未提供" })
+        label("リリースノート", true)
+        label(h.body.ifBlank { "リリースノートはありません。" })
         label("ABIの適合は未判定。分割APKの一括導入は対象外です。")
         itemsPage(h.assets) { a ->
             label(a.name, true)
             label("Asset ID ${a.id} · SHA-256 ${a.digest ?: "未提供"}")
+            a.checksum?.let { checksum ->
+                label("SHA256SUMS · Asset ID ${checksum.id} · ${checksum.size} bytes")
+            }
             label("同一版はversionCodeの比較です。バイナリの一致はSHA-256で確認してください。")
-            val meta = r.inspected[a.identity()]
+            val meta = r.inspected[a.identity()] ?: browsedInspected[a.identity()]
             label(meta?.let { "${it.summary}\n${it.sdk.label}\n${it.sdk.detail}\n${Installation.status(this, it)}" } ?: "未解析 · packageName / versionCode 不明")
             if (meta == null) button("APK情報を確認") {
                 confirmApkNetwork("このAPKを今回だけ解析しますか？") { override ->
-                    work("APKを解析中…", { service.inspect(r, a, progress = ::publishStage) { requireApkNetwork(this, "APK解析", override) } })
+                    work("APKを解析中…", {
+                        service.inspect(r, a, progress = ::publishStage) {
+                            requireApkNetwork(this, "APK解析", override)
+                        }
+                    }) { info ->
+                        if (!service.catalog.sources(r).any { source ->
+                                source.history.any { release -> release.assets.any { it.identity() == a.identity() } }
+                            }) browsedInspected[a.identity()] = info
+                        render()
+                    }
                 }
             }
             apkAction(r, h, a)
@@ -925,8 +984,10 @@ class StoreActivity : Activity() {
             busy -> { executor.shutdownNow(); finish() }
             settings -> { settings = false; render() }
             shelf -> { shelf = false; render() }
-            releaseId != null -> { releaseId = null; render() }
-            selected != null -> { selected = null; render() }
+            releaseId != null -> { releaseId = null; releaseSourceKey = null; render() }
+            selected != null -> {
+                selected = null; historyRepo = null; browsedHistory = null; browsedInspected.clear(); render()
+            }
             else -> super.onBackPressed()
         }
     }

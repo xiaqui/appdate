@@ -207,6 +207,25 @@ class ReleaseProvidersTest {
         } finally { target.delete() }
     }
 
+    @Test fun forgejoCurrentStopsAtEligibleCandidateButBrowsingKeepsReleaseNotes() {
+        val requests = mutableListOf<Reply>()
+        val preview = """{"id":1,"tag_name":"preview","prerelease":true,"published_at":"2026-03-02T00:00:00Z","assets":[{"id":11,"name":"app.apk","size":3,"browser_download_url":"https://forge.example/sub/attachments/app.apk"}]}"""
+        val stable = """{"id":2,"tag_name":"v1","published_at":"2026-03-01T00:00:00Z","body":"release details","assets":[{"id":12,"name":"app.apk","size":3,"browser_download_url":"https://forge.example/sub/attachments/app.apk"}]}"""
+        fun provider(vararg bodies: String) = ForgejoProvider({ "token" }) {
+            Reply(it, 200, bodies[requests.size]).also(requests::add)
+        }
+        val source = source("forge", 0)
+        val current = provider("[$preview,$stable]").current(source, includePreviews = false)
+        assertEquals(2L, current.single().id)
+        assertEquals("", current.single().body)
+        assertEquals(1, requests.size)
+
+        requests.clear()
+        val history = provider("[$stable]").history(source)
+        assertEquals("release details", history.single().body)
+        assertEquals(1, requests.size)
+    }
+
     @Test fun forgejoDownloadAcceptsStandardReleasePathOnThePinnedRepository() {
         val source = source("forge", 0)
         val body = "apk"

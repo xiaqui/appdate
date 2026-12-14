@@ -349,3 +349,8 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 社長「たすk」。現行TASK.mdの0.9.19節のみ対象。基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`。
 - 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。論君は実装・軽量試験・独立レビュー・修正・完了記録と通知まで。自己承認・重CI・署名・配送・merge禁止。
 - 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
+
+### PR #33 AppDate Auto Dev着手
+
+- 発注コメントID `7694937427`、開始head `f102cddf7f08abd7a60e4612bd45d400b614e8f2`、基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`、TASK blob `fa0841c664b3c2c473849dc205621649981c5e02`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認して着手した。
+- 現行0.9.19/code36節だけを対象に、通常更新確認を現行候補までの必要最小限取得へ変更し、過去Release一覧・個別詳細は閲覧時に一時取得する。既存の検証台帳・保存APK・検収版の安全境界を維持し、永続する通常Release全履歴と512 KiB制限を撤去する。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。

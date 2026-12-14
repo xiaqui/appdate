@@ -9,7 +9,9 @@ import java.util.UUID
 
 internal data class StoreRelease(val id: Long, val tag: String, val published: String,
     val preview: Boolean, val assets: List<ReleaseApk>, val commit: String = "", val sourceKey: String = "github",
-    val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true)
+    val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true,
+    /** Browsing-only release notes. CatalogCodec deliberately does not persist this field. */
+    val body: String = "")
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }
