@@ -320,3 +320,10 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 compile-only stub環境でmain Kotlin全ソース、単体試験、androidTest全ソースをコンパイル成功。Archive / AutoUpdate / TLSのJUnit 48件、配送Python回帰36件、`python3 -m py_compile tools/*.py`、`git diff --check` に成功した。独立レビュー初回はchecksum一覧なしfixtureへexpected hashを誤設定したP1を検出し、正当なno-checksum proofへ修正して同じ検証を再実行した。実instrumentationは実行していない。
 - 別担当 `/root/pr31_independent_review` が固定実装head `374dd81acc0fb123356816da087ccb3e801285c6` を独立再レビュー。incoming lookup契約、安全な旧世代の選択、absence unknown・lookup failure・異署名の拒否、proofと台帳hash照合、従前High 4件の維持を確認し、最終判定は「固定head `374dd81a` は未解決P0/P1/P2なし。独立レビュー合格。」となった。
 - 自己承認、倫の再意図審査、`verify-preview`、重いCI、正式Gradle unit/lint/build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #31を倫へ再返却する。本記録を含む最終headはPR #31の完了通知に記載する。
+
+
+## 2026-12-14 0.9.18/code35 APK保持仕様簡素化 — 発注準備
+
+- 社長「たすk」。現行TASK.mdの0.9.18節のみ実行対象。基点main `da9de3c6ce2a088b87f2364f98ba30f13ce6826c`。
+- 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。実装・軽量試験・独立レビュー・修正・完了記録と通知は論君担当。自己承認・重CI・署名・配送・mergeは禁止。
+- 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
