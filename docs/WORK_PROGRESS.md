@@ -354,3 +354,10 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 
 - 発注コメントID `7694937427`、開始head `f102cddf7f08abd7a60e4612bd45d400b614e8f2`、基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`、TASK blob `fa0841c664b3c2c473849dc205621649981c5e02`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認して着手した。
 - 現行0.9.19/code36節だけを対象に、通常更新確認を現行候補までの必要最小限取得へ変更し、過去Release一覧・個別詳細は閲覧時に一時取得する。既存の検証台帳・保存APK・検収版の安全境界を維持し、永続する通常Release全履歴と512 KiB制限を撤去する。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
+### PR #33 利用枠保全のため停止（再開待ち）
+
+- 発注コメントID `7694937427`。既存成果を保全した実装checkpointは `7d0b905e1d2dddcb325ae3fba42d6c189f494a91`。0.9.19/code36へ更新し、GitHub/Forgejoの通常確認を対象候補までのページ取得へ分離、過去Release一覧・本文・APK/SHA256SUMS表示を詳細画面の一時取得へ変更、通常履歴512 KiB保存上限を撤去した。部分一覧で未確認の検収Releaseを削除扱いせず、同一Release IDの分類変更は安全停止する実装と回帰を含む。
+- 停止指示より前に、Android 35 compile-only stub環境でmain Kotlin全ソースと単体試験をコンパイルし、Release / ReleaseProviders / AcceptanceRelease / Store / AutoUpdate / TLSのJUnit 97件、配送Python 36件、`git diff --check` に成功した。main・単体・androidTest全Kotlinソースもcompile-onlyで成功した。正式Gradle unit/lint/build、実instrumentation、実API、実端末は未実施で、速度改善の実測主張はしていない。
+- 独立レビュー、Copilotレビュー、レビュー指摘修正、完了記録・完了通知は未着手。週間利用枠残り3％のため、新規実装・追加調査・追加試験・レビューを開始せず、このcheckpointをpushして停止する。
+- 再開時はPR #33のbranch `work/lazy-release-history` を最新化し、この停止記録とcheckpoint以降の差分を確認する。まず固定headを軽量再検証し、独立レビュー（Copilotを利用できなければ別担当）へ渡す。指摘修正と必要最小限の再試験後、最終headを本書へ追記してPRへ完了通知し、倫の意図審査へ引き継ぐ。自己承認、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま維持する。
