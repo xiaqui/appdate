@@ -83,7 +83,8 @@ internal class ForgejoProvider(
 ) : ReleaseProvider {
     private fun api(source: DistributionSource) = normalizeServer(source.server) + "/api/v1/repos/" + source.repository
 
-    private fun <T> read(source: DistributionSource, endpoint: String, binary: Boolean, consume: (InputStream) -> T): T {
+    private fun <T> read(source: DistributionSource, endpoint: String, binary: Boolean,
+        headers: (HttpURLConnection) -> Unit = {}, consume: (InputStream) -> T): T {
         val expectedOrigin = URI(normalizeServer(source.server))
         val url = URL(endpoint)
         if (url.protocol != "https" || !url.host.equals(expectedOrigin.host, true) || url.port !in listOf(-1, 443) ||
@@ -98,7 +99,7 @@ internal class ForgejoProvider(
             token(source.authKey.ifBlank { source.key })?.let { connection.setRequestProperty("Authorization", "token $it") }
             connection.setRequestProperty("Accept", if (binary) "application/octet-stream" else "application/json")
             return when (val status = connection.responseCode) {
-                200 -> connection.inputStream.use(consume)
+                200 -> { headers(connection); connection.inputStream.use(consume) }
                 in 300..399 -> throw ImportFailure("Forgejo APIの転送を拒否しました。認証情報は別originへ転送しません。")
                 401 -> throw ImportFailure("Forgejo認証が拒否されました。PATの期限とread権限を確認してください。")
                 403 -> throw ImportFailure("Forgejoへのアクセスが拒否されました。read:repository権限と対象repoを確認してください。")
@@ -109,9 +110,12 @@ internal class ForgejoProvider(
         } finally { connection.disconnect() }
     }
 
-    private fun json(source: DistributionSource, endpoint: String): String = read(source, endpoint, false) {
-        val out = ByteArrayOutputStream(); transfer(it, out, 8L * 1024 * 1024); out.toString("UTF-8")
-    }
+    private fun json(source: DistributionSource, endpoint: String, headers: (HttpURLConnection) -> Unit = {}): String =
+        read(source, endpoint, false, headers) {
+            val out = ByteArrayOutputStream()
+            transfer(it, out, 8L * 1024 * 1024)
+            out.toString("UTF-8")
+        }
 
     private fun storeRelease(source: DistributionSource, row: JSONObject, includeBody: Boolean): StoreRelease? {
         val assets = row.optJSONArray("assets") ?: JSONArray()
@@ -136,14 +140,23 @@ internal class ForgejoProvider(
 
     private fun releaseRows(source: DistributionSource, visit: (JSONObject) -> Boolean) {
         var page = 1
+        var consumed = 0L
         while (true) {
-            val rows = JSONArray(json(source, "${api(source)}/releases?limit=50&page=$page"))
+            var more = false
+            var total: Long? = null
+            val rows = JSONArray(json(source, "${api(source)}/releases?limit=50&page=$page") { connection ->
+                more = hasNext(connection)
+                total = connection.getHeaderField("X-Total-Count")?.toLongOrNull()
+            })
+            consumed += rows.length()
+            if (rows.length() == 0 && (more || total?.let { consumed < it } == true))
+                throw ImportFailure("Forgejo Release一覧の終端を確認できません。")
             for (index in 0 until rows.length()) {
                 val row = rows.getJSONObject(index)
                 if (row.optBoolean("draft")) continue
                 if (!visit(row)) return
             }
-            if (rows.length() < 50) break
+            if (!more && (total?.let { consumed >= it } ?: (rows.length() < 50))) break
             if (page++ >= 200) throw ImportFailure("Forgejo Release履歴が上限を超えています。")
         }
     }

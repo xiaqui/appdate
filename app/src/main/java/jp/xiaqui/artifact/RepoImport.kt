@@ -138,7 +138,7 @@ private fun readArray(connection: HttpURLConnection): JSONArray {
     return JSONArray(output.toString("UTF-8"))
 }
 
-private fun hasNext(connection: HttpURLConnection) = connection.getHeaderField("Link").orEmpty().split(',').any {
+internal fun hasNext(connection: HttpURLConnection) = connection.getHeaderField("Link").orEmpty().split(',').any {
     Regex(";\\s*rel=\"next\"").containsMatchIn(it)
 }
 

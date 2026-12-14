@@ -15,6 +15,9 @@ internal const val CHECKSUM_NAME = "SHA256SUMS"
 internal const val MAX_CHECKSUM_BYTES = 64L * 1024
 internal const val CHECKSUM_ERROR = "SHA256SUMS検証："
 internal const val CHECKSUM_UNAVAILABLE = "SHA256SUMS取得："
+internal fun reportedChecksumFailure(message: String, name: String): Boolean =
+    message.lineSequence().any { it.removePrefix("$APK_INSPECTION_FAILED · ").startsWith("$name: $CHECKSUM_ERROR") }
+
 internal class ChecksumFailure(reason: String, unavailable: Boolean = false) :
     ImportFailure((if (unavailable) CHECKSUM_UNAVAILABLE else CHECKSUM_ERROR) + reason)
 internal data class ChecksumAsset(val id: Long, val size: Long, val url: String, val updated: String)
@@ -196,12 +199,14 @@ internal class ReleaseIntegrity(context: Context) {
                 if (confirmed.copy(source = binding.source) != binding) return false
             }
         }
-        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
-            .filter { sameSource(sourceKey(it), binding.source) }.toList()
-        if (binding.list != null && sources.any {
-                CHECKSUM_ERROR in it.error && it.history.any { release -> release.id == binding.releaseId }
+        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { registration ->
+            catalog.sources(registration).asSequence().map { it to registration.previews }
+        }.filter { (source, _) -> sameSource(sourceKey(source), binding.source) }.toList()
+        if (binding.list != null && sources.any { (source, previews) ->
+                source.history.normalReleases().firstOrNull { previews || !it.preview }?.id == binding.releaseId &&
+                    reportedChecksumFailure(source.error, binding.name)
             }) return false
-        val observed = sources.flatMap { source -> source.history.filter { it.id == binding.releaseId } }
+        val observed = sources.flatMap { (source, _) -> source.history.filter { it.id == binding.releaseId } }
         if (observed.isEmpty()) return binding.acceptance == null
         return observed.all { release ->
             release.acceptance == binding.acceptance &&

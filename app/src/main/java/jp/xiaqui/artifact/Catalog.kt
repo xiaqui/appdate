@@ -246,11 +246,14 @@ internal class Catalog(context: Context) {
                 rows.filter { it.approved }.joinToString("\n") { "${it.repository}: ${it.error}" }
             else -> ""
         }
+        val previous = if (resolved.notice.startsWith("全配布元の確認成功"))
+            listOfNotNull(current.visible.firstOrNull()) else current.history
+        val previousAssets = previous.flatMap { it.assets }.map { it.identity() }.toSet()
         return current.copy(
             revision = UUID.randomUUID().toString(), refreshBaseRevision = null, sources = rows,
             history = selected?.let { candidate -> listOf(candidate.release) +
-                candidate.source.history.filter { it.id != candidate.release.id } } ?: current.history,
-            inspected = selected?.source?.inspected ?: current.inspected,
+                candidate.source.history.filter { it.id != candidate.release.id } } ?: previous,
+            inspected = selected?.source?.inspected ?: current.inspected.filterKeys(previousAssets::contains),
             fetched = rows.maxOfOrNull { it.fetched } ?: current.fetched,
             checked = rows.maxOfOrNull { it.checked } ?: current.checked,
             error = error, sourceChoice = choice?.takeIf { retainChoice(it, rows, sourceCandidates(rows, current.previews)) },

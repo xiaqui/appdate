@@ -100,7 +100,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         for (release in previous) for (asset in release.assets) {
             if (asset.checksum == null) continue
             val next = observed[release.id]?.assets?.firstOrNull { it.id == asset.id }
-            if (release == failedRelease ||
+            if (release == failedRelease && reportedChecksumFailure(error, asset.name) ||
                 (next != null && asset.checksumDownloadDigest != null &&
                     next.checksumDownloadDigest != asset.checksumDownloadDigest)) {
                 integrity.reject(binding(source, asset))

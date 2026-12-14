@@ -145,7 +145,9 @@ class ReleaseProvidersTest {
         assertTrue(restored.sources.single().history.single().assets.single().identity().startsWith("forge-key:"))
     }
 
-    private class Reply(url: URL, private val status: Int, private val body: String) : HttpURLConnection(url) {
+    private class Reply(url: URL, private val status: Int, private val body: String,
+        private val headers: Map<String, String> = emptyMap()) : HttpURLConnection(url) {
+        override fun getHeaderField(name: String): String? = headers[name]
         override fun getResponseCode() = status
         override fun getInputStream() = body.byteInputStream()
         override fun disconnect() {}
@@ -232,11 +234,20 @@ class ReleaseProvidersTest {
         val emptyRows = List(49) { """{"id":${it + 10},"tag_name":"empty","assets":[]}""" }
         val first = (listOf(old) + emptyRows).joinToString(",", "[", "]")
         val latest = old.replace("2026-01-01", "2026-02-01").replace("v99", "v1").replace(""""id":2""", """"id":3""")
-        val provider = ForgejoProvider({ "token" }) {
-            Reply(it, 200, listOf(first, "[$latest]")[requests.size]).also(requests::add)
+        for ((page, headers) in listOf(
+            first to emptyMap(),
+            "[$old]" to mapOf("X-Total-Count" to "2"),
+            "[$old]" to mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\"")
+        )) {
+            requests.clear()
+            val provider = ForgejoProvider({ "token" }) {
+                if (requests.isEmpty()) Reply(it, 200, page, headers).also(requests::add)
+                else Reply(it, 200, "[$latest]").also(requests::add)
+            }
+            assertEquals(3L, provider.current(source("forge", 0), true).single().id)
+            assertEquals(2, requests.size)
+            assertTrue(requests.all { it.url.host == "forge.example" })
         }
-        assertEquals(3L, provider.current(source("forge", 0), true).single().id)
-        assertEquals(2, requests.size)
     }
 
     @Test fun forgejoDownloadAcceptsStandardReleasePathOnThePinnedRepository() {

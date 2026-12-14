@@ -265,7 +265,9 @@ open class MainActivity : Activity() {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val origin = if (link != null) "GitHub Release" else if (source?.scheme == "content") "端末ファイル" else "共有URL"
         var removed = 0
-        val dest = shelf.save(candidate, name, Installation.describe(this, candidate), origin,
+        val info = Installation.describe(this, candidate)
+        if (bindings.isNotEmpty() && info.signer.isNotBlank()) integrity.remember(bindings)
+        val dest = shelf.save(candidate, name, info, origin,
             link?.repository, link?.tag, asset, bindings = bindings, onCleanup = { removed = it })
         directory.deleteRecursively()
         return dest to if (removed == 0) metadata else "$metadata\n古いAPKを${removed}件整理しました。"

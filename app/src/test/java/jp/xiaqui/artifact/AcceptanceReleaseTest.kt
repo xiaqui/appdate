@@ -106,6 +106,13 @@ class AcceptanceReleaseTest {
         assertTrue(merged.single().acceptanceError.isNotEmpty())
     }
 
+    @Test fun checksumFailureIsScopedToTheAffectedAsset() {
+        val report = "$APK_INSPECTION_FAILED · x86.apk: ${CHECKSUM_ERROR}invalid"
+        assertTrue(reportedChecksumFailure(report, "x86.apk"))
+        assertFalse(reportedChecksumFailure(report, "arm.apk"))
+        assertFalse(reportedChecksumFailure("x86.apk: ${CHECKSUM_UNAVAILABLE}HTTP 503", "x86.apk"))
+    }
+
     @Test fun codecReusesExactlyMatchingSourceProjectionAndKeepsPreviousFallback() {
         val old = release(1).copy(sourceKey = "gh", current = false)
         val current = release(2).copy(sourceKey = "gh")
