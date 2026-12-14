@@ -167,11 +167,7 @@ internal class SavedShelf(private val context: Context,
             reserved?.takeUnless(File::exists)?.let { ledger.edit().remove(it.name).commit() }
             throw failure
         }
-        completeRetention(plan, ::removeRetainedApk) {
-            if (saved.exists()) {
-                if (saved.delete()) ledger.edit().remove(saved.name).commit()
-            }
-        }
+        completeRetention(plan, ::removeRetainedApk)
         if (plan.isNotEmpty()) onCleanup(plan.size)
         saved
     }

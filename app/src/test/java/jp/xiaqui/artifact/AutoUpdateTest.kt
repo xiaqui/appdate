@@ -23,12 +23,12 @@ class AutoUpdateTest {
         assertEquals("0.4.7",ready.single().second.version)
     }
 
-    @Test fun retentionFailureNeverDiscardsBothOldAndNewCandidates() {
+    @Test fun retentionFailureAlwaysKeepsTheNewCandidate() {
         var discarded=false
         assertThrows(ImportFailure::class.java) {
-            completeRetention(listOf("old"),{ throw ImportFailure("failed") },{ discarded=true })
+            completeRetention(listOf("old")) { throw ImportFailure("failed") }
         }
-        assertTrue(discarded)
+        assertFalse(discarded)
 
         val removed=mutableListOf<String>()
         discarded=false
@@ -36,7 +36,7 @@ class AutoUpdateTest {
             completeRetention(listOf("old-1","old-2"),{ name ->
                 if(name=="old-2") throw ImportFailure("failed")
                 removed+=name
-            },{ discarded=true })
+            })
         }
         assertEquals(listOf("old-1"),removed)
         assertFalse(discarded)

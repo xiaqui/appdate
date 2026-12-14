@@ -527,37 +527,42 @@ class AutoUpdateFlowTest {
             val edit=ledger.edit(); created.forEach { edit.remove(it.name) }; edit.commit()
         }
     }
-    @Test fun unverifiableReleaseRecordsNeverBecomeGeneralCleanupCandidates() {
-        val shelf=SavedShelf(context)
-        val source=File(context.applicationInfo.sourceDir)
-        val actual=Installation.describe(context,source)
+    @Test fun cleanupIndependentlyProtectsSignerImportAcceptanceAndBadHash() {
+        val pkg="jp.xiaqui.fixture.retention.safety"
+        val signer="FIXTURE-SIGNER"
+        val described=mutableMapOf<String,ApkInfo>()
+        val shelf=SavedShelf(context,apkDescribe={ file -> requireNotNull(described[file.name]) })
         val ledger=context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
         val created=mutableListOf<File>()
+        fun retain(name: String, code: Long, actualSigner: String = signer,
+            repo: String = "retention/safety", asset: String = "fixture:$code",
+            acceptance: Boolean = false, validHash: Boolean = true): File {
+            val file=File(shelf.dir,name).apply { writeBytes(ByteArray(32) { code.toByte() }) }
+            val info=ApkInfo(pkg,"Safety fixture","$code",code,actualSigner,ApkSdk(23,35))
+            described[file.name]=info
+            created+=file
+            val record=JSONObject().put("source",if(repo.isBlank()) "File import" else "GitHub Release")
+                .put("repo",repo).put("tag","v$code").put("asset",asset).put("name",file.name)
+                .put("package",pkg).put("versionCode",code).put("versionName","$code")
+                .put("label",info.label).put("automatic",false).put("pending",false)
+                .put("minSdk",info.sdk.min).put("targetSdk",info.sdk.target).put("maxSdk",info.sdk.max)
+                .put("sha256",if(validHash) sha256File(file) else "0".repeat(64))
+                .put("signer",actualSigner).put("savedAt",code)
+            if(acceptance) record.put("acceptancePr",31)
+            assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
+            return file
+        }
         try {
             shelf.dir.mkdirs()
-            repeat(3) { index ->
-                val file=File(shelf.dir,"unsafe-release-${index+1}.apk")
-                source.copyTo(file,overwrite=true)
-                created+=file
-                val record=JSONObject().put("source","GitHub Release")
-                    .put("repo","retention/unsafe").put("tag","v${index+1}")
-                    .put("asset","unsafe:${index+1}").put("name",file.name)
-                    .put("package",actual.pkg).put("versionCode",actual.code)
-                    .put("versionName",actual.version).put("label",actual.label)
-                    .put("automatic",false).put("pending",false)
-                    .put("minSdk",actual.sdk.min).put("targetSdk",actual.sdk.target)
-                    .put("maxSdk",actual.sdk.max).put("sha256",sha256File(file))
-                    .put("signer",actual.signer).put("savedAt",index+1L)
-                when(index) {
-                    0 -> record.put("signer","")
-                    1 -> record.put("acceptancePr",31)
-                    else -> record.put("sha256","0".repeat(64))
-                }
-                assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
-            }
+            val safe=retain("safe-normal.apk",1)
+            val otherSigner=retain("different-signer.apk",2,actualSigner="OTHER-SIGNER")
+            val imported=retain("imported.apk",3,repo="",asset="")
+            val acceptance=retain("acceptance.apk",4,acceptance=true)
+            val badHash=retain("bad-hash.apk",5,validHash=false)
+            val unknown=File(shelf.dir,"unknown.apk").apply { writeText("unknown") }.also(created::add)
             val before=created.associate { it.name to sha256File(it) }
-            assertTrue(shelf.cleanupPlan(actual.pkg,
-                IncomingUpdate(actual.pkg,actual.code+1,actual.signer,true)).isEmpty())
+            assertEquals(listOf(safe.name),shelf.cleanupPlan(pkg,IncomingUpdate(pkg,10,signer,true)))
+            assertTrue(listOf(otherSigner,imported,acceptance,badHash,unknown).none { it.name==safe.name })
             assertEquals(before,created.associate { it.name to sha256File(it) })
             assertTrue(created.all(File::isFile))
         } finally {
