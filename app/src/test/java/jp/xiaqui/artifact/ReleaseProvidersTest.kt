@@ -260,11 +260,13 @@ class ReleaseProvidersTest {
         val source = source("forge", 0)
         val old = StoreRelease(7, "old", "2026-01", false,
             listOf(ReleaseApk(8, "old.apk", 3, null, sourceKey = source.key, releaseId = 7)), sourceKey = source.key)
-        for (status in listOf(503, 200)) {
+        val missing = """{"id":7,"tag_name":"old"}"""
+        val empty = """{"id":7,"tag_name":"old","assets":[]}"""
+        for ((status, body) in listOf(503 to empty, 200 to missing, 200 to empty)) {
             val paths = mutableListOf<String>()
             val provider = ForgejoProvider({ "token" }) { url ->
                 paths += url.file
-                if (url.path.endsWith("/7")) Reply(url, status, """{"id":7,"tag_name":"old","assets":[]}""")
+                if (url.path.endsWith("/7")) Reply(url, status, body)
                 else Reply(url, 200, """[{"id":2,"tag_name":"v1","assets":[{"id":9,"name":"app.apk","size":3}]}]""",
                     mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\""))
             }
@@ -272,8 +274,9 @@ class ReleaseProvidersTest {
             assertEquals(2L, releases.normalReleases().single().id)
             val checked = releases.single { it.id == 7L }
             assertFalse(checked.current)
-            assertEquals(status == 200, checked.assetsComplete)
-            assertEquals(if (status == 200) emptyList<ReleaseApk>() else old.assets, checked.assets)
+            val confirmedEmpty = status == 200 && body == empty
+            assertEquals(confirmedEmpty, checked.assetsComplete)
+            assertEquals(if (confirmedEmpty) emptyList<ReleaseApk>() else old.assets, checked.assets)
             assertEquals(listOf("/sub/api/v1/repos/owner/repo0/releases?limit=50&page=1",
                 "/sub/api/v1/repos/owner/repo0/releases/7"), paths)
         }

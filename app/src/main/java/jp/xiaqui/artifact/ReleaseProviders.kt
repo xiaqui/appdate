@@ -171,7 +171,7 @@ internal class ForgejoProvider(
         }
         return selection.result(source.history) { id ->
             val row = JSONObject(json(source, "${api(source)}/releases/$id"))
-            if (row.optBoolean("draft") || row.getLong("id") != id) null
+            if (row.optBoolean("draft") || row.getLong("id") != id || row.optJSONArray("assets") == null) null
             else storeRelease(source, row, includeBody = false, keepEmpty = true)
         }
     }
