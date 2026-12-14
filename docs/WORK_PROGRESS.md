@@ -342,3 +342,10 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 compile-only stub環境でmain・単体・androidTestの全Kotlinソースをコンパイル成功。Archive / AutoUpdateのJUnit 35件、固定上限撤去のStore JUnit 1件、配送Python回帰36件、版情報・applicationId・minSdk照合、`git diff --check` に成功した。実instrumentationと正式Gradle unit/lint/buildは未実施。
 - 別担当 `/root/pr32_independent_review` が初回head `ce400f06153c988c630a76463d60282a21536af1` をレビューし、保護条件が同code曖昧性だけでも通る試験不足P2を1件指摘した。各条件を別codeで個別に踏む試験へ修正し、固定head `a58f1d4830eac19ab9517a88944cd8a4d862bb7a` を再レビュー。最終原文判定は「未解決P0/P1/P2なし。独立レビュー合格」。利用可能なGitHub操作にCopilotレビュー依頼専用経路がなかったため、別担当レビューを採用した。
 - 自己承認、倫の意図審査、`verify-preview`、重いCI、正式Gradle build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #32を倫へ返却し、本記録を含む最終headは完了通知に記載する。
+
+
+## 2026-12-14 0.9.19/code36 Release履歴取得簡素化 — 発注準備
+
+- 社長「たすk」。現行TASK.mdの0.9.19節のみ対象。基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`。
+- 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。論君は実装・軽量試験・独立レビュー・修正・完了記録と通知まで。自己承認・重CI・署名・配送・merge禁止。
+- 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
