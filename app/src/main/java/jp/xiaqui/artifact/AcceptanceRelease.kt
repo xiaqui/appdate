@@ -63,7 +63,7 @@ internal class CurrentReleases(private val includePreviews: Boolean, prior: List
         if (!acceptance && id !in tracked && !eligible) return true
         seen += id
         val release = load() ?: return true
-        if (acceptance || id in tracked) retained.putIfAbsent(id, release)
+        if ((acceptance || id in tracked) && id !in retained) retained[id] = release
         if (eligible && !release.legacyAcceptance) latest = release
         return latest == null
     }
