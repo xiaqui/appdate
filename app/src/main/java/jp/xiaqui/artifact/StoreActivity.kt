@@ -195,8 +195,8 @@ class StoreActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
-        executor.shutdownNow()
         manualOperations.cancelPending()
+        if (isChangingConfigurations) executor.shutdown() else executor.shutdownNow()
         super.onDestroy()
     }
 

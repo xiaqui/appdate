@@ -308,8 +308,20 @@ internal object AutoUpdates {
         val app = context.applicationContext
         if (trigger == AutoTrigger.STARTUP) schedule(app)
         val settings = AutoSettings(app)
-        if (!settings.startupEnabled || trigger == AutoTrigger.RETURN &&
-            (busy() || settings.prefs.getLong(LAST_CHECK_FINISHED, 0L) <= 0L)) return
+        if (!settings.startupEnabled) return
+        if (trigger == AutoTrigger.RETURN) {
+            if (busy()) return
+            val now = System.currentTimeMillis()
+            val last = settings.prefs.getLong(LAST_CHECK_FINISHED, 0L)
+            if (last > now) {
+                executor.submit {
+                    synchronized(updateCheckLock) {
+                        if (settings.startupEnabled) returnDue(settings)
+                    }
+                }
+            }
+            if (!returnCheckDue(now, last)) return
+        }
         executor.submit { runAutomatic(app, trigger) }
     }
     fun reconcileAsync(context: Context) { val app=context.applicationContext; executor.submit { runCatching { reconcile(app) } } }
@@ -348,9 +360,14 @@ internal object AutoUpdates {
         checkActive: () -> Unit): CheckResult {
         val settings = AutoSettings(context)
         val autoSave = settings.downloadEnabled
+        val allowAutoSave = {
+            checkActive()
+            if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
+        }
         val result = StoreService.CheckedDownload().use { checked ->
             service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }, progress = progress,
-                network = network ?: { networkState(context) }, checkActive = checkActive)
+                network = network ?: { networkState(context) },
+                checkActive = if (autoSave) allowAutoSave else checkActive)
             val current = service.catalog.get(initial.repo)
             if (current == null || !unchangedRegistration(initial, current))
                 return@use CheckResult(null, "登録が確認中に変更されました。", failed = true)
@@ -359,8 +376,7 @@ internal object AutoUpdates {
                 return@use CheckResult(current, "メタデータ確認済み")
             try {
                 val outcome = service.prepareUpdate(current, checked) {
-                    checkActive()
-                    if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
+                    allowAutoSave()
                     if (network == null) requireApkNetwork(context, "取得")
                     else if (!downloadAllowed(network(), wifiOnly = true, override = false))
                         throw UpdateDeferred("Wi-Fi接続時のみ自動取得します。")
@@ -508,7 +524,7 @@ internal object AutoUpdates {
     private fun performRun(context: Context, trigger: AutoTrigger, override: Boolean=false,
         approved: Map<String,ManualUpdate>?=null): Boolean {
         val settings=AutoSettings(context)
-        val manual=trigger==AutoTrigger.MANUAL
+        val manual = !tracksAutomaticCheck(trigger)
         val prefs=settings.prefs
         if (!running.compareAndSet(false,true)) {
             if (manual) prefs.edit().putString("manual-summary", "一括ダウンロード：別の更新処理中です。完了後に再試行してください。").commit()

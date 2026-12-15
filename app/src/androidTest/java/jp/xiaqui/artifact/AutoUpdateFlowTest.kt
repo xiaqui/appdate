@@ -95,11 +95,23 @@ class AutoUpdateFlowTest {
         var downloads=0
         var metadataRequests=0
         var version=1
+        var turnOffDuringTransfer = false
+        var readsAfterTurnOff = 0
         val asset=ReleaseApk(778,"test.apk",source.length(),null)
         val api=GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
             override fun getResponseCode()=200
             override fun getInputStream(): java.io.InputStream {
-                if(url.path.contains("/assets/")) { downloads++; return source.inputStream() }
+                if (url.path.contains("/assets/")) {
+                    downloads++
+                    if (!turnOffDuringTransfer) return source.inputStream()
+                    return object : java.io.FilterInputStream(source.inputStream()) {
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            if (settings.downloadEnabled) settings.downloadEnabled = false
+                            else readsAfterTurnOff++
+                            return super.read(b, off, len.coerceAtMost(32))
+                        }
+                    }
+                }
                 metadataRequests++
                 return """[{"id":$version,"tag_name":"fixture-$version","published_at":"2026-01-01T00:00:00Z","assets":[{"id":${776+version},"name":"test.apk","size":${source.length()}}]}]""".byteInputStream()
             }
@@ -124,17 +136,25 @@ class AutoUpdateFlowTest {
             assertNull(service.saved(cat.get(repo)!!, cat.get(repo)!!.visible.single().assets.single()))
             version = 2
             settings.downloadEnabled = true
+            turnOffDuringTransfer = true
+            val stopped = AutoUpdates.checkAndSave(context, service, cat.get(repo)!!, network = wifi) {}
+            assertFalse(settings.downloadEnabled)
+            assertEquals(0, readsAfterTurnOff)
+            assertTrue(stopped.outcome.contains("自動取得を停止"))
+            assertNull(SavedShelf(context).verified(repo, asset))
+            turnOffDuringTransfer = false
+            settings.downloadEnabled = true
             val result = AutoUpdates.checkAndSave(context, service, cat.get(repo)!!, network = wifi) {}
             assertEquals("fixture-2", cat.get(repo)!!.visible.single().tag)
             assertEquals("取得成功", result.outcome)
-            assertEquals(2, downloads)
+            assertEquals(3, downloads)
             service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
-            assertEquals(4, metadataRequests)
-            assertEquals(2, downloads)
+            assertEquals(5, metadataRequests)
+            assertEquals(3, downloads)
             saved=SavedShelf(context).verified(repo,asset)
             assertNotNull(saved)
             assertEquals("保存済み",service.prepareUpdate(cat.get(repo)!!){fail("must use saved APK offline")})
-            assertEquals(2,downloads)
+            assertEquals(3,downloads)
             assertEquals(info,cat.get(repo)!!.inspected[asset.identity()])
             assertTrue(SavedShelf(context).describe(saved!!).contains("インストール待ち"))
             SavedShelf(context).pin(saved!!)
