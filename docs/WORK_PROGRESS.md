@@ -391,3 +391,9 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - 製品コード（app/src/mainとapp/build.gradle.kts）の純増は0.9.18 merge `7474988` 比384行、差戻し前 `57c10ef` 比14行。永続保存量は通常候補と検証対象数に依存する。実APIでの通信量・時間と実機は未測定。
 - 別担当の独立再レビューは製品head `6cb190ad085312b56982d3e6bbdcf0f5c9d36417`、同一tree `34eaa388438ab23a40b6c89eba8562f13282922b` のローカル `f3392a3c661733fcd0727226d02aa2381f42605a` を対象。指摘の「503で前回の添付を失う」「過去proofを毎回照会」「200の空配列と欠落の混同」を修正。最終原文判定は「未解決のP0・P1・P2はありません」。利用可能なGitHubコネクタにCopilot専用依頼経路がなく、別担当レビューを利用した。
 - 最終製品treeでAndroid 35 compile-onlyのmain・単体・androidTest全Kotlin、JUnit 137件、配送Python 36件、差分チェックに合格。正式Gradle/lint・端末instrumentationは今回の軽量検証に含めていない。
+
+### 0.9.20 発注準備（2026-12-15）
+
+- 親相談: appdate.rin。社長「たすk」、Issue #34の③④⑤のみ。PR #33は検収承認・merge済み。TASK main `886c876987e26808c000b5827951e4e1edeaadd6`（blob `8677feb0df883d1ae94c7f5a01ef8b6e54f94efc`）に従う。
+- branch `work/unify-check-cleanup`。新規Draft PRの実装対象。製品実装・試験・レビューは未着手。①改名UIと②アプリ別一時停止は対象外。
+- 論君は段階保存・軽量試験・独立レビュー・修正・完了通知まで。自己承認・重いCI・正式署名/配送・mergeは禁止。認証失敗時は共通作法に従いGitHub API代替経路を使用し、必要ならbundle保全。
