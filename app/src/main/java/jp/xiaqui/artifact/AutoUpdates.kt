@@ -231,6 +231,7 @@ internal object AutoUpdates {
     private fun stamp(file: java.io.File) = "${file.name}:${file.length()}:${file.lastModified()}"
     private val executor=Executors.newSingleThreadExecutor()
     fun busy(): Boolean = manualRefreshBusy(manualRefreshAccepted,running)
+    fun manualRefreshPending(): Boolean = manualRefreshAccepted.get()
 
     private fun plan(settings: AutoSettings, now: Long): PeriodicPlan {
         val prefs=settings.prefs
@@ -399,9 +400,17 @@ internal object AutoUpdates {
             .commit()
     }
 
+    fun reserveManualRefresh(context: Context): ManualCoverage? {
+        val settings = AutoSettings(context.applicationContext)
+        if (!acceptManualRefresh(manualRefreshAccepted)) return null
+        return ManualCoverage {
+            manualRefreshAccepted.set(false)
+            settings.prefs.edit().putLong("finished", System.currentTimeMillis()).commit()
+        }
+    }
+
     fun manualRefresh(context: Context): Boolean {
-        if (!acceptManualRefresh(manualRefreshAccepted)) return false
-        val coverage=manualOperation()
+        val coverage = reserveManualRefresh(context) ?: return false
         val app=context.applicationContext
         return try {
             executor.submit {
@@ -453,15 +462,11 @@ internal object AutoUpdates {
                     report?.fail(e)
                 } finally {
                     if (acquired) running.set(false)
-                    manualRefreshAccepted.set(false)
-                    AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
                     coverage.finish()
                 }
             }
             true
         } catch (_: RuntimeException) {
-            manualRefreshAccepted.set(false)
-            AutoSettings(app).prefs.edit().putLong("finished",System.currentTimeMillis()).commit()
             coverage.finish()
             false
         }
