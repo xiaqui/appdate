@@ -260,7 +260,7 @@ class StoreActivity : Activity() {
     }
 
     private fun <T> manualWork(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
-        coverage: ManualCoverage = AutoUpdates.manualOperation(), done: (T) -> Unit = { render() }) {
+        coverage: AutoUpdates.ManualCoverage = AutoUpdates.manualOperation(), done: (T) -> Unit = { render() }) {
         if (busy) {
             coverage.finish()
             return
