@@ -271,12 +271,22 @@ class RepoMigrationTest {
     @Test fun emptyCatalogWithSavedOriginCannotSkipLegacyProof() {
         reset(); val c=Catalog(context); val r=c.register(null,old,true)
         val ledger=context.getSharedPreferences("saved-release-v1",Context.MODE_PRIVATE)
-        ledger.edit().putString("proof-fixture.apk","""{"repo":"$old"}""").commit()
+        val shelf=SavedShelf(context); shelf.dir.mkdirs()
+        val file=File.createTempFile("proof-fixture-", ".apk", shelf.dir)
+        ledger.edit().putString(file.name,"""{"repo":"$old"}""").commit()
         try {
             val m=RepoMigration(context,c,StoredAuth(context), resolve = { _, _, _ -> RepoIdentity(42,new) })
+            assertTrue(shelf.hasOrigin(old))
             try { m.rename(r,new,true); fail() } catch (_: ImportFailure) {}
             assertEquals(r,c.get(old)); assertNull(c.get(new))
-        } finally { ledger.edit().remove("proof-fixture.apk").commit(); reset() }
+
+            // An obsolete ledger entry without a file no longer blocks a verified rename.
+            assertTrue(file.delete())
+            assertTrue(ledger.contains(file.name))
+            assertFalse(shelf.hasOrigin(old))
+            assertEquals(new,m.rename(r,new,true).repo)
+            assertNull(c.get(old)); assertNotNull(c.get(new))
+        } finally { file.delete(); ledger.edit().remove(file.name).commit(); reset() }
     }
     @Test fun authConflictPreservesBothAndOfflineDoesNotMutate() {
         reset(); val c=Catalog(context); val r=populated(c); val v=StoredAuth(context)

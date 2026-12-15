@@ -129,13 +129,28 @@ class AutoUpdateTest {
         }
     }
 
-    @Test fun startupCheckRunsOnlyAtTheFirstScreenDisplayInAProcess() {
-        val gate=FirstScreenGate()
-        assertTrue(gate.firstDisplay())
-        // Return, internal navigation, redraw, and configuration recreation share this process gate.
-        repeat(4) { assertFalse(gate.firstDisplay()) }
-        // A process recreated by Android has a new gate and therefore one new startup check.
-        assertTrue(FirstScreenGate().firstDisplay())
+    @Test fun foregroundDistinguishesStartupReturnNavigationAndRotation() {
+        val gate = FirstScreenGate()
+        assertEquals(AutoTrigger.STARTUP, gate.started())
+        assertNull(gate.started())
+        gate.stopped(false)
+        gate.stopped(true)
+        assertNull(gate.started())
+        gate.stopped(false)
+        assertEquals(AutoTrigger.RETURN, gate.started())
+        assertEquals(AutoTrigger.STARTUP, FirstScreenGate().started())
+    }
+
+    @Test fun returnRequiresAnActualFinishAtLeastOneHourAgo() {
+        val hour = 3_600_000L
+        val last = 14 * hour
+        assertFalse(returnCheckDue(last, 0))
+        assertFalse(returnCheckDue(last - 1, last))
+        assertFalse(returnCheckDue(last + hour - 1, last))
+        assertTrue(returnCheckDue(last + hour, last))
+        assertTrue(returnCheckDue(last + hour + 1, last))
+        assertFalse(returnCheckDue(last + hour, last + 40 * 60_000L))
+        assertTrue(tracksAutomaticCheck(AutoTrigger.RETURN))
     }
 
     @Test fun periodicDeadlineUsesTheLastActualFinishAndExactBoundary() {

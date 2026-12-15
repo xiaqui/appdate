@@ -116,20 +116,32 @@ class PostPhaseTest {
         } finally { vault.forget("fixture/restart") }
     }
 
-    @Test fun legacyAndMissingRecordsSurviveShelfOpen() {
+    @Test fun shelfKeepsLegacyFilesAndPrunesMissingRecords() {
         val shelf = SavedShelf(context)
         shelf.dir.mkdirs()
-        val old = File.createTempFile("pre-ledger-", ".apk",shelf.dir)
+        val old = File.createTempFile("pre-ledger-", ".apk", shelf.dir)
         val missing = "no-longer-present-test.apk"
-        val prefs = context.getSharedPreferences("saved-release-v1",android.content.Context.MODE_PRIVATE)
-        prefs.edit().putString(missing,"""{"repo":"fixture/demo","tag":"v1","name":"old.apk","savedAt":1}""").commit()
+        val removed = "previously-removed-test.apk"
+        val repo = "fixture/demo"
+        val prefs = context.getSharedPreferences("saved-release-v1", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(missing, """{"repo":"$repo","tag":"v1","pending":true}""")
+            .putString(removed, """{"repo":"$repo","tag":"v2","removedAt":2}""").commit()
         try {
-            val list = SavedShelf(context).entries()
+            assertFalse(shelf.hasOrigin(repo))
+            val list = shelf.entries()
             assertTrue(old in list)
-            assertTrue(list.any { it.name == missing })
+            assertTrue(list.none { it.name == missing || it.name == removed })
             assertTrue(shelf.describe(old).contains("旧保存分"))
-            assertTrue(shelf.describe(File(shelf.dir,missing)).contains("実体が見つかりません"))
-        } finally { old.delete(); prefs.edit().remove(missing).commit() }
+            assertFalse(prefs.contains(missing))
+            assertFalse(prefs.contains(removed))
+            prefs.edit().putString(old.name, """{"repo":"$repo","tag":"v3"}""").commit()
+            assertTrue(shelf.hasOrigin(repo))
+            assertTrue(old in shelf.entries())
+            assertTrue(prefs.contains(old.name))
+        } finally {
+            old.delete()
+            prefs.edit().remove(old.name).remove(missing).remove(removed).commit()
+        }
     }
 
     @Test fun storeScreensStayCapturableWhileSensitiveDialogsAreSecure() {

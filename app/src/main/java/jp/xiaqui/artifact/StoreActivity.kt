@@ -173,8 +173,13 @@ class StoreActivity : Activity() {
     override fun onStart() {
         super.onStart()
         AutoUpdates.reconcileAsync(this)
-        if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
+        firstScreen.started()?.let { AutoUpdates.foreground(this, it) }
     }
+    override fun onStop() {
+        firstScreen.stopped(isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         catalogPrefs.registerOnSharedPreferenceChangeListener(catalogListener)
@@ -190,8 +195,8 @@ class StoreActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
-        executor.shutdownNow()
         manualOperations.cancelPending()
+        if (isChangingConfigurations) executor.shutdown() else executor.shutdownNow()
         super.onDestroy()
     }
 
@@ -211,8 +216,13 @@ class StoreActivity : Activity() {
             setPadding(0, pad / 3, 0, pad / 3)
         })
     }
-    private fun button(title: String, doIt: () -> Unit) {
-        panel.addView(Button(this).apply { text = title; isAllCaps = false; setOnClickListener { doIt() } })
+    private fun button(title: String, enabled: Boolean = true, doIt: () -> Unit) {
+        panel.addView(Button(this).apply {
+            text = title
+            isAllCaps = false
+            isEnabled = enabled
+            setOnClickListener { doIt() }
+        })
     }
     private fun notice(value: String) = AlertDialog.Builder(this).setMessage(value).setPositiveButton("閉じる", null).show()
     private fun <T> work(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
@@ -250,9 +260,11 @@ class StoreActivity : Activity() {
     }
 
     private fun <T> manualWork(title: String, run: () -> T, failed: ((Throwable) -> Unit)? = null,
-        done: (T) -> Unit = { render() }) {
-        if (busy) return
-        val coverage=AutoUpdates.manualOperation()
+        coverage: AutoUpdates.ManualCoverage = AutoUpdates.manualOperation(), done: (T) -> Unit = { render() }) {
+        if (busy) {
+            coverage.finish()
+            return
+        }
         val manual=manualOperations.accept(coverage::finish)
         try {
             work(title, {
@@ -275,7 +287,7 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun refreshFromUi(r: Registration) = service.refreshOnNetwork(r, progress = ::publishStage)
+    private fun refreshFromUi(rows: List<Registration>) = AutoUpdates.manualCheck(this, service, rows, ::publishStage)
 
     private fun latestSummary(r: Registration): String {
         val latest = r.visible.firstOrNull()
@@ -404,7 +416,7 @@ class StoreActivity : Activity() {
                 automatic.vpnWifiAllowed = it
             }
             label("NoRoot Firewall等を使用し、モバイル通信を使わない環境向けです。VPNの実際の経路がWi-Fiであることは保証できません。モバイル通信を使用しないことを確認して有効にしてください。")
-            label("自動整理は、自動取得分のうち導入完了済みの古い世代だけ。手動保存・インストール待ち・唯一の互換復旧APK・履歴は削除しません。安全な整理対象がなければ保留します。")
+            label("同じアプリの上位版を保存できたとき、照合済みの古い通常版APKと対応する保存記録を整理します。取り込み、検収、使用中のAPKは保持します。")
             label(if (AutoUpdates.notificationsEnabled(this)) "更新通知は有効です。" else "更新通知は無効です。保存APKは一覧から開けます。")
             button("通知を許可 / 通知設定") {
                 if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -506,7 +518,7 @@ class StoreActivity : Activity() {
                     if (update) apkAction(r, latest, asset, true)
                 }
             }
-            button("更新を確認 / 再試行") { refresh(listOf(r)) }
+            button("更新を確認 / 再試行", enabled = !AutoUpdates.manualRefreshPending()) { refresh(listOf(r)) }
             button("個別PATの設定・再認証") { auth(r) }
             button("登録を編集") { edit(r) }
             label("Release履歴（この画面だけの一時取得）", true)
@@ -664,7 +676,7 @@ class StoreActivity : Activity() {
                         work("登録を保存・初回確認中…", {
                             synchronized(updateCheckLock) {
                                 val added = RepoMigration(this, catalog, vault).register(name, previews)
-                                AutoUpdates.manualCheck(this) { refreshFromUi(added) }
+                                refreshFromUi(listOf(added))
                                 catalog.convergeSources()
                                 added
                             }
@@ -786,12 +798,7 @@ class StoreActivity : Activity() {
                     synchronized(updateCheckLock) {
                         val approval = service.approveForgejo(selectedCandidates)
                         val approved=approval.approved.distinctBy { it.repo }
-                        if (approved.isNotEmpty()) AutoUpdates.manualCheck(this) {
-                            approved.forEach {
-                                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                                catalog.get(it.repo)?.let(::refreshFromUi)
-                            }
-                        }
+                        refreshFromUi(approved.mapNotNull { catalog.get(it.repo) })
                         catalog.convergeSources()
                         approval
                     }
@@ -813,7 +820,7 @@ class StoreActivity : Activity() {
                 val completion = completeRepoImport(report, returnHome) { repo ->
                     val registration = catalog.get(repo)
                     if (registration == null) false else {
-                        AutoUpdates.manualCheck(this) { refreshFromUi(registration) }
+                        refreshFromUi(listOf(registration))
                         val result = catalog.get(repo)
                         result != null && result.checked > 0L && result.error.isEmpty()
                     }
@@ -832,15 +839,11 @@ class StoreActivity : Activity() {
     }
 
     private fun refresh(rows: List<Registration>) {
+        val coverage = AutoUpdates.reserveManualRefresh(this) ?: return
         manualWork("更新を確認中…", {
-            AutoUpdates.manualCheck(this) {
-                for (r in rows) {
-                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                    if (catalog.get(r.repo)?.revision == r.revision) refreshFromUi(r)
-                }
-                catalog.convergeSources()
-            }
-        }) {
+            refreshFromUi(rows)
+            synchronized(updateCheckLock) { catalog.convergeSources() }
+        }, coverage = coverage) {
             val active = selected?.let(catalog::get)
             if (active != null && rows.any { it.repo == active.repo } && active.error.isEmpty()) {
                 historyRepo = null; browsedHistory = null; browsedInspected.clear()
