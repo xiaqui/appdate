@@ -76,7 +76,7 @@ internal data class AutoPreferences(val startup: Boolean, val periodic: Boolean,
 internal fun migrateAutoPreferences(paused: Boolean, download: Boolean) =
     if (paused) AutoPreferences(false, false, false) else AutoPreferences(true, false, download)
 
-internal enum class AutoTrigger { STARTUP, PERIODIC, MANUAL }
+internal enum class AutoTrigger { STARTUP, RETURN, PERIODIC, MANUAL }
 
 internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val tag: String,
     val candidate: ApkInfo, val installed: ApkInfo) {
@@ -297,10 +297,20 @@ internal object AutoUpdates {
             .putLong(PERIODIC_RETRY_AFTER,System.currentTimeMillis()+BUSY_RETRY).commit()
     }
 
-    fun startup(context: Context) {
-        val app=context.applicationContext
-        schedule(app)
-        if (AutoSettings(app).startupEnabled) executor.submit { runAutomatic(app,AutoTrigger.STARTUP) }
+    private fun returnDue(settings: AutoSettings): Boolean {
+        val last = settings.prefs.getLong(LAST_CHECK_FINISHED, 0L)
+        val now = System.currentTimeMillis()
+        if (last > now) plan(settings, now)
+        return returnCheckDue(now, last)
+    }
+
+    fun foreground(context: Context, trigger: AutoTrigger) {
+        val app = context.applicationContext
+        if (trigger == AutoTrigger.STARTUP) schedule(app)
+        val settings = AutoSettings(app)
+        if (!settings.startupEnabled || trigger == AutoTrigger.RETURN &&
+            (busy() || settings.prefs.getLong(LAST_CHECK_FINISHED, 0L) <= 0L)) return
+        executor.submit { runAutomatic(app, trigger) }
     }
     fun reconcileAsync(context: Context) { val app=context.applicationContext; executor.submit { runCatching { reconcile(app) } } }
     fun submitReconcile(context: Context, done: () -> Unit): Future<*> =
@@ -330,6 +340,49 @@ internal object AutoUpdates {
     fun manualCandidates(context: Context): List<ManualUpdate> =
         StoreService(context, Catalog(context)).manualCandidates()
 
+    internal data class CheckResult(val registration: Registration?, val outcome: String,
+        val failed: Boolean = false, val held: Boolean = false)
+
+    internal fun checkAndSave(context: Context, service: StoreService, initial: Registration,
+        progress: (String) -> Unit = {}, network: (() -> NetworkState)? = null,
+        checkActive: () -> Unit): CheckResult {
+        val settings = AutoSettings(context)
+        val autoSave = settings.downloadEnabled
+        val result = StoreService.CheckedDownload().use { checked ->
+            service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }, progress = progress,
+                network = network ?: { networkState(context) }, checkActive = checkActive)
+            val current = service.catalog.get(initial.repo)
+            if (current == null || !unchangedRegistration(initial, current))
+                return@use CheckResult(null, "登録が確認中に変更されました。", failed = true)
+            if (current.error.isNotEmpty()) return@use CheckResult(current, current.error, failed = true)
+            if (!autoSave || !settings.downloadEnabled)
+                return@use CheckResult(current, "メタデータ確認済み")
+            try {
+                val outcome = service.prepareUpdate(current, checked) {
+                    checkActive()
+                    if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
+                    if (network == null) requireApkNetwork(context, "取得")
+                    else if (!downloadAllowed(network(), wifiOnly = true, override = false))
+                        throw UpdateDeferred("Wi-Fi接続時のみ自動取得します。")
+                }
+                val final = service.catalog.get(initial.repo)
+                if (!unchangedRegistration(current, final)) CheckResult(null, "登録が確認中に変更されました。", failed = true)
+                else CheckResult(final, outcome, held = outcome.startsWith("保留"))
+            } catch (e: Exception) {
+                if (e is InterruptedException) throw e
+                CheckResult(current, storeError(e), failed = e !is UpdateDeferred, held = e is UpdateDeferred)
+            }
+        }
+        rememberOutcome(settings.prefs, initial.repo, result.registration, result.outcome)
+        return result
+    }
+
+    private fun rememberOutcome(prefs: SharedPreferences, repo: String, registration: Registration?, outcome: String) {
+        prefs.edit().putString("repo:$repo", outcome)
+            .putString("repo-asset:$repo", registration?.visible?.firstOrNull()?.assets?.singleOrNull()?.let { key(repo, it) })
+            .commit()
+    }
+
     fun manualRefresh(context: Context): Boolean {
         if (!acceptManualRefresh(manualRefreshAccepted)) return false
         val coverage=manualOperation()
@@ -342,12 +395,11 @@ internal object AutoUpdates {
                     if (!running.compareAndSet(false,true)) return@submit
                     acquired = true
                     synchronized(updateCheckLock) {
+                        var started = false
                         try {
                             val catalog=Catalog(app)
                             val service=StoreService(app,catalog)
                             val repos=refreshOrder(catalog)
-                            AutoSettings(app).prefs.edit()
-                                .putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
                             report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
                             for (repo in repos) {
                                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -356,10 +408,13 @@ internal object AutoUpdates {
                                     report?.record(null)
                                     continue
                                 }
-                                service.refreshOnNetwork(initial) {
-                                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                                if (!started) {
+                                    AutoSettings(app).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
+                                    started = true
                                 }
-                                val current=catalog.get(repo)
+                                val current = checkAndSave(app, service, initial) {
+                                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                                }.registration
                                 val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
                                     rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
                                         Installation.installed(app,pkg)
@@ -372,7 +427,10 @@ internal object AutoUpdates {
                         } finally {
                             // A started manual check advances the baseline on success, partial
                             // failure, or interruption. A request rejected before this block does not.
-                            recordCheckFinished(app)
+                            if (started) {
+                                recordCheckFinished(app)
+                                reconcileAsync(app)
+                            }
                         }
                     }
                 } catch(e: Exception) {
@@ -411,7 +469,7 @@ internal object AutoUpdates {
     }
     fun manualOperation() = ManualCoverage { }
     private fun enabled(settings: AutoSettings, trigger: AutoTrigger) = when (trigger) {
-        AutoTrigger.STARTUP -> settings.startupEnabled
+        AutoTrigger.STARTUP, AutoTrigger.RETURN -> settings.startupEnabled
         AutoTrigger.PERIODIC -> settings.periodicEnabled
         AutoTrigger.MANUAL -> true
     }
@@ -419,10 +477,28 @@ internal object AutoUpdates {
         performRun(context,trigger)
     }
 
-    /** Runs one user-requested metadata check and records its finish before releasing the check lock. */
-    fun <T> manualCheck(context: Context, check: () -> T): T = synchronized(updateCheckLock) {
-        AutoSettings(context).prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
-        try { check() } finally { recordCheckFinished(context.applicationContext) }
+    /** Checks only the requested registrations and records a finish only if a check started. */
+    fun manualCheck(context: Context, service: StoreService, rows: List<Registration>,
+        progress: (String) -> Unit = {}) = synchronized(updateCheckLock) {
+        var started = false
+        try {
+            for (row in rows) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val current = service.catalog.get(row.repo)?.takeIf { it.revision == row.revision } ?: continue
+                if (!started) {
+                    AutoSettings(context).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
+                    started = true
+                }
+                checkAndSave(context, service, current, progress) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                }
+            }
+        } finally {
+            if (started) {
+                recordCheckFinished(context.applicationContext)
+                reconcileAsync(context)
+            }
+        }
     }
 
     fun run(context: Context, trigger: AutoTrigger, override: Boolean=false, approved: Map<String,ManualUpdate>?=null) {
@@ -452,19 +528,25 @@ internal object AutoUpdates {
             if (!enabled(settings,trigger)) return false
             // A persisted finish may have moved the deadline after this Job was queued.
             if (trigger==AutoTrigger.PERIODIC && !periodicDue(context)) return false
+            if (trigger == AutoTrigger.RETURN && !returnDue(settings)) return false
+            val catalog = Catalog(context)
+            val service = StoreService(context,catalog)
+            val repos = if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
+                else refreshOrder(catalog)
+            if (!manual && repos.isEmpty()) return false
+            var started = false
             try {
-            if (tracksAutomaticCheck(trigger))
-                prefs.edit().putString(RUNNING_CHECK_PROCESS,batchProcessId).commit()
             prefs.edit().putLong("attempt",System.currentTimeMillis())
                 .putString("summary","前回処理は未完了・再試行可能").commit()
-            val catalog=Catalog(context); val service=StoreService(context,catalog)
-            val repos=if (manual) approvedManualCandidates(service.manualCandidates(),approved.orEmpty()).map { it.repo }
-                else refreshOrder(catalog)
             total = repos.size
             manualProgress("取得中")
             if (!manual) batchRun=BatchResults(context).begin(
-                if (trigger==AutoTrigger.STARTUP) CheckMethod.STARTUP else CheckMethod.PERIODIC, repos.size, repos)
-            for (repo in repos) StoreService.CheckedDownload().use { checked ->
+                when (trigger) {
+                    AutoTrigger.STARTUP -> CheckMethod.STARTUP
+                    AutoTrigger.RETURN -> CheckMethod.RETURN
+                    else -> CheckMethod.PERIODIC
+                }, repos.size, repos)
+            for (repo in repos) {
                 if(Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                 val initial=catalog.get(repo)
                 if (initial == null) {
@@ -472,59 +554,42 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    return@use
+                    continue
                 }
-                val successBefore=success; val failuresBefore=failures; val heldBefore=held
-                val autoSave = settings.downloadEnabled
-                if(!manual) {
-                    service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }) {
+                val result = if (!manual) {
+                    if (!started) {
+                        prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
+                        started = true
+                    }
+                    checkAndSave(context, service, initial) {
                         if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
                     }
-                }
-                val r=catalog.get(repo)
-                if (r == null || !unchangedRegistration(initial, r)) {
-                    failures++; inspected++
-                    if (!manual) batchRun?.record(null)
-                    prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
-                        .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
-                    return@use
-                }
-                var outcome="メタデータ確認済み"
-                if(r.error.isNotEmpty()) { failures++; outcome=r.error }
-                else if (manual || autoSave && settings.downloadEnabled) {
-                    try {
-                        outcome=service.prepareUpdate(r, checked, approval = if (manual) approved?.get(repo) else null) {
-                            if (Thread.currentThread().isInterrupted || !enabled(settings,trigger)) throw InterruptedException()
-                            if (!manual && !settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
-                            requireApkNetwork(context, "取得", override)
-                        }
-                        when {
-                            outcome.startsWith("取得成功") || outcome=="保存済み" -> success++
-                            outcome.startsWith("保留") -> held++
-                        }
-                    } catch(e: Exception) {
-                        if(e is InterruptedException) throw e
-                        if(e is UpdateDeferred) held++ else failures++
-                        outcome=storeError(e)
+                } else try {
+                    val outcome = service.prepareUpdate(initial, approval = approved?.get(repo)) {
+                        requireApkNetwork(context, "取得", override)
                     }
+                    val final = catalog.get(repo)
+                    if (!unchangedRegistration(initial, final)) CheckResult(null, "登録が確認中に変更されました。", failed = true)
+                    else CheckResult(final, outcome, held = outcome.startsWith("保留"))
+                } catch (e: Exception) {
+                    if (e is InterruptedException) throw e
+                    CheckResult(initial, storeError(e), failed = e !is UpdateDeferred, held = e is UpdateDeferred)
                 }
-                val final=catalog.get(repo)
-                if (!unchangedRegistration(r, final)) {
-                    success=successBefore; held=heldBefore; failures=failuresBefore+1
-                    outcome="登録が確認中に変更されました。"
-                    if (!manual) batchRun?.record(null)
-                } else if (!manual) {
-                    val row = final?.let {
+                var outcome = result.outcome
+                if (result.failed) failures++
+                else if (result.held) held++
+                else if (outcome.startsWith("取得成功") || outcome == "保存済み") success++
+                if (!manual) {
+                    val row = result.registration?.let {
                         rowFor(it, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg -> Installation.installed(context,pkg) }
                     }
                     batchRun?.record(row)
-                    if (failures == failuresBefore && held == heldBefore && checkIsHeld(row?.outcome)) {
+                    if (!result.failed && !result.held && checkIsHeld(row?.outcome)) {
                         held++
                         outcome = requireNotNull(row).status
                     }
                 }
-                prefs.edit().putString("repo:$repo",outcome)
-                    .putString("repo-asset:$repo", final?.visible?.firstOrNull()?.assets?.singleOrNull()?.let { key(repo,it) }).commit()
+                if (manual || outcome != result.outcome) rememberOutcome(prefs, repo, result.registration, outcome)
                 inspected++
                 manualProgress("取得中")
                 prefs.edit().putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · $outcome").commit()
@@ -547,7 +612,7 @@ internal object AutoUpdates {
             completed = failures==0 && held==0
             } finally {
                 // MANUAL here is an APK download-only path. Metadata checks use manualCheck().
-                if (tracksAutomaticCheck(trigger)) recordCheckFinished(context)
+                if (started) recordCheckFinished(context)
             }
             }
         } catch(e: Exception) {

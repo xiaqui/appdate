@@ -287,8 +287,13 @@ open class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
+        firstScreen.started()?.let { AutoUpdates.foreground(this, it) }
     }
+    override fun onStop() {
+        firstScreen.stopped(isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true

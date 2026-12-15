@@ -173,8 +173,13 @@ class StoreActivity : Activity() {
     override fun onStart() {
         super.onStart()
         AutoUpdates.reconcileAsync(this)
-        if (firstScreen.firstDisplay()) AutoUpdates.startup(this)
+        firstScreen.started()?.let { AutoUpdates.foreground(this, it) }
     }
+    override fun onStop() {
+        firstScreen.stopped(isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         catalogPrefs.registerOnSharedPreferenceChangeListener(catalogListener)
@@ -275,7 +280,7 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun refreshFromUi(r: Registration) = service.refreshOnNetwork(r, progress = ::publishStage)
+    private fun refreshFromUi(rows: List<Registration>) = AutoUpdates.manualCheck(this, service, rows, ::publishStage)
 
     private fun latestSummary(r: Registration): String {
         val latest = r.visible.firstOrNull()
@@ -664,7 +669,7 @@ class StoreActivity : Activity() {
                         work("登録を保存・初回確認中…", {
                             synchronized(updateCheckLock) {
                                 val added = RepoMigration(this, catalog, vault).register(name, previews)
-                                AutoUpdates.manualCheck(this) { refreshFromUi(added) }
+                                refreshFromUi(listOf(added))
                                 catalog.convergeSources()
                                 added
                             }
@@ -786,12 +791,7 @@ class StoreActivity : Activity() {
                     synchronized(updateCheckLock) {
                         val approval = service.approveForgejo(selectedCandidates)
                         val approved=approval.approved.distinctBy { it.repo }
-                        if (approved.isNotEmpty()) AutoUpdates.manualCheck(this) {
-                            approved.forEach {
-                                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                                catalog.get(it.repo)?.let(::refreshFromUi)
-                            }
-                        }
+                        refreshFromUi(approved.mapNotNull { catalog.get(it.repo) })
                         catalog.convergeSources()
                         approval
                     }
@@ -813,7 +813,7 @@ class StoreActivity : Activity() {
                 val completion = completeRepoImport(report, returnHome) { repo ->
                     val registration = catalog.get(repo)
                     if (registration == null) false else {
-                        AutoUpdates.manualCheck(this) { refreshFromUi(registration) }
+                        refreshFromUi(listOf(registration))
                         val result = catalog.get(repo)
                         result != null && result.checked > 0L && result.error.isEmpty()
                     }
@@ -833,13 +833,8 @@ class StoreActivity : Activity() {
 
     private fun refresh(rows: List<Registration>) {
         manualWork("更新を確認中…", {
-            AutoUpdates.manualCheck(this) {
-                for (r in rows) {
-                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                    if (catalog.get(r.repo)?.revision == r.revision) refreshFromUi(r)
-                }
-                catalog.convergeSources()
-            }
+            refreshFromUi(rows)
+            synchronized(updateCheckLock) { catalog.convergeSources() }
         }) {
             val active = selected?.let(catalog::get)
             if (active != null && rows.any { it.repo == active.repo } && active.error.isEmpty()) {

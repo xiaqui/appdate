@@ -9,16 +9,29 @@ internal val batchProcessId: String = UUID.randomUUID().toString()
 internal fun recoveredCheckFinish(runningProcess: String?, currentProcess: String, now: Long): Long? =
     now.takeIf { !runningProcess.isNullOrBlank() && runningProcess != currentProcess }
 
-/** Process-local gate. A process created by a receiver/job remains unused until a screen appears. */
+/** Process-local foreground state shared by Store, Installer and SavedActivity. */
 internal class FirstScreenGate {
     private var shown = false
+    private var active = 0
+    private var background = true
 
-    @Synchronized fun firstDisplay(): Boolean {
-        if (shown) return false
+    @Synchronized fun started(): AutoTrigger? {
+        active++
+        if (!background) return null
+        background = false
+        val trigger = if (shown) AutoTrigger.RETURN else AutoTrigger.STARTUP
         shown = true
-        return true
+        return trigger
+    }
+
+    @Synchronized fun stopped(changingConfiguration: Boolean) {
+        active = (active - 1).coerceAtLeast(0)
+        if (active == 0 && !changingConfiguration) background = true
     }
 }
+
+internal fun returnCheckDue(now: Long, lastFinished: Long): Boolean =
+    lastFinished > 0 && periodicPlan(now, lastFinished, 0L).due
 
 internal data class PeriodicPlan(val base: Long, val deadline: Long, val delay: Long) {
     val due: Boolean get() = delay == 0L
@@ -156,7 +169,7 @@ internal class ManualOperationSlot {
 internal val firstScreen = FirstScreenGate()
 
 internal enum class CheckMethod(val label: String) {
-    MANUAL("手動確認"), STARTUP("自動確認（起動時）"), PERIODIC("自動確認（定期）")
+    MANUAL("手動確認"), STARTUP("自動確認（起動時）"), RETURN("自動確認（復帰時）"), PERIODIC("自動確認（定期）")
 }
 
 internal enum class CheckPhase { RUNNING, COMPLETE, INTERRUPTED, FAILED }

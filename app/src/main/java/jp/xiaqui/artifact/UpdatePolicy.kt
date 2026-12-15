@@ -17,7 +17,7 @@ internal fun completeRetention(plan: List<String>, remove: (String) -> Unit): In
             removed++
         }
     } catch (failure: ImportFailure) {
-        throw ImportFailure("古いAPKの整理に失敗しました。新しいAPKと整理済み履歴は保持します。")
+        throw ImportFailure("古いAPKの整理に失敗しました。新しいAPKは保持します。")
     }
     return removed
 }

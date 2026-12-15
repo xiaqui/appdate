@@ -1,5 +1,7 @@
 package jp.xiaqui.artifact
 
+import android.content.Context
+
 import android.app.job.JobScheduler
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -85,7 +87,8 @@ class AutoUpdateFlowTest {
         assertEquals("未導入",row.status)
     }
     @Test fun metadataRefreshAndInspectionShareOneTransferWithSave() {
-        AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }
+        val settings = AutoSettings(context)
+        val previousDownload = settings.downloadEnabled
         val cat=Catalog(context); val repo="update-fixture/app"; cat.remove(repo)
         val source=File(context.applicationInfo.sourceDir)
         val info=Installation.describe(context,source)
@@ -109,23 +112,22 @@ class AutoUpdateFlowTest {
         try {
             val r=cat.register(null,repo,true)
             val wifi = { classifyNetwork(true, true, false, false, true, allowVpnWifi = true) { true } }
-            service.refreshOnNetwork(r, network = {
+            settings.downloadEnabled = true
+            AutoUpdates.checkAndSave(context, service, r, network = {
                 classifyNetwork(true, true, false, false, true, allowVpnWifi = false) { true }
-            })
+            }) {}
             assertEquals(0, downloads)
-            service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
+            settings.downloadEnabled = false
+            AutoUpdates.checkAndSave(context, service, cat.get(repo)!!, network = wifi) {}
             assertEquals(1, downloads)
             assertEquals(info, cat.get(repo)!!.inspected.values.single())
             assertNull(service.saved(cat.get(repo)!!, cat.get(repo)!!.visible.single().assets.single()))
             version = 2
-            StoreService.CheckedDownload().use { checked ->
-                service.refreshOnNetwork(cat.get(repo)!!, checked = checked, network = wifi)
-                assertEquals("fixture-2", cat.get(repo)!!.visible.single().tag)
-                assertEquals(2, downloads)
-                assertEquals("取得成功", service.prepareUpdate(cat.get(repo)!!, checked) {
-                    assertTrue(downloadAllowed(wifi(), wifiOnly = true, override = false))
-                })
-            }
+            settings.downloadEnabled = true
+            val result = AutoUpdates.checkAndSave(context, service, cat.get(repo)!!, network = wifi) {}
+            assertEquals("fixture-2", cat.get(repo)!!.visible.single().tag)
+            assertEquals("取得成功", result.outcome)
+            assertEquals(2, downloads)
             service.refreshOnNetwork(cat.get(repo)!!, network = wifi)
             assertEquals(4, metadataRequests)
             assertEquals(2, downloads)
@@ -137,7 +139,11 @@ class AutoUpdateFlowTest {
             assertTrue(SavedShelf(context).describe(saved!!).contains("インストール待ち"))
             SavedShelf(context).pin(saved!!)
             assertFalse(SavedShelf(context).describe(saved!!).contains("自動取得"))
-        } finally { saved?.let { SavedShelf(context).delete(it) }; cat.remove(repo) }
+        } finally {
+            settings.downloadEnabled = previousDownload
+            saved?.let { SavedShelf(context).delete(it) }
+            cat.remove(repo)
+        }
     }
     @Test fun blockedTransferLeavesNoCompletedFile() {
         val cat=Catalog(context); val repo="update-fixture/interrupted"; cat.remove(repo)
@@ -336,7 +342,7 @@ class AutoUpdateFlowTest {
             assertTrue(ledger.edit().putString(file.name,record.toString()).commit())
             shelf.removeRetainedApk(file.name)
             assertFalse(file.exists())
-            assertTrue(shelf.describe(file).contains("自動整理済み"))
+            assertFalse(context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE).contains(file.name))
         } finally {
             file.delete(); ledger.edit().remove(file.name).commit()
         }
@@ -396,9 +402,9 @@ class AutoUpdateFlowTest {
             assertFalse(newerUpdate.exists())
             assertTrue(newest.exists())
             assertEquals("Cleanup must not inspect installed packages",0,installedLookups)
-            assertTrue(shelf.describe(recovery).contains("自動整理済み"))
-            assertTrue(shelf.describe(oldUpdate).contains("自動整理済み"))
-            assertTrue(shelf.describe(newerUpdate).contains("自動整理済み"))
+            assertFalse(context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE).contains(recovery.name))
+            assertFalse(context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE).contains(oldUpdate.name))
+            assertFalse(context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE).contains(newerUpdate.name))
             val ready=shelf.ready().single { it.second.pkg==fixturePackage }
             assertEquals(newest.canonicalFile,ready.first.canonicalFile)
             assertEquals(24,ready.second.code)

@@ -13,16 +13,27 @@ internal class SavedShelf(private val context: Context,
     private val integrity = ReleaseIntegrity(context)
     val dir = File(context.filesDir, "apks")
     private val ledger = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
+    private fun snapshot(): Array<File>? = dir.listFiles() ?: context.filesDir.listFiles()
+        ?.takeIf { siblings -> siblings.none { it.name == dir.name } }
+        ?.let { emptyArray() }
+
     fun entries(): List<File> = synchronized(lock) {
-        val files = dir.listFiles().orEmpty().filter { it.isFile }
-        val missing = ledger.all.keys.filter { it == File(it).name && !File(dir,it).exists() }.map { File(dir,it) }
-        (files.sortedByDescending { it.lastModified() } + missing)
+        val snapshot = snapshot() ?: return@synchronized emptyList()
+        val names = snapshot.mapTo(mutableSetOf()) { it.name }
+        val missing = ledger.all.keys.filter { it == File(it).name && it !in names && it !in active }
+        if (missing.isNotEmpty()) {
+            val edit = ledger.edit()
+            missing.forEach(edit::remove)
+            edit.commit()
+        }
+        snapshot.filter { it.isFile }.sortedByDescending { it.lastModified() }
     }
     private fun record(file: File) = runCatching { ledger.getString(file.name, null)?.let(::JSONObject) }.getOrNull()
 
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
-        ledger.all.values.any { value ->
-            runCatching { catalog.canonical(JSONObject(value as String).optString("repo")) == repo }.getOrDefault(false)
+        val files = snapshot() ?: throw ImportFailure("保存APKの実体を確認できません。")
+        files.any { file ->
+            file.isFile && record(file)?.optString("repo")?.let(catalog::canonical) == repo
         }
     }
 
@@ -231,16 +242,9 @@ internal class SavedShelf(private val context: Context,
 
     internal fun removeRetainedApk(name: String) = synchronized(lock) {
         val file = File(dir, name)
-        val previous = record(file) ?: throw ImportFailure("整理するAPKの保存情報を確認できません。")
-        val history = JSONObject(previous.toString()).put("removedAt", System.currentTimeMillis())
-        if (!ledger.edit().putString(name, history.toString()).commit()) {
-            ledger.edit().putString(name, previous.toString()).commit()
-            throw ImportFailure("APKの整理履歴を保存できません。")
-        }
-        if (!file.delete()) {
-            ledger.edit().putString(name, previous.toString()).commit()
-            throw ImportFailure("古い保存APKを整理できません。")
-        }
+        if (name != file.name || name in active || !file.isFile || record(file) == null)
+            throw ImportFailure("整理するAPKの保存情報を確認できません。")
+        delete(file)
     }
     fun ready(): List<Pair<File,ApkInfo>> = synchronized(lock) {
         newestReady(entries().mapNotNull { file ->
@@ -249,7 +253,8 @@ internal class SavedShelf(private val context: Context,
             val info=ApkInfo(r.optString("package"),r.optString("label",r.optString("package")),r.optString("versionName"),
                 r.optLong("versionCode"),r.optString("signer"),ApkSdk(r.optInt("minSdk"),r.optInt("targetSdk"),r.optInt("maxSdk")))
             val local=runCatching { installedLookup(info.pkg) }.getOrNull()
-            if (!file.isFile || local != null && local.signer==info.signer && local.code>=info.code) {
+            if (!file.isFile) return@mapNotNull null
+            if (local != null && local.signer==info.signer && local.code>=info.code) {
                 r.put("pending",false); ledger.edit().putString(file.name,r.toString()).commit()
                 return@mapNotNull null
             }
@@ -270,13 +275,14 @@ internal class SavedShelf(private val context: Context,
             append("\n保存 " + StoreTime.local(r?.optLong("savedAt",file.lastModified()) ?: file.lastModified()))
             if (r?.has("package") == true) append("\n" + r.optString("package") + " " + r.optString("versionName") + " (" + r.optLong("versionCode") + ")")
             if (r?.optBoolean("automatic") == true) append("\n自動取得" + if (r.optBoolean("pending")) "・インストール待ち" else "・上位版保存時に旧世代を整理可能")
-            if (!file.isFile && r?.has("removedAt") == true) append("\n自動整理済み（履歴を保持）")
-            if (!file.isFile) append("\n実体が見つかりません。履歴を保持しています。")
+            if (!file.isFile) append("\n実体が見つかりません。")
         }
     }
     fun delete(file: File) = synchronized(lock) {
-        if (!file.delete()) throw ImportFailure("ファイルを削除できません。履歴を保持します。")
-        ledger.edit().remove(file.name).apply()
+        if (file.canonicalFile.parentFile != dir.canonicalFile || file.name in active || !file.isFile || !file.delete())
+            throw ImportFailure("ファイルを削除できません。")
+        ledger.edit().remove(file.name).commit()
+        Unit
     }
     companion object { private val lock = repoDataLock; private val active=mutableMapOf<String,Int>() }
 }
