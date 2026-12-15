@@ -9,7 +9,9 @@ import java.util.UUID
 
 internal data class StoreRelease(val id: Long, val tag: String, val published: String,
     val preview: Boolean, val assets: List<ReleaseApk>, val commit: String = "", val sourceKey: String = "github",
-    val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true)
+    val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true,
+    /** Browsing-only release notes. CatalogCodec deliberately does not persist this field. */
+    val body: String = "", val assetsComplete: Boolean = true)
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }
@@ -89,6 +91,7 @@ private fun releaseJson(release: StoreRelease): JSONObject {
         .put("commit", release.commit).put("preview", release.preview).put("sourceKey", release.sourceKey).put("assets", assets)
         .put("acceptance", release.acceptance?.let { JSONObject().put("pullRequest", it.pullRequest).put("sourceSha", it.sourceSha) })
         .put("acceptanceError", release.acceptanceError).put("current", release.current)
+        .apply { if (!release.assetsComplete) put("assetsComplete", false) }
 }
 
 private fun release(j: JSONObject): StoreRelease {
@@ -113,15 +116,24 @@ private fun release(j: JSONObject): StoreRelease {
     val storedError = j.optString("acceptanceError")
     val acceptanceError = storedError.ifEmpty { acceptanceContractError(migratedClassification, assets) }
     return StoreRelease(j.getLong("id"), tag, j.getString("published"), j.getBoolean("preview"),
-        assets, commit, sourceKey, acceptance, acceptanceError, j.optBoolean("current", true))
+        assets, commit, sourceKey, acceptance, acceptanceError, j.optBoolean("current", true), assetsComplete = j.optBoolean("assetsComplete", true))
 }
 
 internal object CatalogCodec {
     fun encode(r: Registration): String {
+        val primary = r.history.firstOrNull()
+        val shared = primary?.let { first ->
+            r.sources.firstOrNull { source ->
+                source.key == first.sourceKey && source.inspected == r.inspected &&
+                    first in source.history && listOf(first) + source.history.filter { it.id != first.id } == r.history
+            }
+        }
         val histories = JSONArray()
-        r.history.forEach { histories.put(releaseJson(it)) }
         val inspected = JSONObject()
-        r.inspected.forEach { (key, info) -> inspected.put(key, info.json()) }
+        if (shared == null) {
+            r.history.forEach { histories.put(releaseJson(it)) }
+            r.inspected.forEach { (key, info) -> inspected.put(key, info.json()) }
+        }
         val sources = JSONArray()
         r.sources.forEach { source ->
             val sourceHistory = JSONArray(); source.history.forEach { sourceHistory.put(releaseJson(it)) }
@@ -135,6 +147,7 @@ internal object CatalogCodec {
         return JSONObject().put("repo", r.repo).put("previews", r.previews).put("revision", r.revision)
             .put("freshnessContext", r.freshnessContext).put("githubId", r.githubId).put("checked", r.checked).put("fetched", r.fetched).put("error", r.error)
             .put("history", histories).put("inspected", inspected).put("sources", sources)
+            .put("historySource", shared?.key).put("historyFirstId", if (shared == null) null else primary?.id)
             .put("sourceChoice", r.sourceChoice?.let { JSONObject().put("sourceKey", it.sourceKey)
                 .put("versionCode", it.versionCode).put("digest", it.digest) })
             .put("sourceNotice", r.sourceNotice).put("sourceSelectionCurrent", r.sourceSelectionCurrent)
@@ -144,9 +157,7 @@ internal object CatalogCodec {
     }
     fun decode(raw: String): Registration {
         val j = JSONObject(raw)
-        val history = j.getJSONArray("history").mapRows(::release)
         val sourceRows = j.optJSONArray("sources")
-        val registrationInspected = inspected(j.getJSONObject("inspected"), history, legacy = (sourceRows?.length() ?: 0) == 0)
         val sources = sourceRows?.mapRows { s ->
             val sourceHistory = s.optJSONArray("history")?.mapRows(::release).orEmpty()
             DistributionSource(s.getString("key"), s.getString("provider"), s.getString("server"),
@@ -154,6 +165,12 @@ internal object CatalogCodec {
                 s.optLong("fetched"), s.optLong("checked"), s.optString("error"), sourceHistory,
                 inspected(s.optJSONObject("inspected") ?: JSONObject(), sourceHistory, legacy = s.getString("provider") == PROVIDER_GITHUB), s.optString("freshnessContext"))
         }.orEmpty()
+        val shared = j.optString("historySource").takeIf { it.isNotEmpty() }?.let { key -> sources.firstOrNull { it.key == key } }
+        val first = shared?.history?.firstOrNull { it.id == j.optLong("historyFirstId") }
+        val history = if (shared != null && first != null) listOf(first) + shared.history.filter { it.id != first.id }
+            else j.getJSONArray("history").mapRows(::release)
+        val registrationInspected = if (shared != null && first != null) shared.inspected
+            else inspected(j.getJSONObject("inspected"), history, legacy = sources.isEmpty())
         val appIdentity = j.optJSONObject("appIdentity")?.let {
             AppIdentity(it.getString("package"), it.getString("signer"))
         } ?: knownAppIdentity(registrationInspected.values + sources.flatMap { it.inspected.values })
@@ -198,7 +215,8 @@ internal class Catalog(context: Context) {
             }
         }
         return DistributionSource(key, PROVIDER_GITHUB, "https://github.com", r.githubId, r.repo, 100,
-            fetched = r.fetched, checked = r.checked, error = r.error, history = history, inspected = inspected)
+            fetched = r.fetched, checked = r.checked, error = r.error, history = history, inspected = inspected,
+            freshnessContext = r.freshnessContext)
     }
 
     fun sources(r: Registration): List<DistributionSource> = if (r.sources.isNotEmpty()) r.sources else listOf(legacySource(r))
@@ -230,11 +248,14 @@ internal class Catalog(context: Context) {
                 rows.filter { it.approved }.joinToString("\n") { "${it.repository}: ${it.error}" }
             else -> ""
         }
+        val previous = if (resolved.notice.startsWith("全配布元の確認成功"))
+            listOfNotNull(current.visible.firstOrNull()) else current.history
+        val previousAssets = previous.flatMap { it.assets }.map { it.identity() }.toSet()
         return current.copy(
             revision = UUID.randomUUID().toString(), refreshBaseRevision = null, sources = rows,
             history = selected?.let { candidate -> listOf(candidate.release) +
-                candidate.source.history.filter { it.id != candidate.release.id } } ?: current.history,
-            inspected = selected?.source?.inspected ?: current.inspected,
+                candidate.source.history.filter { it.id != candidate.release.id } } ?: previous,
+            inspected = selected?.source?.inspected ?: current.inspected.filterKeys(previousAssets::contains),
             fetched = rows.maxOfOrNull { it.fetched } ?: current.fetched,
             checked = rows.maxOfOrNull { it.checked } ?: current.checked,
             error = error, sourceChoice = choice?.takeIf { retainChoice(it, rows, sourceCandidates(rows, current.previews)) },
@@ -245,9 +266,9 @@ internal class Catalog(context: Context) {
 
     private fun withHistory(latest: DistributionSource, prior: DistributionSource): DistributionSource {
         val history = retainRemovedAcceptance(latest.history, prior.history)
-        val present = history.map { it.id }.toSet()
-        return latest.copy(history = history + prior.history.filter { it.id !in present }.map { it.copy(current = false) },
-            inspected = prior.inspected + latest.inspected)
+        val present = history.flatMap { it.assets }.map { it.identity() }.toSet()
+        return latest.copy(history = history,
+            inspected = (prior.inspected + latest.inspected).filterKeys(present::contains))
     }
 
     fun addSource(existing: Registration?, source: DistributionSource, app: ApkInfo, previews: Boolean = true): Registration = synchronized(lock) {

@@ -342,3 +342,52 @@ Draft PR #17、基準main `55d31003`。実装 `91929e28`、旧GitHub保存識別
 - Android 35 compile-only stub環境でmain・単体・androidTestの全Kotlinソースをコンパイル成功。Archive / AutoUpdateのJUnit 35件、固定上限撤去のStore JUnit 1件、配送Python回帰36件、版情報・applicationId・minSdk照合、`git diff --check` に成功した。実instrumentationと正式Gradle unit/lint/buildは未実施。
 - 別担当 `/root/pr32_independent_review` が初回head `ce400f06153c988c630a76463d60282a21536af1` をレビューし、保護条件が同code曖昧性だけでも通る試験不足P2を1件指摘した。各条件を別codeで個別に踏む試験へ修正し、固定head `a58f1d4830eac19ab9517a88944cd8a4d862bb7a` を再レビュー。最終原文判定は「未解決P0/P1/P2なし。独立レビュー合格」。利用可能なGitHub操作にCopilotレビュー依頼専用経路がなかったため、別担当レビューを採用した。
 - 自己承認、倫の意図審査、`verify-preview`、重いCI、正式Gradle build、API23/24/29/34 instrumentation、正式鍵・署名、正式配送、Release公開、merge、実端末検収は実施していない。Draft/openのPR #32を倫へ返却し、本記録を含む最終headは完了通知に記載する。
+
+
+## 2026-12-14 0.9.19/code36 Release履歴取得簡素化 — 発注準備
+
+- 社長「たすk」。現行TASK.mdの0.9.19節のみ対象。基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`。
+- 倫がDraft PRを作成し WORK_PILOT_START を一度投稿する。論君は実装・軽量試験・独立レビュー・修正・完了記録と通知まで。自己承認・重CI・署名・配送・merge禁止。
+- 実装未着手。発注ID・固定レビューhead・結果は実行担当が追記する。
+
+### PR #33 AppDate Auto Dev着手
+
+- 発注コメントID `7694937427`、開始head `f102cddf7f08abd7a60e4612bd45d400b614e8f2`、基点main `e3cd371e183504b10dcc96deb4439aa0b3dd8204`、TASK blob `fa0841c664b3c2c473849dc205621649981c5e02`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、コメント・branch・本記録に同じ発注IDの開始・完了がないことを確認して着手した。
+- 現行0.9.19/code36節だけを対象に、通常更新確認を現行候補までの必要最小限取得へ変更し、過去Release一覧・個別詳細は閲覧時に一時取得する。既存の検証台帳・保存APK・検収版の安全境界を維持し、永続する通常Release全履歴と512 KiB制限を撤去する。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
+### PR #33 利用枠保全のため停止（再開待ち）
+
+- 発注コメントID `7694937427`。既存成果を保全した実装checkpointは `7d0b905e1d2dddcb325ae3fba42d6c189f494a91`。0.9.19/code36へ更新し、GitHub/Forgejoの通常確認を対象候補までのページ取得へ分離、過去Release一覧・本文・APK/SHA256SUMS表示を詳細画面の一時取得へ変更、通常履歴512 KiB保存上限を撤去した。部分一覧で未確認の検収Releaseを削除扱いせず、同一Release IDの分類変更は安全停止する実装と回帰を含む。
+- 停止指示より前に、Android 35 compile-only stub環境でmain Kotlin全ソースと単体試験をコンパイルし、Release / ReleaseProviders / AcceptanceRelease / Store / AutoUpdate / TLSのJUnit 97件、配送Python 36件、`git diff --check` に成功した。main・単体・androidTest全Kotlinソースもcompile-onlyで成功した。正式Gradle unit/lint/build、実instrumentation、実API、実端末は未実施で、速度改善の実測主張はしていない。
+- 独立レビュー、Copilotレビュー、レビュー指摘修正、完了記録・完了通知は未着手。週間利用枠残り3％のため、新規実装・追加調査・追加試験・レビューを開始せず、このcheckpointをpushして停止する。
+- 再開時はPR #33のbranch `work/lazy-release-history` を最新化し、この停止記録とcheckpoint以降の差分を確認する。まず固定headを軽量再検証し、独立レビュー（Copilotを利用できなければ別担当）へ渡す。指摘修正と必要最小限の再試験後、最終headを本書へ追記してPRへ完了通知し、倫の意図審査へ引き継ぐ。自己承認、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま維持する。
+
+### PR #33 再開確認と独立レビュー（2026-12-14）
+
+- 既存発注ID `7694937427` を再利用。bundleから実装 `7d0b905e1d2dddcb325ae3fba42d6c189f494a91` と停止記録 `ff90cfeb66d85ac49c86c2cce8cafe01efe3eb4e` を元のSHAで復元。照合時のリモートは開始head `f102cddf7f08abd7a60e4612bd45d400b614e8f2`。bundleはfast-forward可能。正式なGit書き込み認証の設定が復元反映に必要。
+- 停止前のコンパイル・JUnit 97件の結果を引き継ぎ、固定checkpointで `git diff --check` と配送Python 36件を再確認した。重いCI・配送・実端末検収は今回の確認対象外。
+- 別担当の独立レビューでP1が未解決。GitHub/Forgejoの列挙順に依存した早期停止で、従来の公開日時順と候補が変わる。既知検収IDが通常版へ分類変更された場合は次の通常候補も取り逃す。部分一覧から外れた検収版が削除・分類変更後も許可され得る。既知のSHA256SUMS不一致が後続通常版公開による履歴縮小で失われ、古い保存proofを再許可し得る。代替配布元が過去版にのみ持つ同一digestを必要時に探索する経路がない。
+- P2は、GitHub単独登録で永続Asset判定のsource key不一致、一部履歴/解析の二重保持、一覧で未選択ReleaseのAssetを取得すること、早期終了試験が満杯ページで後続要求を検出しないこと。履歴を縮小する前に既存台帳の検証根拠と検収の安全停止を保ち、公開日時順を保証できない場合の取得範囲を決める必要がある。現checkpointを品質審査合格・実装完了とは扱わない。
+
+### PR #33 復元照合と差戻し対応（2026-12-15）
+
+- GitHubコネクタで3コミットを既存branchに復元。開始headをexpected_shaに指定してfast-forwardし、リモートから取得し直した全treeが元treeと一致した。
+  - 実装 `7d0b905e1d2dddcb325ae3fba42d6c189f494a91` → `a8874291e2035763368658003669af10d836f18a`。tree `6a0c7cd6d7779ef699d76b4361e9ffc8a0983caa`。
+  - 停止記録 `ff90cfeb66d85ac49c86c2cce8cafe01efe3eb4e` → `46a5df8eb5756e163c6cd5bdbcb765b0ced72a87`。tree `a796099072673a32569d17ac9cfaaf6ccba31d71`。
+  - 再開記録 `ce5c91848649618c74179577e75352c305a88019` → `18ebaba27a6a06a257bfcbced8e29dca41b65f7b`。tree `4ff8d7fefaa76a3971b475b5d5bc8f561649ebda`。
+- GitHub/Forgejoの一覧順に依存せず、従来の公開日時降順で候補を決める。公開日時順の契約がないので一覧メタデータのページ数削減は見込まず、添付照会と端末保存を絞る。fixtureでは2ページの公開日時逆転を確認し、古い無関係Releaseの添付は照会せず、現行候補の通常履歴は1件。実API時間の測定は未実施。
+- 完全な一覧を確認できた場合に検収版の削除を判定する。既知の検収IDの分類変更では安全停止し、後続の通常候補を探す。保存APK・照合証跡に必要な観測済み行と拒否状態を保持し、正常な新しい候補の取得で古い拒否が消えないようにした。
+- 代替配布元は一次転送に失敗した場合に限り、承認済み配布元の過去Releaseも同一digestの対象まで探す。一覧に添付が揃わない過去Releaseは選択時に個別取得し、閲覧用の情報・解析結果は通常更新データに保存しない。
+- 追加レビューの指摘を修正。Forgejoの `Link` / `X-Total-Count` を読み、要求は既存の配布元URLに固定する。既知の照合失敗は該当Release/Assetのみに適用し、旧データは失敗時のプレリリース設定を復元する。共有URLからの正常な再照合を既存台帳に反映する。
+- 固定製品head `baddb0f0b439069f0209de07fd1c011caa0b7a69` のtree `0583cb0504be786b5ac335cb83245fdf900152fe` は検証・再レビューしたローカル `400fde19a52faa940fac613c4ec61aff66f79886` と一致。Android 35 compile-onlyでmain・単体・androidTest全Kotlinのコンパイル、JUnit 135件、配送Python 36件、差分チェックが合格。停止前のJUnit 97件は復元内容の裏付けとして引き継いだ。
+- Copilot固有のレビュー依頼経路が利用できなかったため別担当が静的独立再レビュー。「未解決のP0・P1・P2はありません」。コードの変更後に新しい固定headを照合した。
+- 正式Gradle/lint、端末instrumentation、実API・実機検収は未実施。倫の意図審査にDraftで返却する。
+
+### PR #33 通常更新確認の通信削減（2026-12-15）
+
+- 社長判断を記載した最新main `7cdce03cc12486ad6104a3b3c3f754d7e6ea0b30`、TASK blob `9ec3d20215fc106ef188866ed052bcbc4e555691` に従い、同じ発注・Draft PRの `57c10ef800ad26ec707989ac0a904c7739e7bf73` を継続した。上の作業記録にある公開日時の全件比較は現行仕様から外れた。
+- GitHub・Forgejoとも一覧のAPI順で、draft・検収・APKなし・設定外プレリリースを除く最初の適格候補で終了。満杯ページの後ろに公開日時上の最新版を置いたfixtureでは、0.9.18と差戻し前の全件比較なら一覧2要求、新仕様は1要求。適格なしのページの後ろにある候補は2要求で取得する。過去履歴の閲覧と同一digestの代替探索は別経路。
+- 通常Releaseの保持は各配布元の現行候補1件に加え、現存保存APKと検収の確認に必要な行に限定。既存proofを全履歴照会の根拠にしない。部分一覧の外にある対象はIDで照会する。失敗時は前回の確定した添付情報を保持して利用を保留し、再取得後の変更を比較できる。明示的な空添付は確認結果として記録する。
+- 製品コード（app/src/mainとapp/build.gradle.kts）の純増は0.9.18 merge `7474988` 比384行、差戻し前 `57c10ef` 比14行。永続保存量は通常候補と検証対象数に依存する。実APIでの通信量・時間と実機は未測定。
+- 別担当の独立再レビューは製品head `6cb190ad085312b56982d3e6bbdcf0f5c9d36417`、同一tree `34eaa388438ab23a40b6c89eba8562f13282922b` のローカル `f3392a3c661733fcd0727226d02aa2381f42605a` を対象。指摘の「503で前回の添付を失う」「過去proofを毎回照会」「200の空配列と欠落の混同」を修正。最終原文判定は「未解決のP0・P1・P2はありません」。利用可能なGitHubコネクタにCopilot専用依頼経路がなく、別担当レビューを利用した。
+- 最終製品treeでAndroid 35 compile-onlyのmain・単体・androidTest全Kotlin、JUnit 137件、配送Python 36件、差分チェックに合格。正式Gradle/lint・端末instrumentationは今回の軽量検証に含めていない。

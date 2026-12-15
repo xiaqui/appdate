@@ -37,14 +37,34 @@ internal fun sourceIdentity(provider: String, server: String, repositoryId: Long
     ProviderIdentity(provider, if (provider == PROVIDER_GITHUB) "https://github.com" else normalizeServer(server), repositoryId)
 
 internal interface ReleaseProvider {
+    fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long> = emptySet()): List<StoreRelease>
     fun history(source: DistributionSource): List<StoreRelease>
+    fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk?
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
     fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray
 }
 
 internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider {
+    override fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long>): List<StoreRelease> =
+        withSource(source, api.current(ReleaseLink(source.repository, null, null, true), includePreviews,
+            source.history.map { it.copy(sourceKey = PROVIDER_GITHUB) }, tracked))
     override fun history(source: DistributionSource): List<StoreRelease> =
-        api.history(ReleaseLink(source.repository, null, null, true)).map { release ->
+        withSource(source, api.history(ReleaseLink(source.repository, null, null, true)))
+    override fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk? {
+        val excluded = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
+        val link = ReleaseLink(source.repository, null, null, true)
+        return api.findAsset(link, excluded, allowed) { matches(it.copy(sourceKey = source.key)) }
+            ?.copy(sourceKey = source.key)
+    }
+
+    fun browse(source: DistributionSource): List<StoreRelease> =
+        withSource(source, api.browse(ReleaseLink(source.repository, null, null, true)))
+
+    fun browseDetails(source: DistributionSource, release: StoreRelease): StoreRelease =
+        withSource(source, listOf(api.browseDetails(ReleaseLink(source.repository, null, null, true), release))).single()
+
+    private fun withSource(source: DistributionSource, releases: List<StoreRelease>) =
+        releases.map { release ->
             release.copy(sourceKey = source.key, assets = release.assets.map { it.copy(sourceKey = source.key) })
         }
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) =
@@ -63,7 +83,8 @@ internal class ForgejoProvider(
 ) : ReleaseProvider {
     private fun api(source: DistributionSource) = normalizeServer(source.server) + "/api/v1/repos/" + source.repository
 
-    private fun <T> read(source: DistributionSource, endpoint: String, binary: Boolean, consume: (InputStream) -> T): T {
+    private fun <T> read(source: DistributionSource, endpoint: String, binary: Boolean,
+        headers: (HttpURLConnection) -> Unit = {}, consume: (InputStream) -> T): T {
         val expectedOrigin = URI(normalizeServer(source.server))
         val url = URL(endpoint)
         if (url.protocol != "https" || !url.host.equals(expectedOrigin.host, true) || url.port !in listOf(-1, 443) ||
@@ -78,7 +99,7 @@ internal class ForgejoProvider(
             token(source.authKey.ifBlank { source.key })?.let { connection.setRequestProperty("Authorization", "token $it") }
             connection.setRequestProperty("Accept", if (binary) "application/octet-stream" else "application/json")
             return when (val status = connection.responseCode) {
-                200 -> connection.inputStream.use(consume)
+                200 -> { headers(connection); connection.inputStream.use(consume) }
                 in 300..399 -> throw ImportFailure("Forgejo APIの転送を拒否しました。認証情報は別originへ転送しません。")
                 401 -> throw ImportFailure("Forgejo認証が拒否されました。PATの期限とread権限を確認してください。")
                 403 -> throw ImportFailure("Forgejoへのアクセスが拒否されました。read:repository権限と対象repoを確認してください。")
@@ -89,39 +110,91 @@ internal class ForgejoProvider(
         } finally { connection.disconnect() }
     }
 
-    private fun json(source: DistributionSource, endpoint: String): String = read(source, endpoint, false) {
-        val out = ByteArrayOutputStream(); transfer(it, out, 8L * 1024 * 1024); out.toString("UTF-8")
+    private fun json(source: DistributionSource, endpoint: String, headers: (HttpURLConnection) -> Unit = {}): String =
+        read(source, endpoint, false, headers) {
+            val out = ByteArrayOutputStream()
+            transfer(it, out, 8L * 1024 * 1024)
+            out.toString("UTF-8")
+        }
+
+    private fun storeRelease(source: DistributionSource, row: JSONObject, includeBody: Boolean,
+        keepEmpty: Boolean = false): StoreRelease? {
+        val assets = row.optJSONArray("assets") ?: JSONArray()
+        val attachments = (0 until assets.length()).map(assets::getJSONObject)
+        val releaseId = row.getLong("id")
+        val tag = row.getString("tag_name")
+        val target = row.optString("target_commitish")
+        val classification = classifyAcceptance(tag, target)
+        val apks = attachments.mapNotNull { asset ->
+            val name = asset.optString("name")
+            val size = asset.optLong("size")
+            val id = asset.getLong("id")
+            if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
+                ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
+                    asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
+        }
+        if (!keepEmpty && apks.isEmpty() && classification.ref == null && classification.error.isEmpty()) return null
+        return StoreRelease(releaseId, tag, row.optString("published_at", row.optString("created_at")),
+            row.optBoolean("prerelease"), apks, target, source.key, classification.ref,
+            acceptanceContractError(classification, apks), body = if (includeBody) row.optString("body") else "")
     }
 
-    override fun history(source: DistributionSource): List<StoreRelease> = buildList {
+    private fun releaseRows(source: DistributionSource, visit: (JSONObject) -> Boolean) {
         var page = 1
+        var consumed = 0L
         while (true) {
-            val rows = JSONArray(json(source, "${api(source)}/releases?limit=50&page=$page"))
+            var more = false
+            var total: Long? = null
+            val rows = JSONArray(json(source, "${api(source)}/releases?limit=50&page=$page") { connection ->
+                more = hasNext(connection)
+                total = connection.getHeaderField("X-Total-Count")?.toLongOrNull()
+            })
+            consumed += rows.length()
+            if (rows.length() == 0 && (more || total?.let { consumed < it } == true))
+                throw ImportFailure("Forgejo Release一覧の終端を確認できません。")
             for (index in 0 until rows.length()) {
                 val row = rows.getJSONObject(index)
                 if (row.optBoolean("draft")) continue
-                val assets = row.optJSONArray("assets") ?: JSONArray()
-                val attachments = (0 until assets.length()).map(assets::getJSONObject)
-                val releaseId = row.getLong("id")
-                val tag = row.getString("tag_name")
-                val target = row.optString("target_commitish")
-                val classification = classifyAcceptance(tag, target)
-                val apks = attachments.mapNotNull { asset ->
-                    val name = asset.optString("name")
-                    val size = asset.optLong("size")
-                    val id = asset.getLong("id")
-                    if (!name.endsWith(".apk", true) || size !in 1..MAX_INPUT) null else
-                        ReleaseApk(id, name, size, null, asset.optString("created_at"), source.key,
-                            asset.optString("browser_download_url"), releaseId, checksumAttachment(attachments, name, id), classification.ref)
-                }
-                if (apks.isNotEmpty() || classification.ref != null || classification.error.isNotEmpty()) add(StoreRelease(row.getLong("id"), tag,
-                    row.optString("published_at", row.optString("created_at")), row.optBoolean("prerelease"), apks,
-                    target, source.key, classification.ref, acceptanceContractError(classification, apks)))
+                if (!visit(row)) return
             }
-            if (rows.length() < 50) break
+            if (!more && (total?.let { consumed >= it } ?: (rows.length() < 50))) break
             if (page++ >= 200) throw ImportFailure("Forgejo Release履歴が上限を超えています。")
         }
-    }.sortedByDescending { it.published }
+    }
+
+    override fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long>): List<StoreRelease> {
+        val selection = CurrentReleases(includePreviews, source.history, tracked)
+        releaseRows(source) { row ->
+            selection.visit(row.getLong("id"), row.getString("tag_name"), row.optBoolean("prerelease")) {
+                storeRelease(source, row, includeBody = false)
+            }
+        }
+        return selection.result(source.history) { id ->
+            val row = JSONObject(json(source, "${api(source)}/releases/$id"))
+            if (row.optBoolean("draft") || row.getLong("id") != id || row.optJSONArray("assets") == null) null
+            else storeRelease(source, row, includeBody = false, keepEmpty = true)
+        }
+    }
+
+    override fun history(source: DistributionSource): List<StoreRelease> = buildList {
+        releaseRows(source) { row ->
+            storeRelease(source, row, includeBody = true)?.let(::add)
+            true
+        }
+    }.distinctBy { it.id }.sortedByDescending { it.published }
+
+    override fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk? {
+        val excluded = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
+        var found: ReleaseApk? = null
+        releaseRows(source) { row ->
+            allowed()
+            if (row.getLong("id") !in excluded && !row.getString("tag_name").startsWith(ACCEPTANCE_TAG_PREFIX)) {
+                found = storeRelease(source, row, includeBody = false)?.assets?.firstOrNull(matches)
+            }
+            found == null
+        }
+        return found
+    }
 
     override fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit) {
         if (apk.size !in 1..MAX_INPUT) throw ImportFailure("APKがサイズ上限外です。")

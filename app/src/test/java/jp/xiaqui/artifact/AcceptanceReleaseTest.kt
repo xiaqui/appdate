@@ -58,6 +58,50 @@ class AcceptanceReleaseTest {
         assertEquals(1, merged.normalReleases().size)
     }
 
+    @Test fun missingPriorAcceptanceIsRecheckedByIdAndUnrelatedHistoryIsDropped() {
+        val accepted = release(2, ref)
+        val normal = release(1)
+        val prior = listOf(accepted, release(9))
+        val selection = CurrentReleases(true, prior, emptySet())
+        selection.visit(normal.id, normal.tag, normal.preview) { normal }
+        val merged = selection.result(prior) { id -> assertEquals(2L, id); null }
+        assertFalse(merged.single { it.id == accepted.id }.current)
+        assertEquals(listOf(normal), merged.normalReleases())
+        assertFalse(merged.any { it.id == 9L })
+    }
+
+    @Test fun changedAcceptanceIdCannotHideTheNextNormalCandidate() {
+        val accepted = release(2, ref)
+        val next = release(3)
+        val prior = listOf(accepted)
+        val selection = CurrentReleases(true, prior, emptySet())
+        selection.visit(2, "v2", false) { release(2) }
+        selection.visit(next.id, next.tag, next.preview) { next }
+        val merged = selection.result(prior) { error("seen acceptance ID") }
+        assertEquals(listOf(next), merged.normalReleases())
+        assertFalse(merged.single { it.id == 2L }.current)
+    }
+
+    @Test fun trackedOnlyRowsKeepObservedChecksumChangeAndMissingAssetEvidence() {
+        val older = release(2)
+        val missing = release(3)
+        val newer = release(4).copy(published = "2027")
+        val changed = older.copy(assets = older.assets.map { it.copy(checksum = checksum.copy(id = 99)) })
+        val selection = CurrentReleases(true, listOf(older, missing), setOf(2, 3))
+        assertFalse(selection.visit(newer.id, newer.tag, newer.preview) { newer })
+        val requested = mutableListOf<Long>()
+        val result = selection.result(listOf(older, missing)) { id ->
+            requested += id
+            changed.takeIf { it.id == id }
+        }
+        assertEquals(setOf(2L, 3L), requested.toSet())
+        assertEquals(listOf(newer), result.normalReleases())
+        assertEquals(changed.copy(current = false), result.single { it.id == 2L })
+        val unavailable = result.single { it.id == 3L }
+        assertEquals(missing.assets, unavailable.assets)
+        assertFalse(unavailable.assetsComplete)
+    }
+
     @Test fun reusedReleaseIdCannotChangeFromAcceptanceIntoNormal() {
         val accepted = release(2, ref)
         val changed = release(2)
@@ -66,6 +110,28 @@ class AcceptanceReleaseTest {
         assertFalse(merged.single().current)
         assertEquals(ref, merged.single().acceptance)
         assertTrue(merged.single().acceptanceError.isNotEmpty())
+    }
+
+    @Test fun checksumFailureIsScopedToTheAffectedAsset() {
+        val report = "$APK_INSPECTION_FAILED · x86.apk: ${CHECKSUM_ERROR}invalid"
+        assertTrue(reportedChecksumFailure(report, "x86.apk"))
+        assertFalse(reportedChecksumFailure(report, "arm.apk"))
+        assertFalse(reportedChecksumFailure("x86.apk: ${CHECKSUM_UNAVAILABLE}HTTP 503", "x86.apk"))
+        assertTrue(checkedPreviews("github|https://github.com|21|o/r||true|auth", false))
+        assertFalse(checkedPreviews("github|https://github.com|21|o/r||false|", true))
+    }
+
+    @Test fun codecReusesExactlyMatchingSourceProjectionAndKeepsPreviousFallback() {
+        val old = release(1).copy(sourceKey = "gh", current = false)
+        val current = release(2).copy(sourceKey = "gh")
+        val source = DistributionSource("gh", PROVIDER_GITHUB, "https://github.com", 1, "o/r", 0,
+            history = listOf(old, current))
+        val registration = Registration("o/r", true, "r", history = listOf(current, old), sources = listOf(source))
+        val encoded = CatalogCodec.encode(registration)
+        assertEquals(0, JSONObject(encoded).getJSONArray("history").length())
+        assertEquals(registration.history, CatalogCodec.decode(encoded).history)
+        val previous = registration.copy(history = listOf(release(3)), sourceSelectionCurrent = false)
+        assertEquals(previous.history, CatalogCodec.decode(CatalogCodec.encode(previous)).history)
     }
 
     @Test fun codecKeepsClassificationAndCancellationState() {

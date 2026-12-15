@@ -15,6 +15,12 @@ internal const val CHECKSUM_NAME = "SHA256SUMS"
 internal const val MAX_CHECKSUM_BYTES = 64L * 1024
 internal const val CHECKSUM_ERROR = "SHA256SUMS検証："
 internal const val CHECKSUM_UNAVAILABLE = "SHA256SUMS取得："
+internal fun reportedChecksumFailure(message: String, name: String): Boolean =
+    message.lineSequence().any { it.removePrefix("$APK_INSPECTION_FAILED · ").startsWith("$name: $CHECKSUM_ERROR") }
+
+internal fun checkedPreviews(freshnessContext: String, fallback: Boolean): Boolean =
+    freshnessContext.substringBeforeLast('|').substringAfterLast('|').toBooleanStrictOrNull() ?: fallback
+
 internal class ChecksumFailure(reason: String, unavailable: Boolean = false) :
     ImportFailure((if (unavailable) CHECKSUM_UNAVAILABLE else CHECKSUM_ERROR) + reason)
 internal data class ChecksumAsset(val id: Long, val size: Long, val url: String, val updated: String)
@@ -174,25 +180,48 @@ internal class ReleaseIntegrity(context: Context) {
             throw ImportFailure("Release APKはAppDateの配布元一覧またはGitHub Releaseページから取得してください。")
     }
 
+    fun reject(binding: ReleaseBinding) = synchronized(repoDataLock) {
+        if (!prefs.edit().putBoolean("rejected|${proofKey(binding)}", true).commit())
+            throw ChecksumFailure("照合の拒否状態を保存できません。")
+    }
+
     fun permits(binding: ReleaseBinding): Boolean {
-        if (binding.list == null) return binding.expected == null && !needed(binding.source, binding.releaseId)
-        if (binding.list.id <= 0 || binding.expected?.matches(Regex("[0-9a-f]{64}")) != true) return false
-        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { catalog.sources(it).asSequence() }
-            .filter { sameSource(sourceKey(it), binding.source) }
-            .toList()
-        if (sources.any { CHECKSUM_ERROR in it.error && it.history.any { release -> release.id == binding.releaseId } }) return false
-        val current = sources.asSequence().flatMap { it.history.asSequence() }.filter { it.id == binding.releaseId }
-            .filter { binding.acceptance == null || it.current && it.acceptance == binding.acceptance }
-            .flatMap { it.assets.asSequence() }.filter { it.id == binding.assetId }.toList()
-        if (binding.acceptance != null && current.isEmpty()) return false
-        return current.all { it.name == binding.name && it.checksum == binding.list }
+        if (prefs.getBoolean("rejected|${proofKey(binding)}", false)) return false
+        if (binding.list == null && (binding.expected != null || needed(binding.source, binding.releaseId))) return false
+        if (binding.list != null && (binding.list.id <= 0 ||
+                binding.expected?.matches(Regex("[0-9a-f]{64}")) != true)) return false
+        if (binding.list != null) {
+            val latest = prefs.getString(proofKey(binding), null)
+            if (latest != null) {
+                val confirmed = runCatching { ReleaseBinding.read(JSONObject(latest)) }.getOrNull() ?: return false
+                if (confirmed.copy(source = binding.source) != binding) return false
+            }
+        }
+        val sources = catalog.names().asSequence().mapNotNull(catalog::get).flatMap { registration ->
+            catalog.sources(registration).asSequence().map { it to registration.previews }
+        }.filter { (source, _) -> sameSource(sourceKey(source), binding.source) }.toList()
+        if (binding.list != null && sources.any { (source, previews) ->
+                source.history.normalReleases().firstOrNull {
+                    checkedPreviews(source.freshnessContext, previews) || !it.preview
+                }?.id == binding.releaseId &&
+                    reportedChecksumFailure(source.error, binding.name)
+            }) return false
+        val observed = sources.flatMap { (source, _) -> source.history.filter { it.id == binding.releaseId } }
+        if (observed.isEmpty()) return binding.acceptance == null
+        return observed.all { release ->
+            release.assetsComplete && release.acceptance == binding.acceptance &&
+                (if (binding.acceptance == null) !release.legacyAcceptance else release.current && release.acceptanceError.isEmpty()) &&
+                release.assets.any { it.id == binding.assetId && it.name == binding.name && it.checksum == binding.list }
+        }
     }
 
     fun remember(proofs: List<ReleaseBinding>) = synchronized(repoDataLock) {
         val checked = proofs.filter { it.expected != null }
         if (checked.isEmpty()) return@synchronized
         val edit = prefs.edit()
-        checked.forEach { edit.putString(proofKey(it), it.json().toString()) }
+        checked.forEach {
+            edit.putString(proofKey(it), it.json().toString()).remove("rejected|${proofKey(it)}")
+        }
         if (!edit.commit()) throw ChecksumFailure("照合済みの期待値を保存できません。")
     }
 

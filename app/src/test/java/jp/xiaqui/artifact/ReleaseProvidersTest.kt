@@ -145,7 +145,9 @@ class ReleaseProvidersTest {
         assertTrue(restored.sources.single().history.single().assets.single().identity().startsWith("forge-key:"))
     }
 
-    private class Reply(url: URL, private val status: Int, private val body: String) : HttpURLConnection(url) {
+    private class Reply(url: URL, private val status: Int, private val body: String,
+        private val headers: Map<String, String> = emptyMap()) : HttpURLConnection(url) {
+        override fun getHeaderField(name: String): String? = headers[name]
         override fun getResponseCode() = status
         override fun getInputStream() = body.byteInputStream()
         override fun disconnect() {}
@@ -205,6 +207,79 @@ class ReleaseProvidersTest {
             val provider = ForgejoProvider({ "token" }) { url -> Reply(url, 200, "apk") }
             assertThrows(ImportFailure::class.java) { provider.download(source, apk, target) }
         } finally { target.delete() }
+    }
+
+    @Test fun forgejoCurrentStopsAtEligibleCandidateButBrowsingKeepsReleaseNotes() {
+        val requests = mutableListOf<Reply>()
+        val preview = """{"id":1,"tag_name":"preview","prerelease":true,"published_at":"2026-03-02T00:00:00Z","assets":[{"id":11,"name":"app.apk","size":3,"browser_download_url":"https://forge.example/sub/attachments/app.apk"}]}"""
+        val stable = """{"id":2,"tag_name":"v1","published_at":"2026-03-01T00:00:00Z","body":"release details","assets":[{"id":12,"name":"app.apk","size":3,"browser_download_url":"https://forge.example/sub/attachments/app.apk"}]}"""
+        fun provider(vararg bodies: String) = ForgejoProvider({ "token" }) {
+            Reply(it, 200, bodies[requests.size]).also(requests::add)
+        }
+        val source = source("forge", 0)
+        val current = provider("[$preview,$stable]").current(source, includePreviews = false)
+        assertEquals(2L, current.single().id)
+        assertEquals("", current.single().body)
+        assertEquals(1, requests.size)
+
+        requests.clear()
+        val history = provider("[$stable]").history(source)
+        assertEquals("release details", history.single().body)
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun forgejoStopsAtFirstCandidateAndFollowsPaginationOnlyWhenNeeded() {
+        val requests = mutableListOf<Reply>()
+        val old = """{"id":2,"tag_name":"v99","published_at":"2026-01-01","assets":[{"id":9,"name":"app.apk","size":3}]}"""
+        val emptyRows = List(49) { """{"id":${it + 10},"tag_name":"empty","assets":[]}""" }
+        val first = (listOf(old) + emptyRows).joinToString(",", "[", "]")
+        val latest = old.replace("2026-01-01", "2026-02-01").replace("v99", "v1").replace(""""id":2""", """"id":3""")
+        val stops = ForgejoProvider({ "token" }) {
+            Reply(it, 200, listOf(first, "[$latest]")[requests.size]).also(requests::add)
+        }
+        assertEquals(2L, stops.current(source("forge", 0), true).single().id)
+        assertEquals(1, requests.size)
+
+        val empty = emptyRows.first()
+        for (headers in listOf(
+            mapOf("X-Total-Count" to "2"),
+            mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\"")
+        )) {
+            requests.clear()
+            val provider = ForgejoProvider({ "token" }) {
+                if (requests.isEmpty()) Reply(it, 200, "[$empty]", headers).also(requests::add)
+                else Reply(it, 200, "[$latest]").also(requests::add)
+            }
+            assertEquals(3L, provider.current(source("forge", 0), true).single().id)
+            assertEquals(2, requests.size)
+            assertTrue(requests.all { it.url.host == "forge.example" })
+        }
+    }
+
+    @Test fun forgejoTargetDistinguishesAnAbsentApkFromAnUnconfirmedRelease() {
+        val source = source("forge", 0)
+        val old = StoreRelease(7, "old", "2026-01", false,
+            listOf(ReleaseApk(8, "old.apk", 3, null, sourceKey = source.key, releaseId = 7)), sourceKey = source.key)
+        val missing = """{"id":7,"tag_name":"old"}"""
+        val empty = """{"id":7,"tag_name":"old","assets":[]}"""
+        for ((status, body) in listOf(503 to empty, 200 to missing, 200 to empty)) {
+            val paths = mutableListOf<String>()
+            val provider = ForgejoProvider({ "token" }) { url ->
+                paths += url.file
+                if (url.path.endsWith("/7")) Reply(url, status, body)
+                else Reply(url, 200, """[{"id":2,"tag_name":"v1","assets":[{"id":9,"name":"app.apk","size":3}]}]""",
+                    mapOf("Link" to "<https://ignored.invalid/>; rel=\"next\""))
+            }
+            val releases = provider.current(source.copy(history = listOf(old)), true, setOf(7))
+            assertEquals(2L, releases.normalReleases().single().id)
+            val checked = releases.single { it.id == 7L }
+            assertFalse(checked.current)
+            val confirmedEmpty = status == 200 && body == empty
+            assertEquals(confirmedEmpty, checked.assetsComplete)
+            assertEquals(if (confirmedEmpty) emptyList<ReleaseApk>() else old.assets, checked.assets)
+            assertEquals(listOf("/sub/api/v1/repos/owner/repo0/releases?limit=50&page=1",
+                "/sub/api/v1/repos/owner/repo0/releases/7"), paths)
+        }
     }
 
     @Test fun forgejoDownloadAcceptsStandardReleasePathOnThePinnedRepository() {

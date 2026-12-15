@@ -15,6 +15,61 @@ class ReleaseIntegrityFlowTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val filename = "Forge-Mobile-v0.7.0.apk"
 
+    @Test fun temporaryTargetFailureKeepsChecksumEvidenceForTheNextRefresh() {
+        val catalog = Catalog(context)
+        val repo = "checksum-fixture/tracked-${System.nanoTime()}"
+        val registration = catalog.register(null, repo, true)
+        val file = File(context.applicationInfo.sourceDir)
+        val info = Installation.describe(context, file)
+        val digest = sha256File(file)
+        val attachment = ChecksumAsset(10, 80, "", "before")
+        val apk = ReleaseApk(2, "app.apk", file.length(), digest, releaseId = 1, checksum = attachment,
+            checksumDownloadDigest = "b".repeat(64))
+        val previous = StoreRelease(1, "old", "2026-01", false, listOf(apk))
+        var unavailable = true
+        val api = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
+            override fun getResponseCode() = if (url.path.endsWith("/1") && unavailable) 503 else 200
+            override fun getInputStream() = (if (url.path.endsWith("/1")) {
+                """{"id":1,"tag_name":"old","published_at":"2026-01","assets":[{"id":2,"name":"app.apk","size":${file.length()},"digest":"sha256:$digest"},{"id":10,"name":"SHA256SUMS","size":80,"updated_at":"before","browser_download_url":"https://github.com/$repo/releases/download/old/SHA256SUMS","digest":"sha256:${"c".repeat(64)}"}]}"""
+            } else {
+                """[{"id":3,"tag_name":"new","published_at":"2026-02","assets":[{"id":4,"name":"app.apk","size":3}]}]"""
+            }).byteInputStream()
+            override fun disconnect() {}
+            override fun usingProxy() = false
+            override fun connect() {}
+        } }
+        val service = StoreService(context, catalog, api)
+        val integrity = service.integrity
+        val proof = ReleaseBinding(integrity.github(repo), 1, 2, apk.name, attachment, digest)
+        var saved: File? = null
+        try {
+            integrity.remember(listOf(proof))
+            catalog.update(registration) { it.copy(history = listOf(previous)) }
+            val staged = file.copyTo(File.createTempFile("checksum-tracked-", ".apk", context.cacheDir), overwrite = true)
+            saved = service.shelf.save(staged, apk.name, info, "GitHub Release", repo, "old", apk, bindings = listOf(proof))
+            assertTrue(integrity.permits(proof))
+
+            service.refresh(requireNotNull(catalog.get(repo)), inspectApks = false)
+            val interrupted = requireNotNull(catalog.get(repo))
+            val old = interrupted.history.single { it.id == 1L }
+            assertFalse(old.assetsComplete)
+            assertEquals(apk.checksumDownloadDigest, old.assets.single().checksumDownloadDigest)
+            assertFalse(integrity.permits(proof))
+            assertEquals(3L, interrupted.visible.single().id)
+
+            unavailable = false
+            service.refresh(interrupted, inspectApks = false)
+            val recovered = requireNotNull(catalog.get(repo))
+            assertTrue(recovered.history.single { it.id == 1L }.assetsComplete)
+            assertFalse(integrity.permits(proof))
+            catalog.update(recovered) { it.copy(history = it.visible) }
+            assertFalse(ReleaseIntegrity(context).permits(proof))
+        } finally {
+            saved?.let(service.shelf::delete)
+            catalog.remove(repo)
+        }
+    }
+
     @Test fun fallbackStillRequiresProofFromEarlierSourceWithEqualPriority() {
         val catalog = Catalog(context)
         val repo = "checksum-fixture/equal-priority"
