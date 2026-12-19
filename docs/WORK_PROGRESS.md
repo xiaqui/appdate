@@ -1,3 +1,7 @@
+## PR #37 AppDate 0.9.22/code39 着手（発注コメントID 7870377543）
+
+- 発注識別子 `PR37/7870377543/0e8c1ae6944b73bbb0d32137e337d2393cb1abbd`。基点main `6da54b3ea6bc47a5346a5a988fdeb08b993d16ff`。最新版と保存済みAPKのノート・検収表示を対象とする。
+
 ## 2026-12-19 AppDate 0.9.21/code38 発注準備（倫）
 
 - 基点main `334e66ee33751620d139db10c6fb510ea946c880`、branch `work/appdate-0921-ui`、TASK先頭の①②⑦⑪⑫のみ。社長と逐項確認・承認済み。
