@@ -69,6 +69,17 @@ AppDateは更新するために開く。APK操作ボタンは**「アップデ�
 
 自己承認・verify-preview・重CI・正式署名/配送/Release・merge禁止。
 
+### 2026-12-19 重CI #48 不合格による限定差戻し（PR #36・head 62f19dbf1cb5d6cb7c857d73f6e54e2061a2f3c0）
+
+[CI run 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) はverify成功、API23/24が各3件、API29/34が各4件の計装失敗。既存mainとの照合で製品回帰を確認したため差戻す。承認7868831694は取消7869149360、自動配送停止7868923172、verify-preview解除。発注7868339382は完了済み。既存PR・0.9.21/code38・合格済み仕様を維持し、次の4件だけ修正・検証する。
+
+1. **製品回帰（必須）** AutoUpdateFlowTest.metadataRefreshAndInspectionShareOneTransferWithSave:197、全APIで expected 0 / actual 75175 readsAfterTurnOff。mainのAutoUpdates.checkAndSaveでは自動保存ONで始めた確認にallowAutoSaveを渡すが、現headはactiveCheckだけを渡し、グローバル自動取得OFF切替を検査中の転送に反映しなくなった。旧allowAutoSave相当の停止条件と今回の登録別pause/revision条件を共存させる。初めから自動取得OFFなら従来通り許可回線で解析のみ、途中OFFなら直ちに後続read/保存を止め、再開は正常。停止中の明示個別確認は維持。既存assert（0 read、保存なし、再利用回数）を弱めない。
+2. **一括取得の中断契約** AutoUpdateFlowTest.bulkApprovalStopsBeforeTransferWhenInstalledVersionOrAssetChanges:326、全APIでguardedAllowedからUpdateDeferredが伝播。旧契約は承認変更を保留文字列で返す。早期中断そのものは正しいため撤回しない。例外/戻り値と既存呼出元の保留表示・集計、後片付け、保存なし、転送回数を照合し、必要最小限の契約整合を行う。取消/回線/署名等の既存安全条件を弱めない。製品修正とfixtureのみの調整を区別して報告する。
+3. **旧表示のfixture修正** PostPhaseTest.downloadResultAndCurrentAssetAreShownWithoutAnOldSavedStatus:352、全APIで旧ボタン「最新APKを取得」を期待している。承認済み新仕様「アップデート」に待機条件とassertを合わせる。他の未取得・旧状態非表示・保存物保持のassertを維持する。
+4. **通知fixtureの終了競合を切り分け** AutoUpdateFlowTest.notificationTapOpensConfirmationAndBootRestoresEligibility:380、API29/34でSavedShelf.deleteが失敗。MainActivityのファイル保護解除はonDestroy、fixtureはfinishとwaitForIdleSync後直ちに削除。Activity破棄完了や非同期処理との競合を確認し、必要なら確実なライフサイクル完了待ちをfixtureに追加。製品側の保護漏れが確認された場合だけ最小修正する。保護・削除安全条件を緩めない。原因未確定のまま例外握り潰しや固定sleepだけで合格にしない。
+
+前回までのノート照合・外部共有/通知の手動導線・明示インストール・トップ復帰・表示・pauseを保持。既存4件の検証を再利用し、追加の広範囲な仕組み、試験削除/skip、合格条件変更、workflow変更、版上げ、新規PRは禁止。利用可能な軽量試験（JUnit、Python、Kotlinコンパイル等）と失敗4件の根因/処置/検証結果を記録。計装を実行できない場合は明記。別担当の独立レビューと固定製品SHA/tree・指摘処置・原文をWORK_PROGRESSに記録し、完了通知で倫へ返す。論君は重CI・自己承認・verify-preview・署名/配送・mergeを行わない。倫が新headを再審査後、新規承認・ラベルによる新規CI run（元attempt成功要件、旧失敗runの再実行で代用しない）へ進む。
+
 ### 試験・完了条件
 
 - 既存の試験を再利用し、①同一GitHub ID改名/保存成功/失敗/表示・既存認証保存物、②停止/解除/旧登録・複数配布元・改名、全確認起点・一括除外・明示個別操作・通知、⑦新旧同一/未導入・未取得/保存済み・不適格/例外回線・複数APK、Release名優先順・両provider・追加通信なし、⑪単一/複数通知・対象版一致・ノート不明/オフライン・操作回数維持、⑫API23での名称/アイコン/画面横断トップ復帰・Back/実行中/通信起動なしを必要十分なfixture/軽量試験で検証。既存の更新時刻・保存整理・署名/ハッシュ/通知・配布元の回帰を確認。
