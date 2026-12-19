@@ -15,14 +15,14 @@ import java.util.concurrent.Future
 internal class LatestSingleFlight<T> {
     private data class Outcome<T>(val value: T)
     private val waiting = mutableMapOf<String, MutableList<(T) -> Unit>>()
-    private var latestKey: String? = null
-    private var latest: Outcome<T>? = null
+    private val results = LinkedHashMap<String, Outcome<T>>(16, 0.75f, true)
 
     fun request(key: String, executor: Executor, load: () -> T, deliver: (T) -> Unit) {
         var cached: Outcome<T>? = null
         var start = false
         synchronized(this) {
-            if (latestKey == key && latest != null) cached = latest
+            cached = results[key]
+            if (cached != null) Unit
             else {
                 val callbacks = waiting[key]
                 if (callbacks == null) {
@@ -36,8 +36,8 @@ internal class LatestSingleFlight<T> {
         executor.execute {
             val outcome = Outcome(load())
             val callbacks = synchronized(this) {
-                latestKey = key
-                latest = outcome
+                results[key] = outcome
+                while (results.size > 16) results.entries.iterator().run { next(); remove() }
                 waiting.remove(key).orEmpty()
             }
             callbacks.forEach { it(outcome.value) }
@@ -69,6 +69,7 @@ open class MainActivity : Activity() {
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
     private var notesFile: String? = null
+    private var notesKey: String? = null
     private var notesValue: String? = null
     private var notesLoaded = false
     private var autoInstall = false
@@ -425,8 +426,10 @@ open class MainActivity : Activity() {
     }
 
     private fun releaseNotes(file: File) {
-        if (notesFile != file.name) {
-            notesFile = file.name; notesValue = null; notesLoaded = false
+        val reference = shelf.releaseReference(file)
+        val key = reference?.fingerprint
+        if (notesFile != file.name || notesKey != key) {
+            notesFile = file.name; notesKey = key; notesValue = null; notesLoaded = false
         }
         val heading = TextView(this).apply { text = "リリースノート"; textSize = 18f }
         val body = TextView(this).apply {
@@ -434,11 +437,16 @@ open class MainActivity : Activity() {
             setTextIsSelectable(true)
         }
         panel.addView(heading); panel.addView(body)
+        if (reference == null) {
+            notesLoaded = true
+            body.text = "リリースノートはありません。"
+            return
+        }
         if (notesLoaded) return
-        releaseNotesRequests.request(file.absolutePath, worker,
+        releaseNotesRequests.request(reference.fingerprint, worker,
             { runCatching { StoreService(this, Catalog(this)).savedReleaseNotes(file) }.getOrNull() }) { value ->
             runOnUiThread {
-                if (!isDestroyed && notesFile == file.name) {
+                if (!isDestroyed && notesFile == file.name && notesKey == reference.fingerprint) {
                     notesValue = value; notesLoaded = true
                     if (body.parent === panel) body.text = value ?: "リリースノートはありません。"
                 }

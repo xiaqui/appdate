@@ -508,25 +508,20 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     fun savedReleaseNotes(file: File): String? {
         val reference = shelf.releaseReference(file) ?: return null
         val registration = catalog.get(reference.repo) ?: return null
-        val sources = catalog.sources(registration).filter { it.approved }
-        val candidates = reference.bindings.mapNotNull { binding ->
-            val origin = sources.firstOrNull { integrity.sameSource(integrity.sourceKey(it), binding.source) }
-                ?: return@mapNotNull null
-            NoteCandidate(origin, binding, origin.history.firstOrNull {
-                releaseMatches(reference.tag, binding, it)
-            })
+        val binding = reference.binding
+        val origin = catalog.sources(registration).filter { it.approved }.singleOrNull {
+            integrity.sameSource(integrity.sourceKey(it), binding.source)
+        } ?: return null
+        origin.history.firstOrNull { releaseMatches(reference.tag, binding, it) }?.let {
+            releaseNotesFor(reference.tag, binding, it)?.let { notes -> return notes }
         }
-        candidates.firstNotNullOfOrNull { candidate -> candidate.cached?.let {
-            releaseNotesFor(reference.tag, candidate.binding, it)
-        } }?.let { return it }
-        val selected = candidates.firstOrNull { it.cached != null } ?: candidates.firstOrNull() ?: return null
         val release = try {
-            provider(selected.source).releaseNotes(selected.source, selected.binding, reference.tag)
+            provider(origin).releaseNotes(origin, binding, reference.tag)
         } catch (e: Exception) {
             if (e is InterruptedException) throw e
             return null
         }
-        return releaseNotesFor(reference.tag, selected.binding, release)
+        return releaseNotesFor(reference.tag, binding, release)
     }
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, onCleanup: (Int) -> Unit = {}, progress: (String) -> Unit = {}, browsing: Boolean = false, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
@@ -647,9 +642,6 @@ internal fun releaseNotesFor(tag: String, binding: ReleaseBinding, release: Stor
     if (!releaseMatches(tag, binding, release)) return null
     return release.body.trim().take(16384).takeIf { it.isNotEmpty() }
 }
-
-private data class NoteCandidate(val source: DistributionSource, val binding: ReleaseBinding,
-    val cached: StoreRelease?)
 
 internal fun releaseMatches(tag: String, binding: ReleaseBinding, release: StoreRelease) =
     release.id == binding.releaseId && release.tag == tag &&

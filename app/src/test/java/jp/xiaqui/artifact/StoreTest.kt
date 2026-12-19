@@ -64,21 +64,38 @@ class StoreTest {
         assertFalse(isCatalogTop(false, false, null, null, "owner/repo", true))
     }
 
-    @Test fun releaseNotesSingleFlightCoalescesLoadingAndKeepsLatestNullResult() {
+    @Test fun savedReleaseOriginMustBeUniqueAndMatchTheRecordedAsset() {
+        val first = ReleaseBinding("forgejo|https://one.example|7", 3, 7, "app.apk", null)
+        val second = ReleaseBinding("github-id|9", 4, 8, "app.apk", null)
+        val identity = "${second.source}:${second.assetId}:42::2026"
+        assertEquals(second, savedReleaseBinding(identity, listOf(first, second)))
+        assertEquals(second, savedReleaseBinding(identity, listOf(second, first)))
+        assertNull(savedReleaseBinding("unknown:8:42::2026", listOf(first, second)))
+        assertNull(savedReleaseBinding(identity, listOf(second, second)))
+    }
+
+    @Test fun releaseNotesSingleFlightCoalescesAndKeepsBoundedPerReleaseResults() {
         val flight = LatestSingleFlight<String?>()
-        var pending: Runnable? = null
-        val executor = java.util.concurrent.Executor { pending = it }
+        val pending = mutableListOf<Runnable>()
+        val executor = java.util.concurrent.Executor { pending.add(it) }
         var loads = 0
         val values = mutableListOf<String?>()
-        flight.request("saved.apk", executor, { loads++; null }, values::add)
-        flight.request("saved.apk", executor, { loads++; "duplicate" }, values::add)
+        flight.request("release-a", executor, { loads++; null }, values::add)
+        flight.request("release-a", executor, { loads++; "duplicate" }, values::add)
         assertEquals(0, loads)
-        requireNotNull(pending).run()
+        pending.removeAt(0).run()
         assertEquals(1, loads)
         assertEquals(listOf(null, null), values)
-        flight.request("saved.apk", executor, { loads++; "repeat" }, values::add)
-        assertEquals(1, loads)
-        assertEquals(listOf(null, null, null), values)
+        flight.request("release-b", executor, { loads++; "b" }, values::add)
+        pending.removeAt(0).run()
+        flight.request("release-a", executor, { loads++; "repeat" }, values::add)
+        assertEquals(2, loads)
+        assertEquals(listOf(null, null, "b", null), values)
+
+        flight.request("same-file-new-release", executor, { loads++; "new" }, values::add)
+        pending.removeAt(0).run()
+        assertEquals(3, loads)
+        assertEquals("new", values.last())
     }
     @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
         val asset = ReleaseApk(10, "new.apk", 4, null)

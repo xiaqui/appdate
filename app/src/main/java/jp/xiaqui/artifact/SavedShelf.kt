@@ -30,14 +30,19 @@ internal class SavedShelf(private val context: Context,
     }
     private fun record(file: File) = runCatching { ledger.getString(file.name, null)?.let(::JSONObject) }.getOrNull()
 
-    internal data class ReleaseReference(val repo: String, val tag: String, val bindings: List<ReleaseBinding>)
+    internal data class ReleaseReference(val repo: String, val tag: String, val binding: ReleaseBinding) {
+        val fingerprint get() = listOf(repo, tag, binding.source, binding.releaseId.toString(),
+            binding.assetId.toString(), binding.name).joinToString("\u0000")
+    }
     fun releaseReference(file: File): ReleaseReference? = synchronized(lock) {
         if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile) return@synchronized null
         val row = record(file) ?: return@synchronized null
         val repo = row.optString("repo").takeIf { it.isNotBlank() } ?: return@synchronized null
-        ReleaseReference(catalog.canonical(repo), row.optString("tag"), bindings(row).filter {
+        val candidates = bindings(row).filter {
             it.releaseId > 0 && it.assetId > 0
-        })
+        }
+        val binding = savedReleaseBinding(row.optString("asset"), candidates) ?: return@synchronized null
+        ReleaseReference(catalog.canonical(repo), row.optString("tag"), binding)
     }
 
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
@@ -296,6 +301,9 @@ internal class SavedShelf(private val context: Context,
     }
     companion object { private val lock = repoDataLock; private val active=mutableMapOf<String,Int>() }
 }
+
+internal fun savedReleaseBinding(assetIdentity: String, bindings: List<ReleaseBinding>): ReleaseBinding? =
+    bindings.filter { assetIdentity.startsWith("${it.source}:${it.assetId}:") }.singleOrNull()
 
 internal fun newestReady(rows: List<Pair<File,ApkInfo>>): List<Pair<File,ApkInfo>> =
     rows.groupBy { it.second.pkg }.values.map { it.maxBy { row -> row.second.code } }
