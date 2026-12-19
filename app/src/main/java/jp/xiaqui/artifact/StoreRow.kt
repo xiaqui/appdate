@@ -8,7 +8,14 @@ internal data class StoreRow(val name: String, val versions: String, val status:
 internal fun appName(repo: String, metadata: List<ApkInfo>) =
     metadata.map { it.label }.distinct().singleOrNull() ?: repo
 
-internal fun registrationName(r: Registration): String = appName(r.repo,
+internal fun registrationFallbackName(r: Registration): String {
+    val source = r.sources.filter { it.approved }.minByOrNull { it.priority }?.repository
+    val repository = source ?: r.repo
+    return repository.substringAfterLast('/').takeIf { it.isNotBlank() &&
+        !it.matches(Regex("app-[0-9a-f]{16,}")) } ?: "アプリ"
+}
+
+internal fun registrationName(r: Registration): String = appName(registrationFallbackName(r),
     r.visible.firstOrNull()?.assets.orEmpty().mapNotNull { r.inspected[it.identity()] })
 
 internal fun displayOrder(registrations: List<Registration>): List<Registration> {
@@ -76,7 +83,7 @@ internal fun installedForUninspected(r: Registration, installed: (String) -> Apk
 internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, installed: (String) -> ApkInfo?): StoreRow {
     val assets = r.visible.firstOrNull()?.assets.orEmpty()
     val metadata = assets.mapNotNull { r.inspected[it.identity()] }
-    val name = appName(r.repo, metadata)
+    val name = appName(registrationFallbackName(r), metadata)
     val currentSelection = r.sources.isEmpty() || r.sourceSelectionCurrent
     val displayed = metadata.singleOrNull()?.takeIf { assets.size == 1 }
     val selected = displayed?.takeIf { currentSelection }

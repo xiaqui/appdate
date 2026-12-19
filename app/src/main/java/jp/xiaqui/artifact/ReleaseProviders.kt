@@ -41,6 +41,8 @@ internal interface ReleaseProvider {
     fun history(source: DistributionSource): List<StoreRelease>
     fun details(source: DistributionSource, releaseId: Long, tag: String): StoreRelease =
         throw ImportFailure("Release詳細を個別取得できません。")
+    fun releaseNotes(source: DistributionSource, binding: ReleaseBinding, tag: String): StoreRelease =
+        details(source, binding.releaseId, tag)
     fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk?
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
     fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray
@@ -54,6 +56,9 @@ internal class GitHubProvider(private val api: GitHubReleases) : ReleaseProvider
         withSource(source, api.history(ReleaseLink(source.repository, null, null, true)))
     override fun details(source: DistributionSource, releaseId: Long, tag: String): StoreRelease =
         browseDetails(source, StoreRelease(releaseId, tag, "", false, emptyList(), assetsComplete = false))
+    override fun releaseNotes(source: DistributionSource, binding: ReleaseBinding, tag: String): StoreRelease =
+        withSource(source, listOf(api.releaseNotes(ReleaseLink(source.repository, null, null, true),
+            binding.releaseId, tag, binding.assetId, binding.name))).single()
     override fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk? {
         val excluded = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
         val link = ReleaseLink(source.repository, null, null, true)

@@ -25,6 +25,15 @@ class StoreTest {
         assertTrue(automaticWorkAllowed(restored.copy(paused = false)))
     }
 
+    @Test fun forgejoOnlyRegistrationUsesReadableRepositoryFallbackInsteadOfInternalKey() {
+        val source = DistributionSource("forgejo|https://forge.example|7", PROVIDER_FORGEJO,
+            "https://forge.example", 7, "team/readable-app", 0)
+        val registration = Registration("app-0123456789abcdef012345", false, "1", sources = listOf(source))
+        assertEquals("readable-app", registrationName(registration))
+        assertEquals("readable-app", rowFor(registration, true) { null }.name.substringBefore(" · "))
+        assertEquals("アプリ", registrationFallbackName(registration.copy(sources = emptyList())))
+    }
+
     @Test fun releaseListNamePrefersApiNameThenSingleApkThenTag() {
         val asset = ReleaseApk(10, "AppDate-v1.apk", 4, null)
         assertEquals("配布名", releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset), name = "配布名")))
@@ -44,10 +53,32 @@ class StoreTest {
         assertNull(releaseNotesFor("v1", binding, exact.copy(body = "  ")))
     }
 
-    @Test fun topReturnRequestIsIgnoredOnlyWhileWorkIsActive() {
+    @Test fun topReturnRequestIsIgnoredWhileBusyAndTitleIsNoOpOnCatalogTop() {
         assertTrue(shouldReturnToTop(requested = true, busy = false))
         assertFalse(shouldReturnToTop(requested = true, busy = true))
         assertFalse(shouldReturnToTop(requested = false, busy = false))
+        assertTrue(isCatalogTop(false, false, null, null, null, false))
+        assertFalse(isCatalogTop(false, false, "owner/repo", null, null, false))
+        assertFalse(isCatalogTop(true, false, null, null, null, false))
+        assertFalse(isCatalogTop(false, true, null, null, null, false))
+        assertFalse(isCatalogTop(false, false, null, null, "owner/repo", true))
+    }
+
+    @Test fun releaseNotesSingleFlightCoalescesLoadingAndKeepsLatestNullResult() {
+        val flight = LatestSingleFlight<String?>()
+        var pending: Runnable? = null
+        val executor = java.util.concurrent.Executor { pending = it }
+        var loads = 0
+        val values = mutableListOf<String?>()
+        flight.request("saved.apk", executor, { loads++; null }, values::add)
+        flight.request("saved.apk", executor, { loads++; "duplicate" }, values::add)
+        assertEquals(0, loads)
+        requireNotNull(pending).run()
+        assertEquals(1, loads)
+        assertEquals(listOf(null, null), values)
+        flight.request("saved.apk", executor, { loads++; "repeat" }, values::add)
+        assertEquals(1, loads)
+        assertEquals(listOf(null, null, null), values)
     }
     @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
         val asset = ReleaseApk(10, "new.apk", 4, null)

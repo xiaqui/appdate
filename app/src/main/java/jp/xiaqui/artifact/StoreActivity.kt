@@ -37,6 +37,10 @@ internal fun Activity.installAppTitle(enabled: Boolean = true, action: () -> Uni
 
 internal fun shouldReturnToTop(requested: Boolean, busy: Boolean) = requested && !busy
 
+internal fun isCatalogTop(settings: Boolean, shelf: Boolean, selected: String?, releaseId: Long?,
+    historyRepo: String?, browsingHistory: Boolean) =
+    !settings && !shelf && selected == null && releaseId == null && historyRepo == null && !browsingHistory
+
 internal fun forgejoApprovalDialog(activity: Activity, report: ForgejoDiscoveryReport,
     approve: (List<ForgejoCandidate>) -> Unit): AlertDialog? {
     if (report.candidates.isEmpty()) return null
@@ -227,13 +231,15 @@ class StoreActivity : Activity() {
 
     private fun page(heading: String) {
         manualSummaryView = null
-        installAppTitle(!busy, ::top)
+        installAppTitle(!busy && !atTop(), ::top)
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,pad,pad,pad) }
         scroller = PullRefreshScrollView(this).apply { addView(panel) }
         setContentView(scroller)
         label(heading, true)
     }
+    private fun atTop() = isCatalogTop(settings, shelf, selected, releaseId, historyRepo, browsedHistory != null)
     private fun top() {
+        if (atTop()) return
         settings = false; shelf = false; selected = null; releaseId = null; releaseSourceKey = null
         historyRepo = null; browsedHistory = null; browsedInspected.clear(); offset = 0
         render()
@@ -325,17 +331,18 @@ class StoreActivity : Activity() {
         val infos = assets.mapNotNull { r.inspected[it.identity()] }
         val names = infos.map { it.label }.distinct().joinToString(" / ")
         val packages = infos.map { it.pkg }.distinct()
+        fun version(info: ApkInfo) = info.version.ifBlank { "版名未確認" }
         return buildString {
-            appendLine(names.ifBlank { "アプリ名未確認" } + " · " + r.repo)
+            appendLine(names.ifBlank { registrationFallbackName(r) })
             installedForUninspected(r) { Installation.installed(this@StoreActivity, it) }?.let {
-                appendLine("導入 ${it.version.ifBlank { "名称不明" }} (${it.code})")
+                appendLine("導入 ${version(it)}")
             }
             if (packages.size > 1) appendLine("複数パッケージ")
             if (latest != null) {
                 appendLine((if (r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent)) "最新APK" else "保存済み取得情報") + " · ${latest.tag} ${if (latest.preview) "（プレリリース）" else "（正式版）"}")
                 assets.take(4).forEach { a ->
                     val info = r.inspected[a.identity()]
-                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${it.version} (${it.code}) / ${Installation.status(this@StoreActivity, it)}" } ?: "未解析・判定不能"))
+                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${version(it)} / ${Installation.status(this@StoreActivity, it)}" } ?: "未解析・判定不能"))
                 }
                 if (assets.size > 4) appendLine("ほか ${assets.size - 4} 件")
             } else appendLine(if (r.fetched == 0L) "更新未確認" else "配布なし（対象APKなし）")
@@ -976,7 +983,7 @@ class StoreActivity : Activity() {
                             render()
                             if (removed > 0) android.widget.Toast.makeText(this, "古いAPKを${removed}件整理しました。",
                                 android.widget.Toast.LENGTH_SHORT).show()
-                            open(file)
+                            open(file, install = true)
                         }
                     }
                     if (saved != null) prepare(false)
@@ -1021,7 +1028,8 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun open(file: File) = startActivity(Intent(this, SavedActivity::class.java).putExtra("saved", file.name))
+    private fun open(file: File, install: Boolean = false) = startActivity(Intent(this, SavedActivity::class.java)
+        .putExtra("saved", file.name).putExtra("install", install))
     private fun library() {
         page("保存したAPK")
         label("1 APKは約${decimalMb(MAX_INPUT)}まで。同じアプリの安全な旧通常版は上位版の保存後に整理します。ほかは自分で削除できます。")

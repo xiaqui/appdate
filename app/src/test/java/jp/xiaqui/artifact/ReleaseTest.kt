@@ -166,6 +166,24 @@ class ReleaseTest {
         assertTrue(requests.last().url.path.endsWith("/releases/3"))
     }
 
+    @Test fun savedReleaseNoteMetadataUsesOneRequestAndNeverPagesAssets() {
+        val many = (0 until 30).joinToString(",", "[", "]") {
+            """{"id":${100 + it},"name":"other-$it.apk","size":3}"""
+        }
+        val body = """{"id":3,"tag_name":"v1","body":"notes","assets":$many}"""
+        val missing = service(Reply(200, body)).releaseNotes(publicLink, 3, "v1", 7, "app.apk")
+        assertTrue(missing.assets.isEmpty())
+        assertEquals(1, requests.size)
+        assertEquals("/repos/o/public/releases/3", requests.single().url.path)
+
+        requests.clear()
+        val exact = body.replace(many, publicAssets)
+        val found = service(Reply(200, exact)).releaseNotes(publicLink, 3, "v1", 7, "app.apk")
+        assertEquals("notes", releaseNotesFor("v1",
+            ReleaseBinding("github|https://github.com|1", 3, 7, "app.apk", null), found))
+        assertEquals(1, requests.size)
+    }
+
     @Test fun diagnosticsSeparateAnonymousDeniedAbsentAndInvalidAuth() {
         for (token in listOf(false, true)) {
             if (!token) auth.clear() else auth.use(link.repository, "fixtureSecret")

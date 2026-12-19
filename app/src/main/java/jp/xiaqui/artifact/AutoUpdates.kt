@@ -89,7 +89,8 @@ internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val ta
 }
 
 internal fun manualUpdate(r: Registration, api: Int, installed: (String) -> ApkInfo?): ManualUpdate? {
-    if (r.fetched == 0L || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
+    if (r.paused || r.fetched == 0L || r.error.isNotEmpty() ||
+        r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
     val release = r.visible.firstOrNull() ?: return null
     val asset = release.assets.singleOrNull() ?: return null
     if (asset.size !in 1..MAX_INPUT) return null
@@ -363,14 +364,22 @@ internal object AutoUpdates {
         checkActive: () -> Unit): CheckResult {
         val settings = AutoSettings(context)
         val autoSave = settings.downloadEnabled && allowAutomaticActions
-        val allowAutoSave = {
+        val activeCheck = {
             checkActive()
+            if (allowAutomaticActions) {
+                val current = service.catalog.get(initial.repo)
+                if (current == null || current.paused || !unchangedRegistration(initial, current))
+                    throw UpdateDeferred("登録変更または更新一時停止を反映しました。")
+            }
+        }
+        val allowAutoSave = {
+            activeCheck()
             if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
         }
         val result = StoreService.CheckedDownload().use { checked ->
             service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }, progress = progress,
                 network = network ?: { networkState(context) },
-                checkActive = if (autoSave) allowAutoSave else checkActive)
+                checkActive = if (allowAutomaticActions) activeCheck else checkActive)
             val current = service.catalog.get(initial.repo)
             if (current == null || !unchangedRegistration(initial, current))
                 return@use CheckResult(null, "登録が確認中に変更されました。", failed = true)

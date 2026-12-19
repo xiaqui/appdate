@@ -8,8 +8,42 @@ import android.os.Bundle
 import android.widget.*
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+
+internal class LatestSingleFlight<T> {
+    private data class Outcome<T>(val value: T)
+    private val waiting = mutableMapOf<String, MutableList<(T) -> Unit>>()
+    private var latestKey: String? = null
+    private var latest: Outcome<T>? = null
+
+    fun request(key: String, executor: Executor, load: () -> T, deliver: (T) -> Unit) {
+        var cached: Outcome<T>? = null
+        var start = false
+        synchronized(this) {
+            if (latestKey == key && latest != null) cached = latest
+            else {
+                val callbacks = waiting[key]
+                if (callbacks == null) {
+                    waiting[key] = mutableListOf(deliver)
+                    start = true
+                } else callbacks += deliver
+            }
+        }
+        cached?.let { deliver(it.value); return }
+        if (!start) return
+        executor.execute {
+            val outcome = Outcome(load())
+            val callbacks = synchronized(this) {
+                latestKey = key
+                latest = outcome
+                waiting.remove(key).orEmpty()
+            }
+            callbacks.forEach { it(outcome.value) }
+        }
+    }
+}
 
 open class MainActivity : Activity() {
     private val worker = Executors.newCachedThreadPool()
@@ -37,6 +71,7 @@ open class MainActivity : Activity() {
     private var notesFile: String? = null
     private var notesValue: String? = null
     private var notesLoaded = false
+    private var autoInstall = false
     private val storeDir get() = shelf.dir
 
     override fun onCreate(state: Bundle?) {
@@ -44,6 +79,7 @@ open class MainActivity : Activity() {
         installAttempt = lastNonConfigurationInstance as? InstallAttempt
         lastInstallRequest = state?.getInt("lastInstallRequest", INSTALL_REQUEST_BASE) ?: INSTALL_REQUEST_BASE
         pendingInstallRequest = state?.getInt("pendingInstallRequest") ?: 0
+        autoInstall = state?.getBoolean("autoInstall") ?: intent.getBooleanExtra("install", false)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val root = File(cacheDir, "imports")
         if (!started) {
@@ -82,6 +118,7 @@ open class MainActivity : Activity() {
         super.onSaveInstanceState(state)
         state.putInt("lastInstallRequest", lastInstallRequest)
         state.putInt("pendingInstallRequest", pendingInstallRequest)
+        state.putBoolean("autoInstall", autoInstall)
         state.putString("apk", saved?.name)
         state.putString("diagnostic", diagnostic)
         state.putParcelable("source", source?.takeIf { it.scheme == "content" })
@@ -350,35 +387,41 @@ open class MainActivity : Activity() {
         text(file.name)
         text(message)
         releaseNotes(file)
-        button("標準インストーラで開く") {
-            clearInstallAttempt()
-            val settings = Installation.permissionSettings(this)
-            when {
-                android.os.Build.VERSION.SDK_INT == 23 -> {
-                    val attempt = InstallAttempt(file.name)
-                    installAttempt = attempt
-                    if (resumed) attempt.onSuccess = ::offerInstalledApp
-                    SessionResult.attempts[attempt.callbackAction] = attempt
-                    work("標準インストーラに転送中…", {
-                        requestMarshmallowInstall(this, file, attempt)
-                    }) { confirm(file, metadata) }
-                }
-                settings != null -> work("保存したAPKを再照合中…", {
-                    shelf.forInstall(file) { settings }
-                }) { launch(it, SETTINGS) }
-                else -> work("保存したAPKを再照合中…", {
-                    shelf.forInstall(file) { target -> Installation.installer(this, file) to target }
-                }) { (installer, target) ->
-                    val request = ++lastInstallRequest
-                    pendingInstallRequest = request
-                    installAttempt = InstallAttempt(file.name, request, target)
-                    if (!launch(installer, request)) clearInstallAttempt()
-                }
-            }
-        }
+        button("標準インストーラで開く") { startInstaller(file, metadata) }
         button("他のファイルを開く") { source = null; home() }
         text(diagnostic)
         offerInstalledApp()
+        if (autoInstall) {
+            autoInstall = false
+            startInstaller(file, metadata)
+        }
+    }
+
+    private fun startInstaller(file: File, metadata: String) {
+        clearInstallAttempt()
+        val settings = Installation.permissionSettings(this)
+        when {
+            android.os.Build.VERSION.SDK_INT == 23 -> {
+                val attempt = InstallAttempt(file.name)
+                installAttempt = attempt
+                if (resumed) attempt.onSuccess = ::offerInstalledApp
+                SessionResult.attempts[attempt.callbackAction] = attempt
+                work("標準インストーラに転送中…", {
+                    requestMarshmallowInstall(this, file, attempt)
+                }) { confirm(file, metadata) }
+            }
+            settings != null -> work("保存したAPKを再照合中…", {
+                shelf.forInstall(file) { settings }
+            }) { launch(it, SETTINGS) }
+            else -> work("保存したAPKを再照合中…", {
+                shelf.forInstall(file) { target -> Installation.installer(this, file) to target }
+            }) { (installer, target) ->
+                val request = ++lastInstallRequest
+                pendingInstallRequest = request
+                installAttempt = InstallAttempt(file.name, request, target)
+                if (!launch(installer, request)) clearInstallAttempt()
+            }
+        }
     }
 
     private fun releaseNotes(file: File) {
@@ -392,12 +435,12 @@ open class MainActivity : Activity() {
         }
         panel.addView(heading); panel.addView(body)
         if (notesLoaded) return
-        worker.execute {
-            val value = runCatching { StoreService(this, Catalog(this)).savedReleaseNotes(file) }.getOrNull()
+        releaseNotesRequests.request(file.absolutePath, worker,
+            { runCatching { StoreService(this, Catalog(this)).savedReleaseNotes(file) }.getOrNull() }) { value ->
             runOnUiThread {
-                if (!isDestroyed && notesFile == file.name && body.parent === panel) {
+                if (!isDestroyed && notesFile == file.name) {
                     notesValue = value; notesLoaded = true
-                    body.text = value ?: "リリースノートはありません。"
+                    if (body.parent === panel) body.text = value ?: "リリースノートはありません。"
                 }
             }
         }
@@ -496,6 +539,7 @@ open class MainActivity : Activity() {
 
     companion object {
         private var started = false
+        private val releaseNotesRequests = LatestSingleFlight<String?>()
         private const val PICK = 1
         private const val SETTINGS = 2
         private const val INSTALL_REQUEST_BASE = 100
