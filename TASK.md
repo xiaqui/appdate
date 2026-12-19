@@ -6,7 +6,7 @@
 
 ## 完了：0.9.20/code37 更新確認共通化・復帰時確認・不要な保存履歴の廃止（2026-12-15）
 
-- [PR #35](https://github.com/xiaqui/appdate/pull/35)、検収head `1e33f8b491fc3640e2f19a13f4a77ebee569714a`、merge `ef463d2652803fd82cdcd51a74371641050df2fc`。[実機総合承認](https://github.com/xiaqui/appdate/pull/35#issuecomment-7726608222)。[CI 49464541826](https://github.com/xiaqui/appdate/actions/runs/49464541826) verify/API23/24/29/34全成功、[配送 49465228537](https://github.com/xiaqui/appdate/actions/runs/49465228537) 全成功。[v0.9.20](https://github.com/xiaqui/appdate/releases/tag/v0.9.20) のtag/head・APK SHA-256 `df69eaec0f68a25841519748c1a4a19bcbb82278336213e4fbe6d29605424d6a` はmerge前後一致。③⑤実機OK。④は総合承認済みだが写真の起点が定期であり、定期OFFの復帰単独は補足検収。速度の定量測定・失敗1件の根因は未確認。旧実行仕様は[固定版TASK](https://github.com/xiaqui/appdate/blob/e361fcab8e433ea6e6204d427cc51f7870fbc0e0/TASK.md)に保持し、再実行禁止。
+- [PR #35](https://github.com/xiaqui/appdate/pull/35)、検収head `1e33f8b491fc3640e2f19a13f4a77ebee569714a`、merge `ef463d2652803fd82cdcd51a74371641050df2fc`。[実機総合承認](https://github.com/xiaqui/appdate/pull/35#issuecomment-7726608222)。[CI 49464541826](https://github.com/xiaqui/appdate/actions/runs/49464541826) verify/API23/24/29/34全成功、[配送 49465228537](https://github.com/xiaqui/appdate/actions/runs/49465228537) 全成功。[v0.9.20](https://github.com/xiaqui/appdate/releases/tag/v0.9.20) のtag/head・APK SHA-256 `df69eaec0f68a25841519748c1a4a19bcbb82278336213e4fbe6d29605424d6a` はmerge前後一致。③⑤実機OK。④も[2026-12-19 社長補足検収](https://github.com/xiaqui/appdate/pull/35#issuecomment-7859674171)により良好動作・補足検収完了（社長報告、独立再照合なし）。速度の定量測定・失敗1件の根因は未確認。旧実行仕様は[固定版TASK](https://github.com/xiaqui/appdate/blob/e361fcab8e433ea6e6204d427cc51f7870fbc0e0/TASK.md)に保持し、再実行禁止。
 
 ## 完了：0.9.19/code36 Release履歴取得の簡素化（2026-12-15）
 
