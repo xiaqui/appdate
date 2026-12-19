@@ -350,6 +350,8 @@ class PostPhaseTest {
             }
             assertTrue(currentState.toString(), "未取得・有効な保存APKなし" in currentState)
             assertTrue("アップデート" in currentState)
+            assertTrue(currentState.indexOf("変更内容") in 0 until currentState.indexOf("アップデート"))
+            assertTrue(currentState.indexOf("実機検収ポイント ▼") > currentState.indexOf("アップデート"))
             assertFalse(currentState.any { it.contains("自動/一括取得：保存済み") })
             assertTrue(saved.isFile)
         } finally {

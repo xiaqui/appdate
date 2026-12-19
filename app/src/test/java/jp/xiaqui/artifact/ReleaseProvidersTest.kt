@@ -220,6 +220,7 @@ class ReleaseProvidersTest {
         val current = provider("[$preview,$stable]").current(source, includePreviews = false)
         assertEquals(2L, current.single().id)
         assertEquals("", current.single().body)
+        assertEquals(ReleaseNoteText("release details"), current.single().note)
         assertEquals(1, requests.size)
 
         requests.clear()

@@ -120,6 +120,7 @@ class AndroidFlowTest {
                     scenario.recreate()
                     scenario.onActivity { current = it }
                     awaitView(instrumentation, current, "標準インストーラで開く")
+                    awaitView(instrumentation, current, "実機検収ポイント ▲")
                     scenario.onActivity { assertEquals(attemptsBefore, SessionResult.attempts.keys) }
                     assertEquals(0, monitor.hits)
                 }

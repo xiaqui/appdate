@@ -204,11 +204,12 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return inspected.filterKeys(retained::contains).toMutableMap()
     }
 
-    private fun freshnessContext(r: Registration, source: DistributionSource): String {
-        val record = if (source.provider == PROVIDER_GITHUB) vault.githubVersion(source.repository)
-            else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
-        return listOf(source.key, source.repository, source.authKey, r.previews, record).joinToString("|")
-    }
+    private fun noteAuthVersion(source: DistributionSource): String =
+        if (source.provider == PROVIDER_GITHUB) vault.githubVersion(source.repository)
+        else vault.recordVersion("@source:${source.authKey.ifBlank { source.key }}")
+
+    private fun freshnessContext(r: Registration, source: DistributionSource): String =
+        listOf(source.key, source.repository, source.authKey, r.previews, noteAuthVersion(source)).joinToString("|")
 
     fun refreshOnNetwork(r: Registration, checked: CheckedDownload? = null, progress: (String) -> Unit = {},
         network: () -> NetworkState = { networkState(context) }, checkActive: () -> Unit = {}) {
@@ -227,6 +228,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         try {
             val source = catalog.sources(r).single()
             val config = freshnessContext(r, source)
+            val notesAuth = noteAuthVersion(source)
             progress("Release一覧を取得中…")
             checkActive()
             val history = api.current(r.link, r.previews, r.history, trackedReleaseIds(source))
@@ -258,6 +260,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             }
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val now = System.currentTimeMillis()
+            if (latest != null && catalog.get(r.repo)?.revision == r.revision)
+                rememberReleaseNote(ReleaseNoteObservation(source, notesAuth, latest))
             catalog.update(r) {
                 it.copy(history = history, checked = now, fetched = now, freshnessContext = config,
                     error = errors.joinToString("\n", prefix = if (errors.isEmpty()) "" else "$APK_INSPECTION_FAILED · "), inspected = known,
@@ -355,11 +359,13 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         progress: (String) -> Unit, checkActive: () -> Unit, inspectAllowed: () -> Unit) {
         var current = catalog.get(r.repo) ?: r
         val keys = catalog.sources(current).filter { it.approved }.sortedBy { it.priority }.map { it.key }
+        val notes = mutableMapOf<String, ReleaseNoteObservation>()
         for (key in keys) {
             val original = catalog.sources(current).firstOrNull { it.key == key && it.approved } ?: continue
             var updated = original
             try {
                 val config = freshnessContext(current, original)
+                val notesAuth = noteAuthVersion(original)
                 progress("Release一覧を取得中…")
                 checkActive()
                 var history = provider(original).current(original, current.previews, trackedReleaseIds(original))
@@ -403,6 +409,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                     }
                 }
                 val now = System.currentTimeMillis()
+                val observed = history.normalReleases().firstOrNull { current.previews || !it.preview }
+                if (observed?.note != null) notes[key] = ReleaseNoteObservation(original, notesAuth, observed)
                 updated = original.copy(history = history, inspected = known, checked = now,
                     fetched = now, freshnessContext = config, error = errors.joinToString("\n", prefix = if (errors.isEmpty()) "" else "$APK_INSPECTION_FAILED · "))
             } catch (e: Exception) {
@@ -411,6 +419,10 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             }
             current = catalog.replaceSourceState(current, updated)
         }
+        val target = catalog.get(r.repo)?.let(::latestNotesTarget)
+        val observation = target?.let { notes[it.source.key] }
+        if (target != null && observation != null && releaseMatches(target.tag, target.binding, observation.release))
+            rememberReleaseNote(observation)
     }
 
     private fun upgradeDescriptor(r: Registration, a: ReleaseApk, allowed: () -> Unit): Pair<Registration, ReleaseApk>? {
@@ -505,24 +517,66 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             requiredProofs = failedSourceProofs(r, origin, a), expectedInfo = r.inspected[a.identity()])
     }
 
-    fun savedReleaseNotes(file: File): String? {
-        val reference = shelf.releaseReference(file) ?: return null
-        val registration = catalog.get(reference.repo) ?: return null
-        val binding = reference.binding
-        val origin = catalog.sources(registration).filter { it.approved }.singleOrNull {
-            integrity.sameSource(integrity.sourceKey(it), binding.source)
+    private data class ReleaseNoteObservation(val source: DistributionSource, val auth: String, val release: StoreRelease)
+
+    private fun rememberReleaseNote(observation: ReleaseNoteObservation) {
+        val (source, auth, release) = observation
+        val note = release.note ?: return
+        val asset = release.assets.singleOrNull() ?: return
+        if (asset.releaseId != release.id || !source.approved || auth != noteAuthVersion(source)) return
+        val key = releaseNoteKey(source, binding(source, asset), release.tag, auth)
+        releaseNoteRequests.remember(key, NoteResult.Available(note))
+    }
+
+    fun latestNotesTarget(r: Registration): ReleaseNotesTarget? {
+        if (!r.sourceSelectionCurrent) return null
+        val release = r.visible.firstOrNull() ?: return null
+        val asset = release.assets.singleOrNull() ?: return null
+        if (asset.releaseId != release.id || release.id <= 0 || asset.id <= 0) return null
+        val source = catalog.sources(r).singleOrNull {
+            it.approved && (it.key == asset.sourceKey ||
+                r.sources.isEmpty() && asset.sourceKey == PROVIDER_GITHUB && it.provider == PROVIDER_GITHUB)
         } ?: return null
-        origin.history.firstOrNull { releaseMatches(reference.tag, binding, it) }?.let {
-            releaseNotesFor(reference.tag, binding, it)?.let { notes -> return notes }
+        if (source.freshnessContext.isNotEmpty() && source.freshnessContext != freshnessContext(r, source)) return null
+        return ReleaseNotesTarget(r.repo, source, binding(source, asset), release.tag, noteAuthVersion(source))
+    }
+
+    fun savedNotesTarget(file: File): ReleaseNotesTarget? {
+        val reference = shelf.releaseReference(file) ?: return null
+        val r = catalog.get(reference.repo) ?: return null
+        val origin = catalog.sources(r).singleOrNull {
+            it.approved && integrity.sameSource(integrity.sourceKey(it), reference.binding.source)
+        } ?: return null
+        return ReleaseNotesTarget(r.repo, origin, reference.binding, reference.tag, noteAuthVersion(origin))
+    }
+
+    fun loadReleaseNote(target: ReleaseNotesTarget): NoteResult {
+        fun stillAuthorized(): Boolean {
+            val r = catalog.get(catalog.canonical(target.repo)) ?: return false
+            val origin = catalog.sources(r).singleOrNull {
+                it.approved && it.key == target.source.key && it.repository == target.source.repository &&
+                    it.authKey == target.source.authKey
+            } ?: return false
+            return noteAuthVersion(origin) == target.auth
         }
+        if (!stillAuthorized()) return NoteResult.Failed
         val release = try {
-            provider(origin).releaseNotes(origin, binding, reference.tag)
+            provider(target.source).releaseNotes(target.source, target.binding, target.tag)
         } catch (e: Exception) {
             if (e is InterruptedException) throw e
-            return null
+            return NoteResult.Failed
         }
-        return releaseNotesFor(reference.tag, binding, release)
+        if (!stillAuthorized()) return NoteResult.Failed
+        if (!releaseMatches(target.tag, target.binding, release)) return NoteResult.Missing
+        return release.note?.let { NoteResult.Available(it) } ?: NoteResult.Missing
     }
+
+    fun savedReleaseNotes(file: File): String? {
+        val target = savedNotesTarget(file) ?: return null
+        return (releaseNoteRequests.value(target.key) as? NoteResult.Available
+            ?: loadReleaseNote(target) as? NoteResult.Available)?.note?.text?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, onCleanup: (Int) -> Unit = {}, progress: (String) -> Unit = {}, browsing: Boolean = false, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
@@ -654,4 +708,4 @@ internal fun releaseNotesFor(tag: String, binding: ReleaseBinding, release: Stor
 
 internal fun releaseMatches(tag: String, binding: ReleaseBinding, release: StoreRelease) =
     release.id == binding.releaseId && release.tag == tag &&
-        release.assets.any { it.id == binding.assetId && it.name == binding.name }
+        release.assets.count { it.id == binding.assetId && it.name == binding.name } == 1

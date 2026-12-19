@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission"/>
     <queries><intent><action android:name="android.intent.action.INSTALL_PACKAGE"/><data android:scheme="content" android:mimeType="application/vnd.android.package-archive"/></intent></queries>
-    <application android:name=".AppDateApplication" android:label="AppDate (Center)"
+    <application android:name=".AppDateApplication" android:label="AppDate Center"
         android:icon="@drawable/ic_appdate_center" android:roundIcon="@drawable/ic_appdate_center"
         android:theme="@android:style/Theme.Material.Light" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config">

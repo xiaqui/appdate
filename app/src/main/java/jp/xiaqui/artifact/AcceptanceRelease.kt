@@ -80,7 +80,7 @@ internal class CurrentReleases(private val includePreviews: Boolean, prior: List
         }
         val candidate = latest
         val observed = retained.values.filter { it.id != candidate?.id }.map {
-            if (it.legacyAcceptance) it else it.copy(current = false)
+            if (it.legacyAcceptance) it.copy(note = null) else it.copy(current = false, note = null)
         } + listOfNotNull(candidate)
         val guarded = retainRemovedAcceptance(observed, prior)
         val present = guarded.map { it.id }.toSet()
@@ -90,7 +90,7 @@ internal class CurrentReleases(private val includePreviews: Boolean, prior: List
             val previous = priorById[id] ?: StoreRelease(id, "", "", false, emptyList())
             val observed = id in seen
             previous.copy(current = false, assets = if (observed) emptyList() else previous.assets,
-                body = "", assetsComplete = observed)
+                body = "", assetsComplete = observed, note = null)
         }
     }
 }

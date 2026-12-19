@@ -102,6 +102,9 @@ class ReleaseTest {
         val current = currentApi.current(link, includePreviews = false)
         assertEquals(listOf(1L, 4L), current.map { it.id })
         assertEquals("", current.last().body)
+        assertEquals(ReleaseNoteText("changes and tests"), current.last().note)
+        assertNull(current.first().note)
+        assertFalse(CatalogCodec.encode(Registration("o/r", true, "r", history = current)).contains("changes and tests"))
         assertEquals(1, requests.size)
 
         requests.clear()

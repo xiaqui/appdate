@@ -283,7 +283,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         val selection = CurrentReleases(includePreviews, prior, tracked)
         releaseRows(link) { row ->
             selection.visit(row.getLong("id"), row.getString("tag_name"), row.optBoolean("prerelease")) {
-                storeRelease(link, row, includeBody = false)
+                storeRelease(link, row, includeBody = false)?.copy(note = jsonReleaseNote(row))
             }
         }
         return selection.result(prior) { id ->
@@ -346,7 +346,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         }.orEmpty()
         return StoreRelease(releaseId, tag, row.optString("published_at", row.optString("created_at")),
             row.optBoolean("prerelease"), assets, body = row.optString("body"),
-            name = row.optString("name"))
+            name = row.optString("name"), note = jsonReleaseNote(row))
     }
 
     private fun apkRows(rows: List<JSONObject>, releaseId: Long, link: ReleaseLink, tag: String?) = rows.mapNotNull { row ->

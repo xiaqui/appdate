@@ -100,8 +100,8 @@ class AutoUpdateFlowTest {
             override fun getResponseCode() = 200
             override fun getInputStream(): java.io.InputStream {
                 requests.add(url.path)
-                return """{"id":81,"tag_name":"v1","body":"notes","assets":[{"id":91,"name":"app.apk","size":42}]}"""
-                    .byteInputStream()
+                val release = """{"id":81,"tag_name":"v1","body":"notes","assets":[{"id":91,"name":"app.apk","size":42}]}"""
+                return (if (url.path.endsWith("/releases")) "[$release]" else release).byteInputStream()
             }
             override fun disconnect() {}
             override fun connect() {}
@@ -139,6 +139,19 @@ class AutoUpdateFlowTest {
                 record(asset, binding, binding)
                 assertNull(service.savedReleaseNotes(file))
                 assertTrue(requests.isEmpty())
+                record(asset, binding)
+                service.refresh(catalog.get(repo)!!, inspectApks = false)
+                assertEquals(listOf("/repos/$repo/releases"), requests)
+                val latest = requireNotNull(service.latestNotesTarget(catalog.get(repo)!!))
+                val savedTarget = requireNotNull(service.savedNotesTarget(file))
+                assertEquals(latest.key, savedTarget.key)
+                assertEquals(NoteResult.Available(ReleaseNoteText("notes")), releaseNoteRequests.value(latest.key))
+                assertEquals("notes", service.savedReleaseNotes(file))
+                assertEquals(1, requests.size)
+                catalog.remove(repo)
+                assertNull(service.savedNotesTarget(file))
+                assertEquals(NoteResult.Failed, service.loadReleaseNote(latest))
+                assertEquals(1, requests.size)
             } finally {
                 shelf.delete(file)
                 catalog.remove(repo)
