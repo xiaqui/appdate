@@ -22,6 +22,17 @@
 - 対象コメントがxiaquiによるトップレベルConversationコメントで、本文が空白・改行・装飾なしの `WORK_PILOT_START` と完全一致することを確認した。開始headは `a776a7aa91dae0f8b5fd3e3975af021ec023c1c9`。PRコメント、branch、既存の本記録に同じ発注IDの開始・完了がないことを確認した。
 - 現行TASKの「2026-12-19 倫の意図審査差戻し」だけを対象とし、既存0.9.21/code38実装を維持して⑦a・⑦b/c・⑪・⑫bの不一致と①②の証拠不足を最小修正する。対象外項目、新規PR、実装やり直し、自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
 
+### PR #36 意図審査差戻し Auto Dev完了（発注コメントID 7863760433）
+
+- 最終製品・独立レビュー固定headは `4c2a337b585a6d3a85eedf1511a7d291b52f409e`（tree `eea884daae70e6858c86d87e8002c7f40502d735`）。この後の完了記録commitは文書だけで、PR完了通知にbranchの最終headを記す。開始headから14ファイル、+266/-78。0.9.21/code38、applicationId、minSdk23、既存署名・保存形式を維持した。
+- ⑦a：明示した「アップデート」「インストール」だけが、取得・検査・保存または保存済み照合後に既存API23 Session/API24+経路を自動開始する。通知・保存APK一覧は従来どおりリリースノートを表示して手動開始。例外回線、提供元許可、OS同意、結果照合は維持し、README/RELEASEを一致させた。
+- ⑦b/c・⑫b：内部`app-…`の代わりに承認済み配布元repo名を用い、通常詳細はversionNameを優先する。トップ状態を明示判定し、共通タイトルはトップ上で結線せず、`top()`も完全no-opとした。Release名優先順、内部識別・versionCode比較、既存Activity再利用は維持した。
+- ⑪：保存台帳のasset identityから実際のsource/Release/Asset bindingを一意に1件だけ選ぶ。不一致・重複時は通信せず、既存本文がなければそのRelease metadataだけ通常1要求、共通PAT拒否時は既存の安全な匿名fallbackを含め例外最大2要求。別binding、全Asset一覧、履歴、APKへfallbackしない。Release/Asset指紋単位の16件有界プロセス内single-flight/result cacheでA→B→A、再描画、同名path別Release、古いcallbackを分離し、新しい永続台帳は追加していない。
+- ①は既存RepoMigrationの同一ID改名・失敗・認証/保存保持fixtureを確認し、元の実機症状の根因は再現できず未確定のまま。②は処理途中pauseを各配布元要求前と一括取得の転送・保存前にも再確認し、後続通信・自動保存・通知を止める。停止中候補を一括から除外し、個別明示確認は使えても自動保存/通知しない。解除後は既存選定へ復帰する。
+- 軽量確認：`python3 -m unittest discover -s tools` 36件成功（修正前後とも再実行）、main XML全件構文解析成功、`git diff --check`成功、`tools/delivery_version.py`でcode38/0.9.21を確認。保存元binding順逆転/重複、Release metadata 1要求/Asset pagingなし、A→B→A/同名path別Release、トップ状態、内部ID代替、paused候補のJUnit fixtureを追加した。作業環境にGradle wrapper/Android SDKがないためJUnit、API23/24+実機、Activity再生成・実通信は未実施で、未実施を合格扱いしない。
+- 独立レビュー担当は `/root/pr36_rework_review`。初回固定head `66335fb7e68cef55bd96d07498d88a3e74f27ec5` でP1を2件（複数bindingから保存元を一意にしない点、pathだけの単一結果cache）指摘。上記の保存元1件化・指紋別有界cacheへ修正した。再レビュー原文：**「P0/P1/P2なし。再レビュー合格。」** 固定head/treeは本節冒頭。Copilot専用レビュー要求経路はこの実行環境にないため、担当識別可能な別担当レビューを使用した。
+- 未実施：自己承認、倫の意図審査、`verify-preview`等の重いCI、正式署名、正式配送、Release公開、merge。倫の再審査へ引き継ぐ。
+
 ## 2026-12-09　AppDate 0.9.13/code30　Draft PR #25
 
 - API 23はセッションIDと試行を対応させ、最終成功と元画面の前景復帰を確認する。API 24以降は標準インストーラのActivity結果を試行ごとに受け取る。Android 7のAOSP実装を確認し、旧結果欄の公開ステータス0も成功のActivity結果と組み合わせて扱う。
