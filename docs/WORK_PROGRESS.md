@@ -3,6 +3,11 @@
 - 基点main `334e66ee33751620d139db10c6fb510ea946c880`、branch `work/appdate-0921-ui`、TASK先頭の①②⑦⑪⑫のみ。社長と逐項確認・承認済み。
 - D案の縮小参照をdocs/assetsへ保存。製品実装・軽量試験・独立レビューは未着手。論君は発注コメントID、最新head、段階保存、試験とレビューの証拠を本書に追記する。重CI・正式配送・mergeは倫担当。
 
+### PR #36 AppDate Auto Dev開始
+
+- 発注コメントID `7860902402`、開始head `05ffb27d24122ae1df290012ee636f72d829cc85`、基点main `334e66ee33751620d139db10c6fb510ea946c880`、TASK blob `55540d47b99483d052273263b2b5eada34e9821c`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、branchと本記録に同じ発注IDの開始・完了がないことを確認して着手した。
+- 現行TASK先頭の0.9.21/code38（①②⑦⑪⑫）のみを対象とする。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
 ## 2026-12-09　AppDate 0.9.13/code30　Draft PR #25
 
 - API 23はセッションIDと試行を対応させ、最終成功と元画面の前景復帰を確認する。API 24以降は標準インストーラのActivity結果を試行ごとに受け取る。Android 7のAOSP実装を確認し、旧結果欄の公開ステータス0も成功のActivity結果と組み合わせて扱う。
