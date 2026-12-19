@@ -345,11 +345,11 @@ class PostPhaseTest {
                 inst.runOnMainSync {
                     currentState = all(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
                 }
-                if ("最新APKを取得" in currentState) break
+                if ("アップデート" in currentState) break
                 Thread.sleep(40)
             }
             assertTrue(currentState.toString(), "未取得・有効な保存APKなし" in currentState)
-            assertTrue("最新APKを取得" in currentState)
+            assertTrue("アップデート" in currentState)
             assertFalse(currentState.any { it.contains("自動/一括取得：保存済み") })
             assertTrue(saved.isFile)
         } finally {

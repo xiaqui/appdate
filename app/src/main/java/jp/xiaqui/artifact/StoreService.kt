@@ -555,13 +555,22 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         runCatching { update.takeIf { saved(registration, update.asset) == null } }.getOrNull()
     }
 
+    private class ManualApprovalChanged : UpdateDeferred("承認した更新対象が変更または一時停止されました。")
+
     fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, approval: ManualUpdate? = null,
+        allowed: () -> Unit): String = try {
+        prepareUpdateLocked(r, checked, approval, allowed)
+    } catch (e: ManualApprovalChanged) {
+        "保留（${e.message}）"
+    }
+
+    private fun prepareUpdateLocked(r: Registration, checked: CheckedDownload?, approval: ManualUpdate?,
         allowed: () -> Unit): String = synchronized(transferLock) {
         fun stillApproved(): Boolean = approval == null || catalog.get(r.repo)?.let {
             !it.paused && manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed)?.matches(approval) == true
         } == true
         fun guardedAllowed() {
-            if (!stillApproved()) throw UpdateDeferred("承認した更新対象が変更または一時停止されました。")
+            if (!stillApproved()) throw ManualApprovalChanged()
             allowed()
         }
         if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"

@@ -379,7 +379,7 @@ internal object AutoUpdates {
         val result = StoreService.CheckedDownload().use { checked ->
             service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }, progress = progress,
                 network = network ?: { networkState(context) },
-                checkActive = if (allowAutomaticActions) activeCheck else checkActive)
+                checkActive = if (autoSave) allowAutoSave else activeCheck)
             val current = service.catalog.get(initial.repo)
             if (current == null || !unchangedRegistration(initial, current))
                 return@use CheckResult(null, "登録が確認中に変更されました。", failed = true)
