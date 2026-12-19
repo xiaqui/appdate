@@ -8,6 +8,17 @@
 - 発注識別子 `PR36/7864366178/4dc7a694b5d84c2e5ee3a29afa8b8f09fed1655f`。先行の再発注 7864367480 に着手・完了記録がなく、既存成果から限定差戻しを引き継ぐ。
 - 対象はGitHub保存APKのノート照合、非公開の明示インストール経路、通常画面の残存表示。基点main `334e66ee33751620d139db10c6fb510ea946c880`。0.9.21/code38とDraftを維持する。
 
+### PR #36 限定差戻し Auto Dev完了（発注コメントID 7868339382）
+
+- 対象は [倫の限定差戻し](https://github.com/xiaqui/appdate/pull/36#issuecomment-7864366178) の⑪・⑦a・⑦b/c。0.9.21/code38の同じDraft PRを継続。製品コードは開始時比126行追加、44行削除。
+- ⑪：保存台帳のAsset identityを承認済みの配布元に対応させ、ReleaseIntegrityの正規化で検証記録と照合する。旧GitHub形式、統合GitHub、改名、Forgejoを確認対象とし、別配布元・重複は通信しない。対象Release既取得時は既存本文を利用し、未取得時の通常1要求と認証fallback時の上限は従来どおり。
+- ⑦a：保存ファイルを指定した非公開SavedActivityへの明示要求を、OSへの受け渡し直前に一度だけ消費する。再照合中の画面再生成でも保留要求を保持し、旧画面から返ったAPI23未commitセッションは破棄する。外部共有・通知・保存一覧は手動開始。既存の安全照合、提供元許可、OS同意と結果処理を使用する。
+- ⑦b/c：通常詳細では導入版のversionNameを優先し、過去Release詳細はアプリの表示名または人間可読な代替名を使用する。技術詳細・内部の版比較は従来どおり。元の改名実機症状は根因未確定とし、RELEASE.mdの検収に記載。
+- 独立レビュー担当 `/root/independent_review`。利用可能な接続にCopilot専用の依頼経路がなく、契約内残量も確認できなかったため別担当を使用。初回指摘のOS起動前再照合中の回転と実入口のfixture不足に対し、受け渡し直前まで要求を保持し、ステージ破棄とActivityの手動・明示経路のfixtureを追加した。最終レビュー原文：**「未解決のP0・P1・P2はありません。」** 「計装試験は未実行で、再照合中に回転するタイミングとAPI23のActivity経路は実行確認していません。」
+- GitHub書き込みでは毎回expected_shaとforce=falseを指定し、ローカルとリモートのtreeを照合。着手 `d9c17453897592f22a4f7ac3826fdf9cb998f342` → `f0a9a9f99091f9bcb1727019d47b61f9932dc4cd`（tree `bc7317008ada6690cf8d5e26479c58da4e388079`）。独立レビュー済み製品 `26b3a28ea79f32ad4a7237e133499b20b35f6d44` → [`be15aff5eae5f8b9a579bb0f8eee7206df1d3c6c`](https://github.com/xiaqui/appdate/commit/be15aff5eae5f8b9a579bb0f8eee7206df1d3c6c)（tree `98b86bcebd09534b73785642f1ab42a48d7afed3`）。後続の完了記録は文書のみ。
+
+- 最終製品treeでAndroid 35 API参照のKotlinコンパイル（main、単体、計装）、JUnit 147件、配送Python 36件、main XML 4件の構文解析、差分チェックに合格。前回未実行だったJUnitを今回実行した。計装の端末実行、実機、正式Gradle/lint、重CI・配送は未実施。Z3TCを含む実機検収と倫の意図審査へ引き継ぐ。
+
 ### PR #36 AppDate Auto Dev開始
 
 - 発注コメントID `7860902402`、開始head `05ffb27d24122ae1df290012ee636f72d829cc85`、基点main `334e66ee33751620d139db10c6fb510ea946c880`、TASK blob `55540d47b99483d052273263b2b5eada34e9821c`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、branchと本記録に同じ発注IDの開始・完了がないことを確認して着手した。
