@@ -20,6 +20,9 @@ class StoreTest {
         assertEquals("更新停止中", rowFor(restored, true) { apk }.status)
         val legacy = org.json.JSONObject(CatalogCodec.encode(paused)).apply { remove("paused") }
         assertFalse(CatalogCodec.decode(legacy.toString()).paused)
+        assertFalse(automaticWorkAllowed(restored))
+        assertEquals(emptyList<String>(), automaticRefreshOrder(listOf(restored)))
+        assertTrue(automaticWorkAllowed(restored.copy(paused = false)))
     }
 
     @Test fun releaseListNamePrefersApiNameThenSingleApkThenTag() {
@@ -27,6 +30,24 @@ class StoreTest {
         assertEquals("配布名", releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset), name = "配布名")))
         assertEquals(asset.name, releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset))))
         assertEquals("v1", releaseDisplayName(StoreRelease(1, "v1", "2026", false, emptyList())))
+    }
+
+    @Test fun releaseNotesRequireExactReleaseTagAssetAndStayBounded() {
+        val asset = ReleaseApk(10, "AppDate.apk", 4, null, releaseId = 7)
+        val binding = ReleaseBinding("github|https://github.com|1", 7, 10, asset.name, null)
+        val exact = StoreRelease(7, "v1", "2026", false, listOf(asset), body = " note ")
+        assertEquals("note", releaseNotesFor("v1", binding, exact))
+        assertNull(releaseNotesFor("v2", binding, exact))
+        assertNull(releaseNotesFor("v1", binding.copy(assetId = 11), exact))
+        assertNull(releaseNotesFor("v1", binding, exact.copy(id = 8)))
+        assertEquals(16384, releaseNotesFor("v1", binding, exact.copy(body = "x".repeat(20000)))?.length)
+        assertNull(releaseNotesFor("v1", binding, exact.copy(body = "  ")))
+    }
+
+    @Test fun topReturnRequestIsIgnoredOnlyWhileWorkIsActive() {
+        assertTrue(shouldReturnToTop(requested = true, busy = false))
+        assertFalse(shouldReturnToTop(requested = true, busy = true))
+        assertFalse(shouldReturnToTop(requested = false, busy = false))
     }
     @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
         val asset = ReleaseApk(10, "new.apk", 4, null)

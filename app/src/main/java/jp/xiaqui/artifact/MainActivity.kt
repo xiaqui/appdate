@@ -89,19 +89,16 @@ open class MainActivity : Activity() {
 
     override fun onRetainNonConfigurationInstance(): Any? = installAttempt
 
-    private fun page(title: String) {
+    private fun page(title: String, titleEnabled: Boolean = true) {
         confirmationShown = false
         panel.removeAllViews()
-        this.title = "AppDate (Center)"
-        panel.addView(TextView(this).apply {
-            text = "AppDate (Center)"; textSize = 18f
-            setOnClickListener { if (task?.isDone != false) returnToCatalog() }
-        })
+        installAppTitle(titleEnabled, ::returnToCatalog)
         panel.addView(TextView(this).apply { text = title; textSize = 22f })
     }
 
     private fun returnToCatalog() {
         startActivity(Intent(this, StoreActivity::class.java)
+            .putExtra("top", true)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
@@ -117,7 +114,7 @@ open class MainActivity : Activity() {
     private fun home(message: String = "") {
         clearInstallAttempt()
         saved = null
-        page("Release APK Installer")
+        page("ファイルを開く")
         text(message)
         if (source != null) button("再試行") { load() }
         button("認証設定") { startActivity(Intent(this, StoreActivity::class.java).putExtra("settings", true)) }
@@ -142,7 +139,7 @@ open class MainActivity : Activity() {
     private fun <T> work(title: String, operation: () -> T, done: (T) -> Unit) {
         val current = ++generation
         val directory = session
-        page(title)
+        page(title, titleEnabled = false)
         button("キャンセル") { cancel() }
         task = worker.submit {
             try {

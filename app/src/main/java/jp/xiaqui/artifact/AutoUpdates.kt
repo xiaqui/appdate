@@ -77,6 +77,7 @@ internal fun migrateAutoPreferences(paused: Boolean, download: Boolean) =
     if (paused) AutoPreferences(false, false, false) else AutoPreferences(true, false, download)
 
 internal enum class AutoTrigger { STARTUP, RETURN, PERIODIC, MANUAL }
+internal fun automaticWorkAllowed(registration: Registration) = !registration.paused
 
 internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val tag: String,
     val candidate: ApkInfo, val installed: ApkInfo) {
@@ -434,6 +435,12 @@ internal object AutoUpdates {
                                     report?.record(null)
                                     continue
                                 }
+                                if (!automaticWorkAllowed(initial)) {
+                                    report?.record(rowFor(initial, Installation.absenceKnown(app), Build.VERSION.SDK_INT) { pkg ->
+                                        Installation.installed(app, pkg)
+                                    })
+                                    continue
+                                }
                                 if (!started) {
                                     AutoSettings(app).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
                                     started = true
@@ -577,6 +584,14 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
+                    continue
+                }
+                if (!automaticWorkAllowed(initial)) {
+                    if (!manual) batchRun?.record(rowFor(initial, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg ->
+                        Installation.installed(context, pkg)
+                    }) else {
+                        inspected++; held++; manualProgress("一時停止を反映")
+                    }
                     continue
                 }
                 val result = if (!manual) {

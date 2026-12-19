@@ -1,6 +1,7 @@
 package jp.xiaqui.artifact
 
 import android.app.Activity
+import android.app.ActionBar
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
@@ -16,6 +17,25 @@ import java.util.concurrent.Executors
 internal fun protectSensitiveDialog(dialog: AlertDialog) {
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 }
+
+internal fun Activity.installAppTitle(enabled: Boolean = true, action: () -> Unit) {
+    title = "AppDate (Center)"
+    val bar = actionBar ?: return
+    val view = TextView(this).apply {
+        text = "AppDate (Center)"; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
+        gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        isEnabled = enabled
+        setPadding((8 * resources.displayMetrics.density).toInt(), 0, 0, 0)
+        setOnClickListener { if (enabled) action() }
+    }
+    bar.setDisplayShowTitleEnabled(false)
+    bar.setDisplayShowCustomEnabled(true)
+    bar.setCustomView(view, ActionBar.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL))
+}
+
+internal fun shouldReturnToTop(requested: Boolean, busy: Boolean) = requested && !busy
 
 internal fun forgejoApprovalDialog(activity: Activity, report: ForgejoDiscoveryReport,
     approve: (List<ForgejoCandidate>) -> Unit): AlertDialog? {
@@ -161,6 +181,11 @@ class StoreActivity : Activity() {
         shelf = state?.getBoolean("shelf") ?: intent.getBooleanExtra("shelf", false)
         settings = state?.getBoolean("settings") ?: intent.getBooleanExtra("settings", false)
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (shouldReturnToTop(intent.getBooleanExtra("top", false), busy)) top()
+    }
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putInt("offset", offset)
@@ -202,15 +227,10 @@ class StoreActivity : Activity() {
 
     private fun page(heading: String) {
         manualSummaryView = null
-        title = "AppDate (Center)"
+        installAppTitle(!busy, ::top)
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,pad,pad,pad) }
         scroller = PullRefreshScrollView(this).apply { addView(panel) }
         setContentView(scroller)
-        panel.addView(TextView(this).apply {
-            text = "AppDate (Center)"; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, pad / 3, 0, pad / 2); isEnabled = !busy
-            setOnClickListener { if (!busy) top() }
-        })
         label(heading, true)
     }
     private fun top() {

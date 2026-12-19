@@ -27,9 +27,12 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
 internal fun refreshOrder(registrations: List<Registration>): List<String> =
     displayOrder(registrations).map { it.repo }
 
+internal fun automaticRefreshOrder(registrations: List<Registration>): List<String> =
+    refreshOrder(registrations.filterNot { it.paused })
+
 internal fun refreshOrder(catalog: Catalog): List<String> {
     val names = catalog.names()
-    return refreshOrder(names.mapNotNull(catalog::get).filterNot { it.paused })
+    return automaticRefreshOrder(names.mapNotNull(catalog::get))
 }
 
 internal fun activeDisplayOrder(order: List<String>?, registrations: List<Registration>): List<Registration> {

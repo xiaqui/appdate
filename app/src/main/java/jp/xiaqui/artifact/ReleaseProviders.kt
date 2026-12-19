@@ -40,8 +40,7 @@ internal interface ReleaseProvider {
     fun current(source: DistributionSource, includePreviews: Boolean, tracked: Set<Long> = emptySet()): List<StoreRelease>
     fun history(source: DistributionSource): List<StoreRelease>
     fun details(source: DistributionSource, releaseId: Long, tag: String): StoreRelease =
-        history(source).firstOrNull { it.id == releaseId && it.tag == tag }
-            ?: throw ImportFailure("Release詳細を確認できません。")
+        throw ImportFailure("Release詳細を個別取得できません。")
     fun findAsset(source: DistributionSource, allowed: () -> Unit, matches: (ReleaseApk) -> Boolean): ReleaseApk?
     fun download(source: DistributionSource, apk: ReleaseApk, target: File, allowed: () -> Unit = {})
     fun checksum(source: DistributionSource, attachment: ChecksumAsset, allowed: () -> Unit): ByteArray

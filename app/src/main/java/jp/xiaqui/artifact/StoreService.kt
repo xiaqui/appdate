@@ -510,11 +510,14 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             val origin = sources.firstOrNull { integrity.sameSource(integrity.sourceKey(it), binding.source) }
                 ?: continue
             val cached = origin.history.firstOrNull { it.id == binding.releaseId && it.tag == reference.tag }
-            val release = cached?.takeIf { it.body.isNotBlank() }
-                ?: provider(origin).details(origin, binding.releaseId, reference.tag)
-            val exactAsset = release.assets.any { it.id == binding.assetId && it.name == binding.name }
-            if (release.id == binding.releaseId && release.tag == reference.tag && exactAsset)
-                return release.body.trim().take(16384).takeIf { it.isNotEmpty() }
+            val release = try {
+                cached?.takeIf { it.body.isNotBlank() }
+                    ?: provider(origin).details(origin, binding.releaseId, reference.tag)
+            } catch (e: Exception) {
+                if (e is InterruptedException) throw e
+                continue
+            }
+            releaseNotesFor(reference.tag, binding, release)?.let { return it }
         }
         return null
     }
@@ -626,4 +629,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
     fun delete(file: File) = shelf.delete(file)
     companion object { private val transferLock = Any(); private val tempLock = Any(); private var cleaned = false }
+}
+
+
+internal fun releaseNotesFor(tag: String, binding: ReleaseBinding, release: StoreRelease): String? {
+    val exactAsset = release.assets.any { it.id == binding.assetId && it.name == binding.name }
+    if (release.id != binding.releaseId || release.tag != tag || !exactAsset) return null
+    return release.body.trim().take(16384).takeIf { it.isNotEmpty() }
 }
