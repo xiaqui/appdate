@@ -8,6 +8,16 @@
 - 発注識別子 `PR36/7869157240/0d49caa3b690e40ea2cd8e41bdc069a79c51d74c`。基点main `334e66ee33751620d139db10c6fb510ea946c880`。
 - [CI 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) の4項目に限定し、既存PR #36と0.9.21/code38を継続する。
 
+### PR #36 端末CI差戻しの修正（発注コメントID 7869158115）
+
+- [CI 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) のverify成功とAPI23/24/29/34の失敗を照合。API23/34のログで、設定OFF後の75,175回読み込み、承認変更時に伝播した例外、旧文言の検証失敗、API34の削除時保護競合を確認。基点mainと既存製品0.9.21/code38を維持。
+- 製品：自動取得ONで始めた解析は従来のグローバルOFFガードと登録別pause・revision・回線・取消のガードを共用。OFF開始時の解析と停止中の明示個別確認も従来どおり。既存fixtureのOFF後0 read・保存なし・再利用回数のassertは維持した。
+- 製品：一括取得は承認変更・停止だけ専用の中断として伝播させ、呼出元へ「保留」を返す。一般の回線保留・中断・照合エラーは従来経路を使用。fixtureで本文0 read・保存なしを確認する。
+- 試験：詳細画面の待機条件と期待値を承認済みの「アップデート」に合わせた。通知fixtureは対象ActivityのDESTROYEDを待ち、onDestroyの保護解除後に削除する。ログでは失敗時の保護状態を直接取得していないため、終了競合の実機再現は未確認。製品の保護・削除条件は維持。
+- 独立レビュー担当 `/root/independent_review`。Copilot専用の依頼経路を接続上確認できなかったため別担当を使用。レビュー原文「未解決のP0・P1・P2はありません。」「通知fixtureは対象Activityの `DESTROYED` を待ってから保存APKを削除します。製品のファイル保護は変更されていません。」レビュー対象 `d47db8a565534def9131791be80098b59b178a8f` → [製品コミット `2d7733efe79f73427701de92ac57988157292fec`](https://github.com/xiaqui/appdate/commit/2d7733efe79f73427701de92ac57988157292fec)、一致したtree `b0b80a316cc845c81382bbe8cc6e158b3695efa0`。着手記録 `b16d937f892488c982614b4dc03c25a79b2fdfdc` → `197dcabbc8d8629cef473c38ed30e58985268347`、一致したtree `c42ac0e86b19d802d47c9b2f01b6a31d809ce78f`。GitHub書き込みはexpected_shaとforce=falseを指定した。
+
+- 最終製品treeでAndroid 35 API参照によるmain・単体・計装Kotlinのコンパイル、JUnit 147件、配送Python 36件、main XML 4件の構文解析、差分チェックに合格。端末計装と実機検収は未実施のため、CIで失敗した4件の端末での再検証は倫の再審査後の新規runに引き継ぐ。本完了記録コミットでは製品・試験・版情報に追加差分なし。
+
 ### PR #36 限定差戻し Auto Dev着手（発注コメントID 7868339382）
 
 - 発注識別子 `PR36/7864366178/4dc7a694b5d84c2e5ee3a29afa8b8f09fed1655f`。先行の再発注 7864367480 に着手・完了記録がなく、既存成果から限定差戻しを引き継ぐ。
