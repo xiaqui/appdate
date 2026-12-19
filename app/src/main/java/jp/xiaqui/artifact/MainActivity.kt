@@ -44,6 +44,7 @@ open class MainActivity : Activity() {
     private data class SavedDetails(val info: ApkInfo, val cleanup: String = "")
     private var details: SavedDetails? = null
     private var notePanel: ReleaseNotePanel? = null
+    private var savedVersionStatus: TextView? = null
     private var installAttempt: InstallAttempt? = null
     private var lastInstallRequest = INSTALL_REQUEST_BASE
     private var pendingInstallRequest = 0
@@ -126,6 +127,7 @@ open class MainActivity : Activity() {
     private fun page(title: String, titleEnabled: Boolean = true) {
         confirmationShown = false
         notePanel = null
+        savedVersionStatus = null
         panel.removeAllViews()
         installAppTitle(titleEnabled, ::returnToCatalog)
         panel.addView(TextView(this).apply { text = title; textSize = 22f })
@@ -351,6 +353,7 @@ open class MainActivity : Activity() {
         installAttempt?.onSuccess = ::offerInstalledApp
         installAttempt?.updateForeground(hasWindowFocus())
         AutoUpdates.reconcileAsync(this)
+        refreshSavedVersionStatus()
         notePanel?.refresh()
         offerInstalledApp()
         startRequestedInstall()
@@ -391,7 +394,8 @@ open class MainActivity : Activity() {
         confirmationShown = true
         val info = metadata.info
         text(info.label)
-        text("APK版 ${info.version.ifBlank { "版名未確認" }} · ${Installation.status(this, info, showVersionCode = false)}")
+        savedVersionStatus = TextView(this).apply { setTextIsSelectable(true); panel.addView(this) }
+        refreshSavedVersionStatus()
         if (!info.sdk.supports(android.os.Build.VERSION.SDK_INT)) text(info.sdk.label)
         text("旧版や異なる署名はOSが拒否する場合があります。アンインストールすると対象アプリのデータが消えます。")
         text(message)
@@ -418,6 +422,13 @@ open class MainActivity : Activity() {
         notes.refresh()
         offerInstalledApp()
         startRequestedInstall()
+    }
+
+    private fun refreshSavedVersionStatus() {
+        val view = savedVersionStatus ?: return
+        val info = details?.info ?: return
+        val version = info.version.ifBlank { "版名未確認" }
+        view.text = "APK版 $version · ${Installation.status(this, info, showVersionCode = false)}"
     }
 
     private fun startRequestedInstall() {
@@ -494,6 +505,7 @@ open class MainActivity : Activity() {
         if (saved?.name != attempt.fileName) return
         val target = attempt.takeLaunchTarget(foreground = true) ?: return
         clearInstallAttempt()
+        refreshSavedVersionStatus()
         if (runCatching { target.launchIntent(this) }.getOrNull() == null) {
             Toast.makeText(this, installStatus(android.content.pm.PackageInstaller.STATUS_SUCCESS), Toast.LENGTH_LONG).show()
             return

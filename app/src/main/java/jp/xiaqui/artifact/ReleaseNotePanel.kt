@@ -41,28 +41,31 @@ internal class ReleaseNotePanel(private val activity: Activity, private val pack
     val full = column(activity)
     val technical = column(activity)
     private var watchKey: String? = null
+    private data class DisplayState(val key: String?, val result: NoteResult?, val loading: Boolean)
+    private var displayState: DisplayState? = null
 
     fun refresh() {
         val current = target()
         val key = current?.key
-        val result = key?.let(releaseNoteRequests::value)
         if (key != null && watchKey != key) {
             watchKey = key
             if (!releaseNoteRequests.observe(key) { showIfCurrent(key) }) watchKey = null
         }
+        val result = key?.let(releaseNoteRequests::value)
         show(current, result, result == null && watchKey == key && key != null)
     }
 
     private fun showIfCurrent(key: String) {
         activity.runOnUiThread {
             if (watchKey == key) watchKey = null
-            if (!activity.isDestroyed && !activity.isFinishing && changes.isAttachedToWindow) {
-                if (target()?.key == key) refresh() else show(null, null, loading = false)
-            }
+            if (!activity.isDestroyed && !activity.isFinishing && changes.isAttachedToWindow) refresh()
         }
     }
 
     private fun show(current: ReleaseNotesTarget?, result: NoteResult?, loading: Boolean) {
+        val next = DisplayState(current?.key, result, loading)
+        if (displayState == next) return
+        displayState = next
         for (group in listOf(changes, acceptance, full, technical)) group.removeAllViews()
         changes.noteText("変更内容", heading = true)
         val note = (result as? NoteResult.Available)?.note
