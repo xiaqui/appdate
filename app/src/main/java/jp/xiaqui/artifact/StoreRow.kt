@@ -5,8 +5,18 @@ import java.util.Locale
 
 internal data class StoreRow(val name: String, val versions: String, val status: String, val outcome: String)
 
-private fun appName(repo: String, metadata: List<ApkInfo>) =
+internal fun appName(repo: String, metadata: List<ApkInfo>) =
     metadata.map { it.label }.distinct().singleOrNull() ?: repo
+
+internal fun registrationFallbackName(r: Registration): String {
+    val source = r.sources.filter { it.approved }.minByOrNull { it.priority }?.repository
+    val repository = source ?: r.repo
+    return repository.substringAfterLast('/').takeIf { it.isNotBlank() &&
+        !it.matches(Regex("app-[0-9a-f]{16,}")) } ?: "アプリ"
+}
+
+internal fun registrationName(r: Registration): String = appName(registrationFallbackName(r),
+    r.visible.firstOrNull()?.assets.orEmpty().mapNotNull { r.inspected[it.identity()] })
 
 internal fun displayOrder(registrations: List<Registration>): List<Registration> {
     val collator = Collator.getInstance(Locale.JAPANESE).apply {
@@ -14,8 +24,7 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
         decomposition = Collator.CANONICAL_DECOMPOSITION
     }
     return registrations.map { r ->
-        val metadata = r.visible.firstOrNull()?.assets.orEmpty().mapNotNull { r.inspected[it.identity()] }
-        r to appName(r.repo, metadata)
+        r to registrationName(r)
     }.sortedWith { a, b ->
         val order = collator.compare(a.second, b.second)
         if (order == 0) a.first.repo.compareTo(b.first.repo) else order
@@ -25,10 +34,12 @@ internal fun displayOrder(registrations: List<Registration>): List<Registration>
 internal fun refreshOrder(registrations: List<Registration>): List<String> =
     displayOrder(registrations).map { it.repo }
 
+internal fun automaticRefreshOrder(registrations: List<Registration>): List<String> =
+    refreshOrder(registrations.filterNot { it.paused })
+
 internal fun refreshOrder(catalog: Catalog): List<String> {
     val names = catalog.names()
-    val ordered = refreshOrder(names.mapNotNull(catalog::get))
-    return ordered + names.filterNot(ordered.toHashSet()::contains).sorted()
+    return automaticRefreshOrder(names.mapNotNull(catalog::get))
 }
 
 internal fun activeDisplayOrder(order: List<String>?, registrations: List<Registration>): List<Registration> {
@@ -72,7 +83,7 @@ internal fun installedForUninspected(r: Registration, installed: (String) -> Apk
 internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, installed: (String) -> ApkInfo?): StoreRow {
     val assets = r.visible.firstOrNull()?.assets.orEmpty()
     val metadata = assets.mapNotNull { r.inspected[it.identity()] }
-    val name = appName(r.repo, metadata)
+    val name = appName(registrationFallbackName(r), metadata)
     val currentSelection = r.sources.isEmpty() || r.sourceSelectionCurrent
     val displayed = metadata.singleOrNull()?.takeIf { assets.size == 1 }
     val selected = displayed?.takeIf { currentSelection }
@@ -96,10 +107,11 @@ internal fun rowFor(r: Registration, absenceKnown: Boolean, api: Int = 0, instal
     val failed = r.error.isNotEmpty()
     val http = Regex("HTTP [0-9]{3}").find(r.error)?.value
     val inspectionFailed = r.error.startsWith(APK_INSPECTION_FAILED)
-    val status = if (inspectionFailed) APK_INSPECTION_FAILED else if (failed) listOfNotNull("確認失敗", http).joinToString(" ") else comparison
+    val status = if (r.paused) "更新停止中" else if (inspectionFailed) APK_INSPECTION_FAILED else if (failed) listOfNotNull("確認失敗", http).joinToString(" ") else comparison
     val source = if ((!currentSelection || failed && !inspectionFailed) && r.fetched != 0L) "前回" else if (failed) "参考" else "最新"
     val installedText = if (left == "未導入") left else "導入 $left"
-    return StoreRow(name + " · " + (displayed?.sdk?.label ?: "Android 要確認"), "$installedText → $source $right", status, if (failed) "失敗" else comparison)
+    return StoreRow(name + " · " + (displayed?.sdk?.label ?: "Android 要確認"), "$installedText → $source $right", status,
+        if (r.paused) "停止" else if (failed) "失敗" else comparison)
 }
 
 internal fun batchSummary(repos: List<String>, check: (String) -> StoreRow?): String {

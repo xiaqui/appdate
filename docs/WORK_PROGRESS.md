@@ -1,3 +1,69 @@
+## 2026-12-19 AppDate 0.9.21/code38 発注準備（倫）
+
+- 基点main `334e66ee33751620d139db10c6fb510ea946c880`、branch `work/appdate-0921-ui`、TASK先頭の①②⑦⑪⑫のみ。社長と逐項確認・承認済み。
+- D案の縮小参照をdocs/assetsへ保存。製品実装・軽量試験・独立レビューは未着手。論君は発注コメントID、最新head、段階保存、試験とレビューの証拠を本書に追記する。重CI・正式配送・mergeは倫担当。
+
+### PR #36 端末CI差戻し着手（発注コメントID 7869158115）
+
+- 発注識別子 `PR36/7869157240/0d49caa3b690e40ea2cd8e41bdc069a79c51d74c`。基点main `334e66ee33751620d139db10c6fb510ea946c880`。
+- [CI 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) の4項目に限定し、既存PR #36と0.9.21/code38を継続する。
+
+### PR #36 端末CI差戻しの修正（発注コメントID 7869158115）
+
+- [CI 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) のverify成功とAPI23/24/29/34の失敗を照合。API23/34のログで、設定OFF後の75,175回読み込み、承認変更時に伝播した例外、旧文言の検証失敗、API34の削除時保護競合を確認。基点mainと既存製品0.9.21/code38を維持。
+- 製品：自動取得ONで始めた解析は従来のグローバルOFFガードと登録別pause・revision・回線・取消のガードを共用。OFF開始時の解析と停止中の明示個別確認も従来どおり。既存fixtureのOFF後0 read・保存なし・再利用回数のassertは維持した。
+- 製品：一括取得は承認変更・停止だけ専用の中断として伝播させ、呼出元へ「保留」を返す。一般の回線保留・中断・照合エラーは従来経路を使用。fixtureで本文0 read・保存なしを確認する。
+- 試験：詳細画面の待機条件と期待値を承認済みの「アップデート」に合わせた。通知fixtureは対象ActivityのDESTROYEDを待ち、onDestroyの保護解除後に削除する。ログでは失敗時の保護状態を直接取得していないため、終了競合の実機再現は未確認。製品の保護・削除条件は維持。
+- 独立レビュー担当 `/root/independent_review`。Copilot専用の依頼経路を接続上確認できなかったため別担当を使用。レビュー原文「未解決のP0・P1・P2はありません。」「通知fixtureは対象Activityの `DESTROYED` を待ってから保存APKを削除します。製品のファイル保護は変更されていません。」レビュー対象 `d47db8a565534def9131791be80098b59b178a8f` → [製品コミット `2d7733efe79f73427701de92ac57988157292fec`](https://github.com/xiaqui/appdate/commit/2d7733efe79f73427701de92ac57988157292fec)、一致したtree `b0b80a316cc845c81382bbe8cc6e158b3695efa0`。着手記録 `b16d937f892488c982614b4dc03c25a79b2fdfdc` → `197dcabbc8d8629cef473c38ed30e58985268347`、一致したtree `c42ac0e86b19d802d47c9b2f01b6a31d809ce78f`。GitHub書き込みはexpected_shaとforce=falseを指定した。
+
+- 最終製品treeでAndroid 35 API参照によるmain・単体・計装Kotlinのコンパイル、JUnit 147件、配送Python 36件、main XML 4件の構文解析、差分チェックに合格。端末計装と実機検収は未実施のため、CIで失敗した4件の端末での再検証は倫の再審査後の新規runに引き継ぐ。本完了記録コミットでは製品・試験・版情報に追加差分なし。
+
+### PR #36 限定差戻し Auto Dev着手（発注コメントID 7868339382）
+
+- 発注識別子 `PR36/7864366178/4dc7a694b5d84c2e5ee3a29afa8b8f09fed1655f`。先行の再発注 7864367480 に着手・完了記録がなく、既存成果から限定差戻しを引き継ぐ。
+- 対象はGitHub保存APKのノート照合、非公開の明示インストール経路、通常画面の残存表示。基点main `334e66ee33751620d139db10c6fb510ea946c880`。0.9.21/code38とDraftを維持する。
+
+### PR #36 限定差戻し Auto Dev完了（発注コメントID 7868339382）
+
+- 対象は [倫の限定差戻し](https://github.com/xiaqui/appdate/pull/36#issuecomment-7864366178) の⑪・⑦a・⑦b/c。0.9.21/code38の同じDraft PRを継続。製品コードは開始時比126行追加、44行削除。
+- ⑪：保存台帳のAsset identityを承認済みの配布元に対応させ、ReleaseIntegrityの正規化で検証記録と照合する。旧GitHub形式、統合GitHub、改名、Forgejoを確認対象とし、別配布元・重複は通信しない。対象Release既取得時は既存本文を利用し、未取得時の通常1要求と認証fallback時の上限は従来どおり。
+- ⑦a：保存ファイルを指定した非公開SavedActivityへの明示要求を、OSへの受け渡し直前に一度だけ消費する。再照合中の画面再生成でも保留要求を保持し、旧画面から返ったAPI23未commitセッションは破棄する。外部共有・通知・保存一覧は手動開始。既存の安全照合、提供元許可、OS同意と結果処理を使用する。
+- ⑦b/c：通常詳細では導入版のversionNameを優先し、過去Release詳細はアプリの表示名または人間可読な代替名を使用する。技術詳細・内部の版比較は従来どおり。元の改名実機症状は根因未確定とし、RELEASE.mdの検収に記載。
+- 独立レビュー担当 `/root/independent_review`。利用可能な接続にCopilot専用の依頼経路がなく、契約内残量も確認できなかったため別担当を使用。初回指摘のOS起動前再照合中の回転と実入口のfixture不足に対し、受け渡し直前まで要求を保持し、ステージ破棄とActivityの手動・明示経路のfixtureを追加した。最終レビュー原文：**「未解決のP0・P1・P2はありません。」** 「計装試験は未実行で、再照合中に回転するタイミングとAPI23のActivity経路は実行確認していません。」
+- GitHub書き込みでは毎回expected_shaとforce=falseを指定し、ローカルとリモートのtreeを照合。着手 `d9c17453897592f22a4f7ac3826fdf9cb998f342` → `f0a9a9f99091f9bcb1727019d47b61f9932dc4cd`（tree `bc7317008ada6690cf8d5e26479c58da4e388079`）。独立レビュー済み製品 `26b3a28ea79f32ad4a7237e133499b20b35f6d44` → [`be15aff5eae5f8b9a579bb0f8eee7206df1d3c6c`](https://github.com/xiaqui/appdate/commit/be15aff5eae5f8b9a579bb0f8eee7206df1d3c6c)（tree `98b86bcebd09534b73785642f1ab42a48d7afed3`）。後続の完了記録は文書のみ。
+
+- 最終製品treeでAndroid 35 API参照のKotlinコンパイル（main、単体、計装）、JUnit 147件、配送Python 36件、main XML 4件の構文解析、差分チェックに合格。前回未実行だったJUnitを今回実行した。計装の端末実行、実機、正式Gradle/lint、重CI・配送は未実施。Z3TCを含む実機検収と倫の意図審査へ引き継ぐ。
+
+### PR #36 AppDate Auto Dev開始
+
+- 発注コメントID `7860902402`、開始head `05ffb27d24122ae1df290012ee636f72d829cc85`、基点main `334e66ee33751620d139db10c6fb510ea946c880`、TASK blob `55540d47b99483d052273263b2b5eada34e9821c`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、branchと本記録に同じ発注IDの開始・完了がないことを確認して着手した。
+- 現行TASK先頭の0.9.21/code38（①②⑦⑪⑫）のみを対象とする。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
+### PR #36 AppDate Auto Dev完了（発注コメントID 7860902402）
+
+- 実装・独立レビュー固定head：`a64214209b0d08351bf30ce3aa991f507d64ba0c`。0.9.21 / versionCode 38として、①改名成功後のダイアログ廃止、②登録別の更新一時停止、⑦アップデート/インストール導線と表示名整理、⑪保存APK確認の厳密対応Releaseノート、⑫AppDate (Center)名称・Dアイコン・共通タイトルのトップ復帰を実装した。
+- 軽量確認：`python3 -m unittest discover -s tools` 36件成功、全main XMLの構文解析成功、`git diff --check` 成功、`tools/delivery_version.py` で `version_code=38` / `version_name=0.9.21` を確認した。追加fixtureはpause永続化/自動対象除外、Release表示名優先、ノートのrelease/tag/asset一致と16KiB上限、top/busy判定を追加した。作業環境にGradle/Android SDKがないため `testDebugUnitTest` とAPI23実機確認は未実施で、倫の後続工程へ明示して引き継ぐ。
+- 独立レビュー：別担当がbase `334e66ee33751620d139db10c6fb510ea946c880` から固定headを再レビューし合格。初回指摘の既存StoreActivity再利用時のtop復帰、処理途中pauseの未処理repo通信、試験fixture不足、旧見出し・ActionBar導線を修正後、新規P0/P1/P2なしを確認した。
+- 影響：自動/一括処理はpause済みrepoを対象作成時と各repo直前に除外し、個別明示確認だけは通信可能だが自動保存・通知を行わない。Release名は既存API応答だけを利用し追加通信なし。保存APKのノートは既存台帳のsource/release/assetを使い、キャッシュに本文がない場合だけ該当Release IDを1件取得し、失敗・不一致・オフラインでもインストールを妨げない。
+- 保存・遷移：追加永続化はregistrationの`paused` booleanだけで、旧データはfalseへ安全に移行する。Release名/本文やノートの新規台帳・全履歴キャッシュは追加していない。共通タイトル復帰は`CLEAR_TOP|SINGLE_TOP`と`top`要求で既存StoreActivityを再利用し、処理中は無効化するためActivity積み増し・処理再起動・追加通信を生じない。新規scheduler、二重走査、正式配送用状態は追加していない。
+- 未実施：自己承認、意図審査、`verify-preview`等の重いCI、正式署名、正式配送、Release公開、merge。倫へ引き継ぐ。
+
+### PR #36 意図審査差戻し Auto Dev再開（発注コメントID 7863760433）
+
+- 対象コメントがxiaquiによるトップレベルConversationコメントで、本文が空白・改行・装飾なしの `WORK_PILOT_START` と完全一致することを確認した。開始headは `a776a7aa91dae0f8b5fd3e3975af021ec023c1c9`。PRコメント、branch、既存の本記録に同じ発注IDの開始・完了がないことを確認した。
+- 現行TASKの「2026-12-19 倫の意図審査差戻し」だけを対象とし、既存0.9.21/code38実装を維持して⑦a・⑦b/c・⑪・⑫bの不一致と①②の証拠不足を最小修正する。対象外項目、新規PR、実装やり直し、自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
+### PR #36 意図審査差戻し Auto Dev完了（発注コメントID 7863760433）
+
+- 最終製品・独立レビュー固定headは `4c2a337b585a6d3a85eedf1511a7d291b52f409e`（tree `eea884daae70e6858c86d87e8002c7f40502d735`）。この後の完了記録commitは文書だけで、PR完了通知にbranchの最終headを記す。開始headから14ファイル、+266/-78。0.9.21/code38、applicationId、minSdk23、既存署名・保存形式を維持した。
+- ⑦a：明示した「アップデート」「インストール」だけが、取得・検査・保存または保存済み照合後に既存API23 Session/API24+経路を自動開始する。通知・保存APK一覧は従来どおりリリースノートを表示して手動開始。例外回線、提供元許可、OS同意、結果照合は維持し、README/RELEASEを一致させた。
+- ⑦b/c・⑫b：内部`app-…`の代わりに承認済み配布元repo名を用い、通常詳細はversionNameを優先する。トップ状態を明示判定し、共通タイトルはトップ上で結線せず、`top()`も完全no-opとした。Release名優先順、内部識別・versionCode比較、既存Activity再利用は維持した。
+- ⑪：保存台帳のasset identityから実際のsource/Release/Asset bindingを一意に1件だけ選ぶ。不一致・重複時は通信せず、既存本文がなければそのRelease metadataだけ通常1要求、共通PAT拒否時は既存の安全な匿名fallbackを含め例外最大2要求。別binding、全Asset一覧、履歴、APKへfallbackしない。Release/Asset指紋単位の16件有界プロセス内single-flight/result cacheでA→B→A、再描画、同名path別Release、古いcallbackを分離し、新しい永続台帳は追加していない。
+- ①は既存RepoMigrationの同一ID改名・失敗・認証/保存保持fixtureを確認し、元の実機症状の根因は再現できず未確定のまま。②は処理途中pauseを各配布元要求前と一括取得の転送・保存前にも再確認し、後続通信・自動保存・通知を止める。停止中候補を一括から除外し、個別明示確認は使えても自動保存/通知しない。解除後は既存選定へ復帰する。
+- 軽量確認：`python3 -m unittest discover -s tools` 36件成功（修正前後とも再実行）、main XML全件構文解析成功、`git diff --check`成功、`tools/delivery_version.py`でcode38/0.9.21を確認。保存元binding順逆転/重複、Release metadata 1要求/Asset pagingなし、A→B→A/同名path別Release、トップ状態、内部ID代替、paused候補のJUnit fixtureを追加した。作業環境にGradle wrapper/Android SDKがないためJUnit、API23/24+実機、Activity再生成・実通信は未実施で、未実施を合格扱いしない。
+- 独立レビュー担当は `/root/pr36_rework_review`。初回固定head `66335fb7e68cef55bd96d07498d88a3e74f27ec5` でP1を2件（複数bindingから保存元を一意にしない点、pathだけの単一結果cache）指摘。上記の保存元1件化・指紋別有界cacheへ修正した。再レビュー原文：**「P0/P1/P2なし。再レビュー合格。」** 固定head/treeは本節冒頭。Copilot専用レビュー要求経路はこの実行環境にないため、担当識別可能な別担当レビューを使用した。
+- 未実施：自己承認、倫の意図審査、`verify-preview`等の重いCI、正式署名、正式配送、Release公開、merge。倫の再審査へ引き継ぐ。
+
 ## 2026-12-09　AppDate 0.9.13/code30　Draft PR #25
 
 - API 23はセッションIDと試行を対応させ、最終成功と元画面の前景復帰を確認する。API 24以降は標準インストーラのActivity結果を試行ごとに受け取る。Android 7のAOSP実装を確認し、旧結果欄の公開ステータス0も成功のActivity結果と組み合わせて扱う。

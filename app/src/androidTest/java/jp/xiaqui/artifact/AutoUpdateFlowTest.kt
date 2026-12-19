@@ -1,10 +1,14 @@
 package jp.xiaqui.artifact
 
+import android.app.Activity
 import android.content.Context
 
 import android.app.job.JobScheduler
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -12,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.HttpURLConnection
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
@@ -86,6 +91,61 @@ class AutoUpdateFlowTest {
         assertTrue(row.versions.startsWith("未導入 →"))
         assertEquals("未導入",row.status)
     }
+    @Test fun savedGitHubReleaseNotesUseTheRealLedgerOriginAndOnlyOneMetadataRequest() {
+        val catalog = Catalog(context)
+        val shelf = SavedShelf(context)
+        val integrity = ReleaseIntegrity(context)
+        val requests = mutableListOf<String>()
+        val api = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
+            override fun getResponseCode() = 200
+            override fun getInputStream(): java.io.InputStream {
+                requests.add(url.path)
+                return """{"id":81,"tag_name":"v1","body":"notes","assets":[{"id":91,"name":"app.apk","size":42}]}"""
+                    .byteInputStream()
+            }
+            override fun disconnect() {}
+            override fun connect() {}
+            override fun usingProxy() = false
+        } }
+        val service = StoreService(context, catalog, api)
+        val prefs = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
+        shelf.dir.mkdirs()
+        for (repositoryId in listOf(0L, 701L)) {
+            val repo = "notes-fixture/app-$repositoryId"
+            val row = catalog.register(null, repo, false, repositoryId)
+            val source = catalog.sources(row).single()
+            val asset = ReleaseApk(91, "app.apk", 42, null, releaseId = 81)
+            val file = File.createTempFile("notes-fixture-", ".apk", shelf.dir)
+            fun record(candidate: ReleaseApk, vararg proofs: ReleaseBinding) {
+                val data = JSONObject().put("repo", repo).put("tag", "v1").put("asset", candidate.identity())
+                    .put("bindings", JSONArray(proofs.map { it.json() }))
+                assertTrue(prefs.edit().putString(file.name, data.toString()).commit())
+            }
+            try {
+                val binding = ReleaseBinding(integrity.sourceKey(source), asset.releaseId, asset.id, asset.name, null)
+                val other = binding.copy(source = "forgejo|https://example.test|11")
+                record(asset, other, binding)
+                requests.clear()
+                assertEquals("notes", service.savedReleaseNotes(file))
+                assertEquals(listOf("/repos/$repo/releases/81"), requests)
+                record(asset.copy(sourceKey = source.key), binding)
+                requests.clear()
+                assertEquals("notes", service.savedReleaseNotes(file))
+                assertEquals(1, requests.size)
+                record(asset, other)
+                requests.clear()
+                assertNull(service.savedReleaseNotes(file))
+                assertTrue(requests.isEmpty())
+                record(asset, binding, binding)
+                assertNull(service.savedReleaseNotes(file))
+                assertTrue(requests.isEmpty())
+            } finally {
+                shelf.delete(file)
+                catalog.remove(repo)
+            }
+        }
+    }
+
     @Test fun metadataRefreshAndInspectionShareOneTransferWithSave() {
         val settings = AutoSettings(context)
         val previousDownload = settings.downloadEnabled
@@ -256,12 +316,18 @@ class AutoUpdateFlowTest {
             assertTrue(service.prepareUpdate(catalog.get(repo)!!, approval = approved) { fail("no download") }.startsWith("保留"))
             catalog.update(reg) { it.copy(history = listOf(release)) }
             var transfers = 0
+            var reads = 0
             val transferring = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
                 override fun getResponseCode() = 200
                 override fun getInputStream(): java.io.InputStream {
                     transfers++
                     local = approved.installed.copy(code = approved.installed.code - 1)
-                    return apk.inputStream()
+                    return object : java.io.FilterInputStream(apk.inputStream()) {
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            reads++
+                            return super.read(b, off, len)
+                        }
+                    }
                 }
                 override fun disconnect() {}
                 override fun usingProxy() = false
@@ -270,6 +336,7 @@ class AutoUpdateFlowTest {
             val saving = StoreService(context, catalog, transferring) { local }
             assertTrue(saving.prepareUpdate(catalog.get(repo)!!, approval = approved) {}.startsWith("保留"))
             assertEquals(1, transfers)
+            assertEquals(0, reads)
             assertNull(saving.saved(catalog.get(repo)!!, asset))
         } finally { catalog.remove(repo) }
     }
@@ -294,6 +361,21 @@ class AutoUpdateFlowTest {
         val file=shelf.save(staged,"notice.apk",info,"fixture",automatic=true)
         val manager=context.getSystemService(android.app.NotificationManager::class.java)
         val monitor=inst.addMonitor(SavedActivity::class.java.name,null,false)
+        val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
+        val destroyed = CountDownLatch(1)
+        var opened: Activity? = null
+        val callback = ActivityLifecycleCallback { activity, stage ->
+            if (activity === opened && stage == Stage.DESTROYED) destroyed.countDown()
+        }
+        fun closeConfirmation(activity: Activity) {
+            inst.runOnMainSync {
+                opened = activity
+                if (activity.isDestroyed) destroyed.countDown() else activity.finish()
+            }
+            assertTrue("Confirmation Activity must release its saved APK before cleanup",
+                destroyed.await(5, TimeUnit.SECONDS))
+        }
+        inst.runOnMainSync { lifecycle.addLifecycleCallback(callback) }
         try {
             AutoSettings(context).prefs.edit().remove("notified").commit()
             AutoUpdates.publishReady(context,listOf(file to info))
@@ -311,10 +393,10 @@ class AutoUpdateFlowTest {
                     .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
                 notification.contentIntent.send(context,0,null,null,null,null,options.toBundle())
             } else notification.contentIntent.send()
-            val activity=inst.waitForMonitorWithTimeout(monitor,5000)
-            assertNotNull("Notification must open confirmation Activity",activity)
-            inst.runOnMainSync { activity.finish() }
-            inst.waitForIdleSync()
+            val activity = requireNotNull(inst.waitForMonitorWithTimeout(monitor, 5000)) {
+                "Notification must open confirmation Activity"
+            }
+            closeConfirmation(activity)
             assertTrue("Opening a notification must not permanently pin an auto download",shelf.describe(file).contains("自動取得"))
             val multiple=AutoUpdates.notificationIntent(context,listOf(file to info,file to info.copy(pkg="other")))
             assertEquals(StoreActivity::class.java.name,multiple.component!!.className)
@@ -322,7 +404,16 @@ class AutoUpdateFlowTest {
             AutoSettings(context).prefs.edit().putString("notified","old-boot").commit()
             UpdateEvents().onReceive(context,android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
             assertNotEquals("old-boot",AutoSettings(context).prefs.getString("notified",null))
-        } finally { inst.removeMonitor(monitor); manager.cancel(42043); shelf.delete(file) }
+        } finally {
+            try {
+                (opened ?: monitor.lastActivity)?.let(::closeConfirmation)
+                shelf.delete(file)
+            } finally {
+                inst.runOnMainSync { lifecycle.removeLifecycleCallback(callback) }
+                inst.removeMonitor(monitor)
+                manager.cancel(42043)
+            }
+        }
     }
     @Test fun sdkUnknownDoesNotRepeatDownloadAndCorruptSavedFileRemainsRetryable() {
         AutoSettings(context).apply { startupEnabled=false; periodicEnabled=false }

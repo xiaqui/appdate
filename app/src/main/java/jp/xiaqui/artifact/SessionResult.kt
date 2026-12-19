@@ -11,7 +11,7 @@ import java.io.File
 /** Android 6's stock UI does not accept a FileProvider URI. Stage with the public session API. */
 internal fun stageMarshmallowInstall(context: Context, file: File): Int = stageInstall(context, file).id
 
-private fun stageInstall(context: Context, file: File): StagedInstall = SavedShelf(context).forInstall(file) { target ->
+internal fun stageInstall(context: Context, file: File): StagedInstall = SavedShelf(context).forInstall(file) { target ->
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
     params.setSize(file.length())
@@ -31,9 +31,8 @@ private fun stageInstall(context: Context, file: File): StagedInstall = SavedShe
 }
 
 @android.annotation.SuppressLint("UnspecifiedImmutableFlag")
-internal fun requestMarshmallowInstall(context: Context, file: File, attempt: InstallAttempt) {
+internal fun commitMarshmallowInstall(context: Context, staged: StagedInstall, attempt: InstallAttempt) {
     val installer = context.packageManager.packageInstaller
-    val staged = stageInstall(context, file)
     val id = staged.id
     try {
         installer.openSession(id).use { session ->

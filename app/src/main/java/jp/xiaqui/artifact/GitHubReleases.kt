@@ -274,7 +274,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             row.optBoolean("prerelease"), apks,
             row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
             acceptance = classification.ref, acceptanceError = acceptanceContractError(classification, apks),
-            body = if (includeBody) row.optString("body") else "", assetsComplete = complete)
+            body = if (includeBody) row.optString("body") else "", assetsComplete = complete,
+            name = row.optString("name"))
     }
 
     fun current(link: ReleaseLink, includePreviews: Boolean, prior: List<StoreRelease> = emptyList(),
@@ -329,6 +330,23 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         if (details.legacyAcceptance)
             throw ImportFailure("Releaseの分類が変更されました。履歴を再取得してください。")
         return details
+    }
+
+    /** One metadata request for a saved APK note; never follows up with the paged Asset endpoint. */
+    fun releaseNotes(link: ReleaseLink, releaseId: Long, tag: String, assetId: Long, assetName: String): StoreRelease {
+        val row = json(link, "${link.apiBase}/$releaseId", ::JSONObject)
+        if (row.optBoolean("draft") || row.getLong("id") != releaseId || row.getString("tag_name") != tag)
+            throw ImportFailure("Releaseが変更されました。更新確認をやり直してください。")
+        val embedded = row.optJSONArray("assets") ?: JSONArray()
+        val exact = (0 until embedded.length()).map(embedded::getJSONObject).firstOrNull {
+            it.optLong("id") == assetId && it.optString("name") == assetName
+        }
+        val assets = exact?.let {
+            listOf(ReleaseApk(assetId, assetName, it.optLong("size"), null, releaseId = releaseId))
+        }.orEmpty()
+        return StoreRelease(releaseId, tag, row.optString("published_at", row.optString("created_at")),
+            row.optBoolean("prerelease"), assets, body = row.optString("body"),
+            name = row.optString("name"))
     }
 
     private fun apkRows(rows: List<JSONObject>, releaseId: Long, link: ReleaseLink, tag: String?) = rows.mapNotNull { row ->

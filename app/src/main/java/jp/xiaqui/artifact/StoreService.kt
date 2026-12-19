@@ -212,7 +212,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
 
     fun refreshOnNetwork(r: Registration, checked: CheckedDownload? = null, progress: (String) -> Unit = {},
         network: () -> NetworkState = { networkState(context) }, checkActive: () -> Unit = {}) {
-        refresh(r, inspectApks = downloadAllowed(network(), wifiOnly = true, override = false), checked = checked, progress = progress) {
+        refresh(r, inspectApks = downloadAllowed(network(), wifiOnly = true, override = false), checked = checked,
+            progress = progress, checkActive = checkActive) {
             checkActive()
             val state = network()
             if (!downloadAllowed(state, wifiOnly = true, override = false))
@@ -221,12 +222,13 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
 
     fun refresh(r: Registration, inspectApks: Boolean = true, checked: CheckedDownload? = null,
-        progress: (String) -> Unit = {}, inspectAllowed: () -> Unit = {}) {
-        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, checked, progress, inspectAllowed); return }
+        progress: (String) -> Unit = {}, checkActive: () -> Unit = {}, inspectAllowed: () -> Unit = {}) {
+        if (r.sources.isNotEmpty()) { refreshSources(r, inspectApks, checked, progress, checkActive, inspectAllowed); return }
         try {
             val source = catalog.sources(r).single()
             val config = freshnessContext(r, source)
             progress("Release一覧を取得中…")
+            checkActive()
             val history = api.current(r.link, r.previews, r.history, trackedReleaseIds(source))
             rememberChecksumChanges(source, r.history, history, r.previews, r.error)
             integrity.observe(integrity.github(r.repo), history)
@@ -350,7 +352,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
 
     private fun refreshSources(r: Registration, inspectApks: Boolean, checked: CheckedDownload?,
-        progress: (String) -> Unit, inspectAllowed: () -> Unit) {
+        progress: (String) -> Unit, checkActive: () -> Unit, inspectAllowed: () -> Unit) {
         var current = catalog.get(r.repo) ?: r
         val keys = catalog.sources(current).filter { it.approved }.sortedBy { it.priority }.map { it.key }
         for (key in keys) {
@@ -359,6 +361,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             try {
                 val config = freshnessContext(current, original)
                 progress("Release一覧を取得中…")
+                checkActive()
                 var history = provider(original).current(original, current.previews, trackedReleaseIds(original))
                 rememberChecksumChanges(original, original.history, history, current.previews, original.error)
                 integrity.observe(integrity.sourceKey(original), history)
@@ -501,6 +504,25 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return shelf.verified(r.repo, a, binding = binding(origin, a),
             requiredProofs = failedSourceProofs(r, origin, a), expectedInfo = r.inspected[a.identity()])
     }
+
+    fun savedReleaseNotes(file: File): String? {
+        val reference = shelf.releaseReference(file) ?: return null
+        val registration = catalog.get(reference.repo) ?: return null
+        val binding = reference.binding
+        val origin = catalog.sources(registration).filter { it.approved }.singleOrNull {
+            integrity.sameSource(integrity.sourceKey(it), binding.source)
+        } ?: return null
+        origin.history.firstOrNull { releaseMatches(reference.tag, binding, it) }?.let {
+            releaseNotesFor(reference.tag, binding, it)?.let { notes -> return notes }
+        }
+        val release = try {
+            provider(origin).releaseNotes(origin, binding, reference.tag)
+        } catch (e: Exception) {
+            if (e is InterruptedException) throw e
+            return null
+        }
+        return releaseNotesFor(reference.tag, binding, release)
+    }
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, onCleanup: (Int) -> Unit = {}, progress: (String) -> Unit = {}, browsing: Boolean = false, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
@@ -528,15 +550,29 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
     fun manualCandidates(): List<ManualUpdate> = catalog.names().mapNotNull { repo ->
         val registration = catalog.get(repo) ?: return@mapNotNull null
+        if (registration.paused) return@mapNotNull null
         val update = manualUpdate(registration, android.os.Build.VERSION.SDK_INT, installed) ?: return@mapNotNull null
         runCatching { update.takeIf { saved(registration, update.asset) == null } }.getOrNull()
     }
 
+    private class ManualApprovalChanged : UpdateDeferred("承認した更新対象が変更または一時停止されました。")
+
     fun prepareUpdate(r: Registration, checked: CheckedDownload? = null, approval: ManualUpdate? = null,
+        allowed: () -> Unit): String = try {
+        prepareUpdateLocked(r, checked, approval, allowed)
+    } catch (e: ManualApprovalChanged) {
+        "保留（${e.message}）"
+    }
+
+    private fun prepareUpdateLocked(r: Registration, checked: CheckedDownload?, approval: ManualUpdate?,
         allowed: () -> Unit): String = synchronized(transferLock) {
         fun stillApproved(): Boolean = approval == null || catalog.get(r.repo)?.let {
-            manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed)?.matches(approval) == true
+            !it.paused && manualUpdate(it, android.os.Build.VERSION.SDK_INT, installed)?.matches(approval) == true
         } == true
+        fun guardedAllowed() {
+            if (!stillApproved()) throw ManualApprovalChanged()
+            allowed()
+        }
         if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
         if (r.error.isNotEmpty()) return@synchronized "保留（更新確認失敗）"
         if (r.sources.isNotEmpty() && !r.sourceSelectionCurrent) {
@@ -567,24 +603,24 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             }
             return@synchronized "対象なし（保存済みAPKを照合）"
         }
-        upgradeDescriptor(r, asset, allowed)?.let { (updated, fresh) ->
-            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, approval, allowed)
+        upgradeDescriptor(r, asset, ::guardedAllowed)?.let { (updated, fresh) ->
+            if (updated.sources.isEmpty()) return@synchronized prepareUpdate(updated, checked, approval, ::guardedAllowed)
             if (approval != null && !stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
-            if (!updated.sourceSelectionCurrent) inspect(updated, fresh, allowed = allowed)
+            if (!updated.sourceSelectionCurrent) inspect(updated, fresh, allowed = ::guardedAllowed)
             val current = catalog.get(r.repo)
             val candidate = current?.visible?.firstOrNull()?.assets?.singleOrNull()
             if (current == null || !unchangedRegistration(updated, current) || !current.sourceSelectionCurrent ||
                 candidate?.sourceKey != fresh.sourceKey || candidate.releaseId != fresh.releaseId || candidate.id != fresh.id)
                 return@synchronized "保留（配布元の選択結果を再確認してください）"
-            return@synchronized prepareUpdate(current, checked, approval, allowed)
+            return@synchronized prepareUpdate(current, checked, approval, ::guardedAllowed)
         }
-        allowed()
+        guardedAllowed()
         fun persist(staged: File, info: ApkInfo, proofs: List<ReleaseBinding>): String {
             if (!stillApproved()) return "保留（承認した更新対象が変わりました）"
             validate(info)
             return if (!updateEligible(info,local(info),android.os.Build.VERSION.SDK_INT)) "対象なし（導入状態・署名・対応OS）"
             else {
-                allowed()
+                guardedAllowed()
                 val providerName = if (source(r,asset).provider == PROVIDER_GITHUB) "GitHub Release" else "Forgejo Release"
                 synchronized(repoDataLock) {
                     if (catalog.get(r.repo)?.revision != r.revision) throw UpdateDeferred("登録設定が変更されました。")
@@ -604,8 +640,18 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                 return@synchronized persist(payload.file, payload.info, payload.proofs)
         }
         if (!stillApproved()) return@synchronized "保留（承認した更新対象が変わりました）"
-        fetch(r, asset, allowed, apply = ::persist)
+        fetch(r, asset, ::guardedAllowed, apply = ::persist)
     }
     fun delete(file: File) = shelf.delete(file)
     companion object { private val transferLock = Any(); private val tempLock = Any(); private var cleaned = false }
 }
+
+
+internal fun releaseNotesFor(tag: String, binding: ReleaseBinding, release: StoreRelease): String? {
+    if (!releaseMatches(tag, binding, release)) return null
+    return release.body.trim().take(16384).takeIf { it.isNotEmpty() }
+}
+
+internal fun releaseMatches(tag: String, binding: ReleaseBinding, release: StoreRelease) =
+    release.id == binding.releaseId && release.tag == tag &&
+        release.assets.any { it.id == binding.assetId && it.name == binding.name }

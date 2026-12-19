@@ -77,6 +77,7 @@ internal fun migrateAutoPreferences(paused: Boolean, download: Boolean) =
     if (paused) AutoPreferences(false, false, false) else AutoPreferences(true, false, download)
 
 internal enum class AutoTrigger { STARTUP, RETURN, PERIODIC, MANUAL }
+internal fun automaticWorkAllowed(registration: Registration) = !registration.paused
 
 internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val tag: String,
     val candidate: ApkInfo, val installed: ApkInfo) {
@@ -88,7 +89,8 @@ internal data class ManualUpdate(val repo: String, val asset: ReleaseApk, val ta
 }
 
 internal fun manualUpdate(r: Registration, api: Int, installed: (String) -> ApkInfo?): ManualUpdate? {
-    if (r.fetched == 0L || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
+    if (r.paused || r.fetched == 0L || r.error.isNotEmpty() ||
+        r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return null
     val release = r.visible.firstOrNull() ?: return null
     val asset = release.assets.singleOrNull() ?: return null
     if (asset.size !in 1..MAX_INPUT) return null
@@ -358,17 +360,26 @@ internal object AutoUpdates {
 
     internal fun checkAndSave(context: Context, service: StoreService, initial: Registration,
         progress: (String) -> Unit = {}, network: (() -> NetworkState)? = null,
+        allowAutomaticActions: Boolean = true,
         checkActive: () -> Unit): CheckResult {
         val settings = AutoSettings(context)
-        val autoSave = settings.downloadEnabled
-        val allowAutoSave = {
+        val autoSave = settings.downloadEnabled && allowAutomaticActions
+        val activeCheck = {
             checkActive()
+            if (allowAutomaticActions) {
+                val current = service.catalog.get(initial.repo)
+                if (current == null || current.paused || !unchangedRegistration(initial, current))
+                    throw UpdateDeferred("登録変更または更新一時停止を反映しました。")
+            }
+        }
+        val allowAutoSave = {
+            activeCheck()
             if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
         }
         val result = StoreService.CheckedDownload().use { checked ->
             service.refreshOnNetwork(initial, checked = checked.takeIf { autoSave }, progress = progress,
                 network = network ?: { networkState(context) },
-                checkActive = if (autoSave) allowAutoSave else checkActive)
+                checkActive = if (autoSave) allowAutoSave else activeCheck)
             val current = service.catalog.get(initial.repo)
             if (current == null || !unchangedRegistration(initial, current))
                 return@use CheckResult(null, "登録が確認中に変更されました。", failed = true)
@@ -431,6 +442,12 @@ internal object AutoUpdates {
                                 val initial=catalog.get(repo)
                                 if (initial == null) {
                                     report?.record(null)
+                                    continue
+                                }
+                                if (!automaticWorkAllowed(initial)) {
+                                    report?.record(rowFor(initial, Installation.absenceKnown(app), Build.VERSION.SDK_INT) { pkg ->
+                                        Installation.installed(app, pkg)
+                                    })
                                     continue
                                 }
                                 if (!started) {
@@ -510,7 +527,8 @@ internal object AutoUpdates {
                     AutoSettings(context).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
                     started = true
                 }
-                checkAndSave(context, service, current, progress) {
+                checkAndSave(context, service, current, progress,
+                    allowAutomaticActions = !current.paused) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 }
             }
@@ -575,6 +593,14 @@ internal object AutoUpdates {
                     if (!manual) batchRun?.record(null)
                     prefs.edit().putString("repo:$repo","登録が確認中に変更されました。")
                         .putString("summary","確認 $inspected/${repos.size} · 取得 $success / 失敗 $failures / 保留 $held\n$repo · 登録変更").commit()
+                    continue
+                }
+                if (!automaticWorkAllowed(initial)) {
+                    if (!manual) batchRun?.record(rowFor(initial, Installation.absenceKnown(context), Build.VERSION.SDK_INT) { pkg ->
+                        Installation.installed(context, pkg)
+                    }) else {
+                        inspected++; held++; manualProgress("一時停止を反映")
+                    }
                     continue
                 }
                 val result = if (!manual) {
@@ -657,7 +683,7 @@ internal object AutoUpdates {
         val service=StoreService(context,catalog)
         checkedFiles.clear()
         catalog.names().mapNotNull(catalog::get).forEach { r ->
-            if (r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
+            if (r.paused || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
             r.visible.firstOrNull()?.assets?.singleOrNull()?.let { a ->
                 runCatching { service.saved(r,a) }.getOrNull()?.let { checkedFiles[key(r.repo,a)]=it to stamp(it) }
             }

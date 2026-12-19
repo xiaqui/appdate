@@ -10,6 +10,123 @@ import java.io.RandomAccessFile
 class StoreTest {
     @get:Rule val temp = TemporaryFolder()
     private val apk = ApkInfo("org.test.app", "Sample", "v9", 9, "AA")
+    @Test fun pausedRegistrationRoundTripsAndUsesStoppedPresentation() {
+        val asset = ReleaseApk(10, "app.apk", 4, null)
+        val release = StoreRelease(1, "v9", "2026", false, listOf(asset))
+        val paused = Registration("o/r", false, "1", fetched = 1, history = listOf(release),
+            inspected = mapOf(asset.identity() to apk), paused = true)
+        val restored = CatalogCodec.decode(CatalogCodec.encode(paused))
+        assertTrue(restored.paused)
+        assertEquals("更新停止中", rowFor(restored, true) { apk }.status)
+        val legacy = org.json.JSONObject(CatalogCodec.encode(paused)).apply { remove("paused") }
+        assertFalse(CatalogCodec.decode(legacy.toString()).paused)
+        assertFalse(automaticWorkAllowed(restored))
+        assertEquals(emptyList<String>(), automaticRefreshOrder(listOf(restored)))
+        assertTrue(automaticWorkAllowed(restored.copy(paused = false)))
+    }
+
+    @Test fun forgejoOnlyRegistrationUsesReadableRepositoryFallbackInsteadOfInternalKey() {
+        val source = DistributionSource("forgejo|https://forge.example|7", PROVIDER_FORGEJO,
+            "https://forge.example", 7, "team/readable-app", 0)
+        val registration = Registration("app-0123456789abcdef012345", false, "1", sources = listOf(source))
+        assertEquals("readable-app", registrationName(registration))
+        assertEquals("readable-app", rowFor(registration, true) { null }.name.substringBefore(" · "))
+        assertEquals("アプリ", registrationFallbackName(registration.copy(sources = emptyList())))
+    }
+
+    @Test fun releaseListNamePrefersApiNameThenSingleApkThenTag() {
+        val asset = ReleaseApk(10, "AppDate-v1.apk", 4, null)
+        assertEquals("配布名", releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset), name = "配布名")))
+        assertEquals(asset.name, releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset))))
+        assertEquals("v1", releaseDisplayName(StoreRelease(1, "v1", "2026", false, emptyList())))
+    }
+
+    @Test fun releaseNotesRequireExactReleaseTagAssetAndStayBounded() {
+        val asset = ReleaseApk(10, "AppDate.apk", 4, null, releaseId = 7)
+        val binding = ReleaseBinding("github|https://github.com|1", 7, 10, asset.name, null)
+        val exact = StoreRelease(7, "v1", "2026", false, listOf(asset), body = " note ")
+        assertEquals("note", releaseNotesFor("v1", binding, exact))
+        assertNull(releaseNotesFor("v2", binding, exact))
+        assertNull(releaseNotesFor("v1", binding.copy(assetId = 11), exact))
+        assertNull(releaseNotesFor("v1", binding, exact.copy(id = 8)))
+        assertEquals(16384, releaseNotesFor("v1", binding, exact.copy(body = "x".repeat(20000)))?.length)
+        assertNull(releaseNotesFor("v1", binding, exact.copy(body = "  ")))
+    }
+
+    @Test fun topReturnRequestIsIgnoredWhileBusyAndTitleIsNoOpOnCatalogTop() {
+        assertTrue(shouldReturnToTop(requested = true, busy = false))
+        assertFalse(shouldReturnToTop(requested = true, busy = true))
+        assertFalse(shouldReturnToTop(requested = false, busy = false))
+        assertTrue(isCatalogTop(false, false, null, null, null, false))
+        assertFalse(isCatalogTop(false, false, "owner/repo", null, null, false))
+        assertFalse(isCatalogTop(true, false, null, null, null, false))
+        assertFalse(isCatalogTop(false, true, null, null, null, false))
+        assertFalse(isCatalogTop(false, false, null, null, "owner/repo", true))
+    }
+
+    @Test fun savedReleaseOriginUsesAssetIdentityAndTheUniqueApprovedProofSource() {
+        val repo = "owner/new-name"
+        val github = DistributionSource(sourceIdentity(PROVIDER_GITHUB, "https://github.com", 9).key,
+            PROVIDER_GITHUB, "https://github.com", 9, repo, 100)
+        val forgejoServer = "https://example.test/forge"
+        val forgejo = DistributionSource(sourceIdentity(PROVIDER_FORGEJO, forgejoServer, 7).key,
+            PROVIDER_FORGEJO, forgejoServer, 7, repo, 50)
+        val apk = ReleaseApk(8, "app.apk", 42, null)
+        val githubProof = ReleaseBinding("github-id|9", 4, apk.id, apk.name, null)
+        val forgejoProof = ReleaseBinding(forgejo.key, 4, apk.id, apk.name, null)
+        val legacyProof = githubProof.copy(source = "github|owner/old-name")
+        fun normalized(key: String) = if (key == legacyProof.source) githubProof.source else key
+        fun match(asset: ReleaseApk, proofs: List<ReleaseBinding>, sources: List<DistributionSource> = listOf(github, forgejo)) =
+            savedReleaseBinding(asset.identity(), proofs, sources, githubProof.source,
+                { if (it.provider == PROVIDER_GITHUB) githubProof.source else it.key },
+                { left, right -> normalized(left) == normalized(right) })
+
+        assertEquals(legacyProof, match(apk.copy(sourceKey = "github"), listOf(forgejoProof, legacyProof)))
+        assertEquals(githubProof, match(apk.copy(sourceKey = github.key), listOf(forgejoProof, githubProof)))
+        assertEquals(forgejoProof, match(apk.copy(sourceKey = forgejo.key), listOf(githubProof, forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = "unknown"), listOf(githubProof, forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(legacyProof, githubProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(githubProof), listOf(github.copy(approved = false))))
+    }
+
+    @Test fun onlyAnExplicitPrivateSavedApkRequestCanStartTheInstallerOnce() {
+        val target = "selected.apk"
+        assertNull(SavedInstallRequest.fromSavedScreen(false, target, true))
+        assertNull(SavedInstallRequest.fromSavedScreen(true, target, false))
+        assertNull(SavedInstallRequest.fromSavedScreen(true, "../$target", true))
+        val request = SavedInstallRequest.fromSavedScreen(true, target, true)!!
+        val recreated = SavedInstallRequest.fromSavedScreen(true, request.pendingTarget(), true)!!
+        assertTrue(recreated.consume(target))
+        assertFalse(recreated.consume(target))
+        assertNull(recreated.pendingTarget())
+        assertFalse(request.consume("other.apk"))
+        assertFalse(request.consume(target))
+    }
+
+    @Test fun releaseNotesSingleFlightCoalescesAndKeepsBoundedPerReleaseResults() {
+        val flight = LatestSingleFlight<String?>()
+        val pending = mutableListOf<Runnable>()
+        val executor = java.util.concurrent.Executor { pending.add(it) }
+        var loads = 0
+        val values = mutableListOf<String?>()
+        flight.request("release-a", executor, { loads++; null }, values::add)
+        flight.request("release-a", executor, { loads++; "duplicate" }, values::add)
+        assertEquals(0, loads)
+        pending.removeAt(0).run()
+        assertEquals(1, loads)
+        assertEquals(listOf(null, null), values)
+        flight.request("release-b", executor, { loads++; "b" }, values::add)
+        pending.removeAt(0).run()
+        flight.request("release-a", executor, { loads++; "repeat" }, values::add)
+        assertEquals(2, loads)
+        assertEquals(listOf(null, null, "b", null), values)
+
+        flight.request("same-file-new-release", executor, { loads++; "new" }, values::add)
+        pending.removeAt(0).run()
+        assertEquals(3, loads)
+        assertEquals("new", values.last())
+    }
     @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
         val asset = ReleaseApk(10, "new.apk", 4, null)
         val release = StoreRelease(1, "new", "2026", false, listOf(asset))

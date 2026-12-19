@@ -1,8 +1,93 @@
-# TASK — AppDate 統合の次工程
+# TASK — AppDate
 
-## 現在のWork実行対象（唯一）：なし（2026-12-18 棚卸し）
+## 現在のWork実行対象（唯一）：0.9.21/code38 操作・表示の引き算改善（2026-12-19 社長「なげt」）
 
-0.9.20/code37は検収承認・merge済み。次の製品実装は未発注。未完了・保留事項は [AppDate TODO・バックログ総合索引 #34](https://github.com/xiaqui/appdate/issues/34) から参照する。個別仕様は各Issue/PR/docsを正本とし、過去の実行仕様や長期構想を自動発注しない。次の社長指示で対象を一意に切り出す。
+repo: xiaqui/appdate
+parent: appdate.rin
+branch: `work/appdate-0921-ui` のDraft PRのみ
+基点main: `334e66ee33751620d139db10c6fb510ea946c880`
+対象: [TODO #34](https://github.com/xiaqui/appdate/issues/34) の①②⑦⑪⑫。社長と1項目ずつ仕様確認し承認済み。0.9.20/code37 PR #35は検収・merge済み。0.9.21の通常Release/tagは未存在確認済み。
+発注元の倫の仕様裁定を優先し、下記を旧TODO記述より新しい確定仕様とする。
+
+### 目的と原則
+
+**引き算開発。便利さは足し、仕組み・操作・通信は引く。** 既存UI・処理を再利用し、過剰な状態分岐、ボタン、画面、確認、永続台帳、再取得を増やさない。実際に必要な安全条件を省略しない。API23を含む既存端末、通常の更新・配布元統合・検収/署名・保存整理を維持する。
+
+### ① repo改名時の登録編集
+
+wolf-chess→nearbyの実機観察は保存後に窓が閉じず旧名が残ったというもの。根因は未確定。StoreActivity.editのdismiss/work/render、RepoMigration、登録の正規化と表示、busy等の現行経路を確認し、原因を切り分けて必要最小限を修正する。成功時は編集画面を閉じ、新repo名で詳細画面を表示する。登録編集の成功確認ダイアログは廃止する（変更後の画面が成功を示す）。失敗時の有用な説明・必要な安全確認は維持。GitHub ID・移行証拠・個別認証・保存済みAPKと配布元等は壊さない。
+
+### ② アプリ単位の更新一時停止
+
+詳細画面に1個の「更新一時停止」スイッチ。端末ごと、アプリ登録単位で保持し、既存登録は初期OFF。停止中はトップ一覧に「更新停止中」、一括更新確認（手動一括・スワイプを含む）と起動/復帰/定期の通常確認、自動取得、一括取得、更新通知の対象から外す。無駄なrepo通信をしない。明示的な個別確認・取得/インストール、履歴閲覧は利用できるが、停止中の個別確認からの自動取得・更新通知は行わない。既に保存済みのAPKは削除しない。解除すると通常管理に復帰。既存の登録設定・共通対象選定を再利用し、改名・配布元統合・旧データ移行・処理途中の切替・既存通知の更新を安全に扱う。新しいスケジューラや台帳は作らない。
+
+### ⑦a 初回導入・更新導線の共通化
+
+AppDateは更新するために開く。APK操作ボタンは**「アップデート」「インストール」の2種類**。同じ位置・共通の処理を使い、導入版より新しい互換APKならアップデート、それ以外の明示選択（未導入・同一版・旧版）はインストール。取得済み/未取得で文言を変えない。未取得ならタップ後に取得・検証・保存し、保存済みなら有効性を照合して再取得せず、既存のAndroidインストール確認へ進む。通常の許可済み通信条件では「このAPKを今回だけ取得しますか？」等の重複した取得確認を出さない。Wi-Fi例外の明示許可、署名・ハッシュ・SDK・配布元競合・未確定状態の安全確認、OS標準のインストール同意は維持。ダウングレードのために無断アンインストールしない。
+
+最新の適格な単一APKに未導入と確認できる場合、アプリ詳細から直接インストール可能にする（過去Release経由不要）。更新対象はアップデート。最新導入済みで有効な保存APKもない場合はボタン不要。過去Release詳細も同じ操作名/既存apkAction経路を再利用する。未解析・複数APK・導入判定不明などは既存の明示選択・安全な判定手順を維持し、情報不足を互換更新と断定しない。未導入を通常の自動取得・一括更新に含めない。対象外の一括取得等の確認を漫然と削らない。
+
+### ⑦b/c アプリ名・版表示
+
+アプリ詳細の見出しに内部app-… IDを出さずAPKの表示名（不明時はrepo名等）を表示する。識別キーは変更しない。通常画面・通知の版表示は実際のversionNameを優先し、versionCodeは技術詳細や競合説明等に限定。内部の版比較・更新適格性は従来のversionCodeのまま。
+
+特に「過去のRelease一覧を取得」後の各Release選択ボタンは **Release名（JSON name）→取得済みの単一APKファイル名→Releaseタグ** の優先順位。例 XIZEN 2.9.4。空/不正な名前や複数APKの曖昧さは安全なフォールバック。GitHub/Forgejoの既存応答から取得し、一覧表示だけの追加API要求・APK解析/取得・新規永続キャッシュなし。Release名等は表示情報で、APK内部versionNameと同一であると断定しない。ID/タグ・配布元・照合の内部識別には影響させない。
+
+### ⑪ 通知からのリリースノート
+
+**既存通知先の保存APK確認画面に、対象版のリリースノートを表示するだけ。** 現行通知→単一SavedActivity（複数なら保存APK一覧→個別確認）の遷移と操作回数を増やさない。新しい通知専用画面・確認ダイアログ・追加の必須タップなし。既存の保存元情報と配布元・Release/Asset IDの紐付けを用い、対象APKの版に対応したノートを表示する。まず既存取得情報を再利用する。ノートが既存情報にない場合は、対象版を安全に特定できるときに限り既存認証・既存取得経路による必要最小限の詳細取得を検討し、追加通信の有無/回数を報告。閲覧のための一括履歴/全APK再取得、新台帳、他版ノートの代用は禁止。ノートなし・不明・通信失敗でも既存の検証済みAPKのインストールを妨げない。ノートは任意の有界テキストとして表示し、HTML/外部画像/スクリプトは実行しない。
+
+### ⑫ 名称・ランチャーアイコン・トップ導線
+
+ユーザー向けアプリ名を **AppDate (Center)** に統一（ランチャー、共通タイトル、通知等のアプリ名表示）。旧Release Store/Release APK Installerを必要箇所で整理。画面固有見出しは残す。repo名・applicationId・正式署名・内部キー・データ互換は不変。
+
+専用ランチャーアイコンは社長の選んだD案。参照：[D案サムネイル](docs/assets/appdate-center-icon-reference-d.png)（提示画像のD部分を切り出した縮小参照、製品素材そのものではない）。濃紺の角丸正方形、白いC字型の時計回り更新矢印と中央の白い角丸四角。文字なし、フラットな意匠。Android 6を含むランチャーで見える実装。既存のAndroidリソースを利用し、不要なライブラリは追加しない。
+
+左上の共通タイトル「AppDate (Center)」をタップするとどのAppDate内画面からでもトップのアプリ一覧へ一発で戻る。トップでは何もしない。詳細・履歴・設定・保存APK・外部Intent由来の既存画面等も対象。既存画面遷移・状態リセットを再利用し、余計なActivity積み増し・アプリ再起動・更新確認はしない。進行中の取得/確認/保存を不用意に中断・重複させない。既存BackとOS標準の安全確認は維持する。処理中の安全な遷移の具体策は現行実装に合わせ、制約があれば報告する。
+
+### 2026-12-19 倫の意図審査差戻し（PR #36・審査head 4e3272c0bf42ebe6bf57ee30469309e7d5ed6ca0）
+
+**不合格。既存実装を維持し、下記の不一致と証拠不足だけを同じPRで最小修正する。** 既存発注7860902402の完了通知7861326170を確認。新規PR・全実装のやり直し・重複実行は禁止。製品版0.9.21/code38と既存安全条件は維持。以下は先頭の承認済み仕様を具体化したもので別機能の発注ではない。
+
+- **⑦a（必須）:** StoreActivity.apkActionのprepare成功後はopen(file)でSavedActivityに入り、MainActivity.confirmの「標準インストーラで開く」が追加の必須タップとして残る。READMEにもこの二段操作が明記されている。通常Wi-FiではconfirmApkNetworkが即時proceed(false)するため、取得確認ダイアログ自体が常に出るという暫定指摘は訂正する。通常の明示「アップデート」「インストール」から取得/保存済み照合後、既存のAPI23 Session/API24+インストール処理を再利用してOS標準確認へ直接進めること。通常の取得確認や追加のAppDate確認を挟まない。例外回線の今回許可、初回提供元許可、署名・ハッシュ・SDK・競合・未確定時の安全確認、OS同意、インストール結果の照合は省略しない。通知からの既存SavedActivityのノート閲覧と手動インストールは維持し、勝手にOS確認を開始しない。保存済み/未取得、API23/24以降、未導入・更新・同一/旧版、失敗/取消の導線を確認しREADMEを一致させる。
+- **⑦b/c（必須）:** StoreRow.registrationName/appNameがメタデータを得られない場合r.repoへ戻り、Forgejo単独登録のapp-…内部IDを見出しに表示する。StoreActivity.latestSummaryでも生のr.repoが常時表示され、導入版と最新APKの通常表示にcodeが併記される。表示名不明時は承認済み配布元のrepo名等の人間可読な代替を用いる（識別キーは不変）。通常のアプリ一覧/詳細ではversionNameを優先し、codeは技術詳細/競合説明に限定。Release履歴名の既存優先順実装は維持し、空/不正名・複数/添付未確定のフォールバックを確認。追加通信や新規キャッシュは禁止。
+- **⑪（必須）:** StoreService.savedReleaseNotesは全bindingを順にdetails取得し、空・不一致・失敗時に別bindingへ進むので最大1件という完了報告と一致しない。GitHubProvider.details→browseDetails→storeReleaseは埋込assetsが欠落/30件以上ならassets一覧を追加取得する。MainActivity.releaseNotesはnotesLoadedが結果反映までfalseで、再描画中の同一ファイルをsingle-flightにできず、旧bodyがpanelから外れると結果を捨て再要求し得る。既存の閲覧/取得情報があれば優先再利用し、なければ同一対象を一意に特定できる場合だけ最小の個別Releaseメタデータ取得に限定する。対応Assetの確証が得られない、空本文、失敗時に他binding・全assets一覧・履歴・APKを追って探索しない。認証の既存安全なfallbackが必要な場合は通常要求と例外要求の上限を区別・報告。画面再描画/転送/結果復帰で同一対象への並行・反復取得を防ぐ。永続台帳を追加せず、取得失敗でも標準インストールを待たせない。単一/複数通知、複数binding、埋込asset不完全、空/不一致/オフライン、取得中再描画を通信回数つきfixtureで確認。
+- **⑫b（必須）:** StoreActivity.pageはbusyでなければ常にタイトルをtop()へ結線し、既にアプリ一覧でもoffset=0・履歴状態初期化・render()を実行する。renderはmanualCandidatesの再照合も開始する。トップ上ではスクロール・ページ・選択・通信/照合処理に触れず完全な無操作にする。詳細/履歴/設定/保存APK/外部Intentからの復帰では既存Activityを再利用し、MainActivityからのCLEAR_TOP/SINGLE_TOPによるonStart等で余分な更新確認を始めないことを確認。処理中の安全な無効化・Back維持。現在のrequested/busyだけのfixtureを実際のトップ状態・画面状態の判定も含むものにする。⑫名称/アイコンの既存実装は維持。
+- **①・②（既存実装を生かす、証拠補強と必要箇所のみ修正）:** ①は編集成功ダイアログ削除とupdated.repoへの復帰を確認したが、元の窓が閉じず旧名が残る問題の原因切り分け/改名失敗・認証/保存物回帰の証拠が不足。既存RepoMigration経路を維持して対象fixtureと結果を提示する。根因が再現できなければ未確定と明記。②はpausedのcodec・改名copy・統合OR・自動対象除外・通知reconcileを確認。処理途中に停止された登録への後続通信/自動保存（特にcheckAndSave/refreshSources/prepareUpdate・一括取得）、既存通知の取り消し/解除復帰、停止中の個別確認が自動通知しないことを確認し、残存する不一致だけ直す。無駄な通信の停止は既存revision/checkActive等で必要最小限に。既に開始した要求と以後の要求を区別し、保存済みAPKの削除・新規schedulerは禁止。
+- **独立レビューと試験の証拠（必須）:** PR reviews/threadは0件。WORK_PROGRESS/完了コメントの別担当合格要約だけでは担当識別・原文/追跡可能な根拠がない。固定レビューhead a64214209b0d08351bf30ce3aa991f507d64ba0c→審査headはREADME/WORK_PROGRESSのみと比較確認済み。Copilot優先（利用不能なら理由と別担当）、修正後の完全製品head・担当識別・レビュー原文または追跡可能リンク・各指摘の処置と再レビュー結果を記録。前回Python36件/XML/diff-checkは報告上成功だがGradle/SDKなしでJUnitは未実施。既存軽量結果を再利用し、修正影響範囲のfixture/実行結果を記録。実行不能は明記し、未実行を合格としない。重いCIを論君が起動して補わない。
+
+完了時はdocs/WORK_PROGRESS.mdとPRの完了通知に今回の発注ID・最終head・差戻し項目ごとの変更/試験/残課題、独立レビュー証拠を記録し倫へ返す。自己承認、verify-preview、重CI、正式署名・配送・Release・mergeは禁止。対象外の⑥⑧⑨⑩、配送基盤、既存公開版は触らない。
+
+### 2026-12-19 倫の再審査差戻し（PR #36・head d91e7fc8d98734f5a5e47eb24c3cfd2fa0cdb8ec）
+
+**不合格。前回修正済みの導線・単一メタデータ取得・single-flight・トップ無操作・pause等は保持し、以下の具体的な残存不具合だけ修正する。** 発注7863760433の完了通知7864022877を確認済み。別PR/版上げ/全面やり直しは禁止。
+
+1. **P1・⑪ GitHub保存APKのノートが表示されない。** `SavedShelf.savedReleaseBinding` は台帳のasset identityの先頭をbinding.sourceと文字列一致させるが、実際は `Catalog.kt:50` の `ReleaseApk.identity()` がlegacy GitHubでは `github:<assetId>:...`、統合配布元では `github|https://github.com|<repoId>:<assetId>:...` を使用し、`ReleaseIntegrity.sourceKey/github` は `github-id|<repoId>` または `github|<owner/repo>` を返す。従ってGitHubの通常保存レコードは一致せず、releaseReferenceがnullになりノート取得自体が行われない。追加テストは現実には生成されない `${binding.source}:...` を組み立てており見逃している。既存Catalog.sources/配布元キーとReleaseIntegrity.sameSourceの対応を利用し、旧GitHub形式・IDあり/なし・統合済みGitHub・改名・Forgejo・複数bindingを安全に識別すること。assetIdのみの曖昧照合、他配布元へのfallback、新規永続台帳・既存保存レコード破壊は禁止。実際のReleaseApk.identity()と保存時のbinding生成規則を使うfixtureを追加し、正しいGitHub通知でノート1件、曖昧/不一致は0件、既存の通信上限を確認する。
+2. **P1・⑦a 外部IntentでOSインストーラ自動起動が可能。** ManifestでMainActivityはexported=true、SavedActivityはfalse。しかしMainActivity.onCreateで両者共通に `intent.getBooleanExtra("install", false)` を採用する。外部APK/URL共有Intentにinstall=trueを付けると、単一APKのload/persist/downloadRelease→confirmで、本来の明示操作なしに標準インストーラへ進む。自動開始はStoreActivityの明示APK操作からの非exported SavedActivity・指定済み保存ファイルにのみ限定すること。外部Intentや通知、保存一覧からは従来の手動開始。cancel/home/読込失敗で未消費の自動開始要求を消す。初回検査中の回転/再生成でも対象ファイルに紐づく一回限りの要求とし、別ファイルへの持ち越しや二重起動を防ぐ。OS同意と署名/ハッシュ等の安全条件は維持。API23/24+・外部install extra・通知・取消/回転のfixtureを追加。
+3. **⑦b/c 残存表示を小修正。** latestSummaryから直接のcode併記を消したが `Installation.status()` が「導入済み version (code)」を返すため通常詳細にcodeが残る。通常詳細の版名表示だけ整理し、技術詳細・競合説明と内部比較を維持。過去Release詳細の `label(r.repo + ...)` も内部app-IDでなく人間可読な名称にする。
+4. **証拠・完了条件:** 今回の独立レビュー担当・固定head/treeと原文報告は確認済み。最終headとの差はWORK_PROGRESSのみ。上記P1修正後に実データ形状を用いたfixture・軽量試験・別担当再レビューを記録し、同一PRに戻す。SDK/Gradleがない場合は未実施と記録し、重CIを代行起動しない。元の改名実機症状は根因未確定として検収項目に保持する。前回の合格箇所は再実装しない。
+
+自己承認・verify-preview・重CI・正式署名/配送/Release・merge禁止。
+
+### 2026-12-19 重CI #48 不合格による限定差戻し（PR #36・head 62f19dbf1cb5d6cb7c857d73f6e54e2061a2f3c0）
+
+[CI run 50499234605](https://github.com/xiaqui/appdate/actions/runs/50499234605) はverify成功、API23/24が各3件、API29/34が各4件の計装失敗。既存mainとの照合で製品回帰を確認したため差戻す。承認7868831694は取消7869149360、自動配送停止7868923172、verify-preview解除。発注7868339382は完了済み。既存PR・0.9.21/code38・合格済み仕様を維持し、次の4件だけ修正・検証する。
+
+1. **製品回帰（必須）** AutoUpdateFlowTest.metadataRefreshAndInspectionShareOneTransferWithSave:197、全APIで expected 0 / actual 75175 readsAfterTurnOff。mainのAutoUpdates.checkAndSaveでは自動保存ONで始めた確認にallowAutoSaveを渡すが、現headはactiveCheckだけを渡し、グローバル自動取得OFF切替を検査中の転送に反映しなくなった。旧allowAutoSave相当の停止条件と今回の登録別pause/revision条件を共存させる。初めから自動取得OFFなら従来通り許可回線で解析のみ、途中OFFなら直ちに後続read/保存を止め、再開は正常。停止中の明示個別確認は維持。既存assert（0 read、保存なし、再利用回数）を弱めない。
+2. **一括取得の中断契約** AutoUpdateFlowTest.bulkApprovalStopsBeforeTransferWhenInstalledVersionOrAssetChanges:326、全APIでguardedAllowedからUpdateDeferredが伝播。旧契約は承認変更を保留文字列で返す。早期中断そのものは正しいため撤回しない。例外/戻り値と既存呼出元の保留表示・集計、後片付け、保存なし、転送回数を照合し、必要最小限の契約整合を行う。取消/回線/署名等の既存安全条件を弱めない。製品修正とfixtureのみの調整を区別して報告する。
+3. **旧表示のfixture修正** PostPhaseTest.downloadResultAndCurrentAssetAreShownWithoutAnOldSavedStatus:352、全APIで旧ボタン「最新APKを取得」を期待している。承認済み新仕様「アップデート」に待機条件とassertを合わせる。他の未取得・旧状態非表示・保存物保持のassertを維持する。
+4. **通知fixtureの終了競合を切り分け** AutoUpdateFlowTest.notificationTapOpensConfirmationAndBootRestoresEligibility:380、API29/34でSavedShelf.deleteが失敗。MainActivityのファイル保護解除はonDestroy、fixtureはfinishとwaitForIdleSync後直ちに削除。Activity破棄完了や非同期処理との競合を確認し、必要なら確実なライフサイクル完了待ちをfixtureに追加。製品側の保護漏れが確認された場合だけ最小修正する。保護・削除安全条件を緩めない。原因未確定のまま例外握り潰しや固定sleepだけで合格にしない。
+
+前回までのノート照合・外部共有/通知の手動導線・明示インストール・トップ復帰・表示・pauseを保持。既存4件の検証を再利用し、追加の広範囲な仕組み、試験削除/skip、合格条件変更、workflow変更、版上げ、新規PRは禁止。利用可能な軽量試験（JUnit、Python、Kotlinコンパイル等）と失敗4件の根因/処置/検証結果を記録。計装を実行できない場合は明記。別担当の独立レビューと固定製品SHA/tree・指摘処置・原文をWORK_PROGRESSに記録し、完了通知で倫へ返す。論君は重CI・自己承認・verify-preview・署名/配送・mergeを行わない。倫が新headを再審査後、新規承認・ラベルによる新規CI run（元attempt成功要件、旧失敗runの再実行で代用しない）へ進む。
+
+### 試験・完了条件
+
+- 既存の試験を再利用し、①同一GitHub ID改名/保存成功/失敗/表示・既存認証保存物、②停止/解除/旧登録・複数配布元・改名、全確認起点・一括除外・明示個別操作・通知、⑦新旧同一/未導入・未取得/保存済み・不適格/例外回線・複数APK、Release名優先順・両provider・追加通信なし、⑪単一/複数通知・対象版一致・ノート不明/オフライン・操作回数維持、⑫API23での名称/アイコン/画面横断トップ復帰・Back/実行中/通信起動なしを必要十分なfixture/軽量試験で検証。既存の更新時刻・保存整理・署名/ハッシュ/通知・配布元の回帰を確認。
+- app/build.gradle.ktsをversionName 0.9.21 / versionCode 38へ。applicationId、minSdk23、正式署名は不変。README、RELEASE.md（変更内容・実機検収項目）を必要最小限更新。実機未確認を明記。コード増減と削除した重複処理を報告し、追加通信・保存データ・UI遷移の増加が必要なら根拠を明示する。
+- 論君はこのDraft PRの最新headで承認済み範囲だけ実装・軽量試験・別担当の独立レビュー（Copilot優先、利用不能なら別担当、完全SHA・原文または追跡可能な証拠）・指摘修正/再試験・段階commit/push・docs/WORK_PROGRESS.mdの発注コメントID・最終head・試験・レビュー・未確認事項の記録・完了通知まで。正式鍵なし。最新rin DEVELOP/DELIVERYとrepo AGENTSを照合し、枠不足/認証障害時は段階保全。同一発注の重複禁止。自己承認・重いCI・verify-preview・正式署名/配送/Release・merge禁止。
+- 倫の「みt」意図審査合格後にのみ同一headの正式必須CI（verify/API23/24/29/34）と既存隔離配送。AppDateでの自己更新・実機検収後、社長「まじおk」なら倫がmerge。再build/再署名/再配送なし。
+
+対象外：⑧Python検収、⑥Forgejo一括読取、⑨同一code別APK注意、⑩PR #16独立調査、恋ちゃん全面UI刷新、他repo/配送基盤/公開済みRelease/tag/鍵の変更。完了TODOの③④⑤を再発注しない。
 
 ## 完了：0.9.20/code37 更新確認共通化・復帰時確認・不要な保存履歴の廃止（2026-12-15）
 

@@ -1,6 +1,6 @@
 package jp.xiaqui.artifact
 
-internal class UpdateDeferred(message: String) : java.io.IOException(message)
+internal open class UpdateDeferred(message: String) : java.io.IOException(message)
 
 internal data class IncomingUpdate(val pkg: String, val code: Long, val signer: String, val valid: Boolean)
 

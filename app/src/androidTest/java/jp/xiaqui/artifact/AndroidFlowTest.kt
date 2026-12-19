@@ -80,6 +80,99 @@ class AndroidFlowTest {
         }
     }
 
+    @Test fun sharingAndNotificationStayManualAcrossActivityRecreation() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val shelf = SavedShelf(context)
+        val archive = File(context.applicationInfo.sourceDir)
+        val staged = File.createTempFile("manual-entry-", ".apk", context.cacheDir)
+        val fixture = try {
+            archive.copyTo(staged, overwrite = true)
+            shelf.save(staged, "manual-entry-fixture.apk", Installation.describe(context, staged), "端末ファイル")
+        } finally { staged.delete() }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", fixture)
+        val shared = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri)
+            .putExtra("install", true)
+        val notification = Intent(context, SavedActivity::class.java).putExtra("saved", fixture.name)
+        val attemptsBefore = mutableSetOf<String>()
+        instrumentation.runOnMainSync { attemptsBefore.addAll(SessionResult.attempts.keys) }
+        val settings = Installation.permissionSettings(context)
+        val action = settings?.action ?: Intent.ACTION_INSTALL_PACKAGE
+        val filter = android.content.IntentFilter(action).apply {
+            if (settings != null) addDataScheme("package") else {
+                addDataScheme("content")
+                addDataType("application/vnd.android.package-archive")
+            }
+        }
+        val monitor = instrumentation.addMonitor(filter,
+            android.app.Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        var imported: File? = null
+        try {
+            for (intent in listOf(shared, notification)) {
+                androidx.test.core.app.ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                    lateinit var current: MainActivity
+                    scenario.onActivity { current = it }
+                    awaitView(instrumentation, current, "標準インストーラで開く")
+                    if (intent === shared) scenario.onActivity {
+                        val name = visibleTexts(it.window.decorView).first { view -> view.text.endsWith(".apk") }.text.toString()
+                        imported = File(shelf.dir, name)
+                    }
+                    scenario.recreate()
+                    scenario.onActivity { current = it }
+                    awaitView(instrumentation, current, "標準インストーラで開く")
+                    scenario.onActivity { assertEquals(attemptsBefore, SessionResult.attempts.keys) }
+                    assertEquals(0, monitor.hits)
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            imported?.takeIf { it != fixture && it.isFile }?.let(shelf::delete)
+            shelf.delete(fixture)
+        }
+    }
+
+    @Test fun explicitPrivateSavedInstallHandsOffOnlyOnceAcrossRecreation() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 24)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val shelf = SavedShelf(context)
+        val staged = File.createTempFile("explicit-entry-", ".apk", context.cacheDir)
+        val file = try {
+            File(context.applicationInfo.sourceDir).copyTo(staged, overwrite = true)
+            shelf.save(staged, "explicit-entry.apk", Installation.describe(context, staged), "端末ファイル")
+        } finally { staged.delete() }
+        val settings = Installation.permissionSettings(context)
+        val filter = android.content.IntentFilter(settings?.action ?: Intent.ACTION_INSTALL_PACKAGE).apply {
+            if (settings != null) addDataScheme("package") else {
+                addDataScheme("content")
+                addDataType("application/vnd.android.package-archive")
+            }
+        }
+        val monitor = instrumentation.addMonitor(filter,
+            android.app.Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            val intent = Intent(context, SavedActivity::class.java).putExtra("saved", file.name).putExtra("install", true)
+            androidx.test.core.app.ActivityScenario.launch<SavedActivity>(intent).use { scenario ->
+                scenario.recreate()
+                lateinit var current: SavedActivity
+                scenario.onActivity { current = it }
+                awaitView(instrumentation, current, "標準インストーラで開く")
+                repeat(200) {
+                    if (monitor.hits == 0) Thread.sleep(25)
+                }
+                assertEquals(1, monitor.hits)
+                scenario.recreate()
+                scenario.onActivity { current = it }
+                awaitView(instrumentation, current, "標準インストーラで開く")
+                assertEquals(1, monitor.hits)
+                assertTrue(file.isFile)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            shelf.delete(file)
+        }
+    }
+
     private fun visibleTexts(view: android.view.View): List<android.widget.TextView> = when (view) {
         is android.widget.TextView -> listOf(view)
         is android.view.ViewGroup -> (0 until view.childCount).flatMap { visibleTexts(view.getChildAt(it)) }

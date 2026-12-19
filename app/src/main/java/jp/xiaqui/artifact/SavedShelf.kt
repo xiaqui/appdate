@@ -30,6 +30,21 @@ internal class SavedShelf(private val context: Context,
     }
     private fun record(file: File) = runCatching { ledger.getString(file.name, null)?.let(::JSONObject) }.getOrNull()
 
+    internal data class ReleaseReference(val repo: String, val tag: String, val binding: ReleaseBinding) {
+        val fingerprint get() = listOf(repo, tag, binding.source, binding.releaseId.toString(),
+            binding.assetId.toString(), binding.name).joinToString("\u0000")
+    }
+    fun releaseReference(file: File): ReleaseReference? = synchronized(lock) {
+        if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile) return@synchronized null
+        val row = record(file) ?: return@synchronized null
+        val repo = row.optString("repo").takeIf { it.isNotBlank() } ?: return@synchronized null
+        val currentRepo = catalog.canonical(repo)
+        val registration = catalog.get(currentRepo) ?: return@synchronized null
+        val binding = savedReleaseBinding(row.optString("asset"), bindings(row), catalog.sources(registration),
+            integrity.github(repo), integrity::sourceKey, integrity::sameSource) ?: return@synchronized null
+        ReleaseReference(currentRepo, row.optString("tag"), binding)
+    }
+
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
         val files = snapshot() ?: throw ImportFailure("保存APKの実体を確認できません。")
         files.any { file ->
@@ -285,6 +300,22 @@ internal class SavedShelf(private val context: Context,
         Unit
     }
     companion object { private val lock = repoDataLock; private val active=mutableMapOf<String,Int>() }
+}
+
+internal fun savedReleaseBinding(assetIdentity: String, bindings: List<ReleaseBinding>,
+    sources: List<DistributionSource>, legacyGitHub: String, proofKey: (DistributionSource) -> String,
+    sameSource: (String, String) -> Boolean): ReleaseBinding? {
+    val source = sources.singleOrNull {
+        it.approved && (assetIdentity.startsWith("${it.key}:") ||
+            assetIdentity.startsWith("github:") && it.provider == PROVIDER_GITHUB &&
+            sameSource(proofKey(it), legacyGitHub))
+    } ?: return null
+    val assetKey = if (assetIdentity.startsWith("github:")) "github" else source.key
+    val sourceProof = proofKey(source)
+    return bindings.singleOrNull {
+        it.releaseId > 0 && it.assetId > 0 && assetIdentity.startsWith("$assetKey:${it.assetId}:") &&
+            sameSource(sourceProof, it.source)
+    }
 }
 
 internal fun newestReady(rows: List<Pair<File,ApkInfo>>): List<Pair<File,ApkInfo>> =

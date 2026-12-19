@@ -68,6 +68,7 @@ class AutoUpdateTest {
             inspected = mapOf(asset.identity() to update))
         fun eligible(r: Registration) = manualUpdate(r, 23) { installed }
         val candidate = requireNotNull(eligible(registration))
+        assertNull(eligible(registration.copy(paused = true)))
         val approved = mapOf(candidate.repo to candidate)
         assertEquals(listOf(candidate), approvedManualCandidates(listOf(candidate), approved))
         assertTrue(approvedManualCandidates(listOf(candidate.copy(asset = asset.copy(releaseId = 2))), approved).isEmpty())
