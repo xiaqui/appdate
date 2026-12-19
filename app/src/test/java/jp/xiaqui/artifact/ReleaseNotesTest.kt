@@ -15,6 +15,27 @@ class ReleaseNotesTest {
         assertEquals(NoteSections("", "", ""), noteSections(fenced, null))
     }
 
+    @Test fun keepsNestedHeadingsAndStopsAtPeerOrParentHeadings() {
+        val body = """
+            # AppDate 0.9.22
+            ## 変更内容
+            ### UI
+            - 画面を改善
+            #### 詳細
+            - 折り畳みを追加
+            ## 運用
+            - 変更内容に含めない
+            ## 実機検収
+            ### 更新後
+            - 起動する
+            # 資料
+            - 検収に含めない
+        """.trimIndent()
+        val sections = noteSections(ReleaseNoteText(body), null)
+        assertEquals("UI\n- 画面を改善\n詳細\n- 折り畳みを追加", sections.changes)
+        assertEquals("更新後\n- 起動する", sections.acceptance)
+    }
+
     @Test fun classifiesOnlyTheCompleteDeliveryHeaderForTheSamePackage() {
         val body = "Source: " + "a".repeat(40) + "\n\nPackage: example.app\nVersion code: 4\n\nAPK SHA-256: " + "b".repeat(64)
         assertEquals(NoteSections("", "", body), noteSections(ReleaseNoteText(body), "example.app"))

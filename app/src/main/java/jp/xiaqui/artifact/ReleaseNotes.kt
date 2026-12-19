@@ -19,7 +19,7 @@ internal data class NoteSections(val changes: String, val acceptance: String, va
 private val deliveryHeader = Regex(
     """^Source: [0-9a-fA-F]{40}[ \t]*\n(?:[ \t]*\n)*Package: [A-Za-z0-9_.]+[ \t]*\nVersion code: [0-9]+[ \t]*\n(?:[ \t]*\n)*APK SHA-256: [0-9a-fA-F]{64}[ \t]*(?:\n|$)"""
 )
-private val markdownTitle = Regex("""^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?$""")
+private val markdownTitle = Regex("""^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$""")
 private val noteHeadings = setOf("変更内容", "変更点", "実機検収", "実機検収ポイント", "検収ポイント")
 
 internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSections {
@@ -30,6 +30,7 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
     val changes = mutableListOf<String>()
     val acceptance = mutableListOf<String>()
     var section: MutableList<String>? = null
+    var sectionLevel = 6
     var fence: Char? = null
     for (line in input.removePrefix(header).lineSequence()) {
         val trimmed = line.trim()
@@ -41,13 +42,20 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
         }
         if (fence == null) {
             val heading = markdownTitle.matchEntire(trimmed)
-            val name = (heading?.groupValues?.get(1) ?: trimmed).trimEnd(':', '：').trim()
-            if (name in noteHeadings || heading != null) {
+            val name = (heading?.groupValues?.get(2) ?: trimmed).trimEnd(':', '：').trim()
+            val level = heading?.groupValues?.get(1)?.length ?: 6
+            if (name in noteHeadings) {
                 section = when (name) {
                     "変更内容", "変更点" -> changes
                     "実機検収", "実機検収ポイント", "検収ポイント" -> acceptance
                     else -> null
                 }
+                sectionLevel = level
+                continue
+            }
+            if (heading != null) {
+                if (level <= sectionLevel) section = null
+                else section?.add(heading.groupValues[2])
                 continue
             }
         }
