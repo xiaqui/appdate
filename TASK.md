@@ -58,6 +58,17 @@ AppDateは更新するために開く。APK操作ボタンは**「アップデ�
 
 完了時はdocs/WORK_PROGRESS.mdとPRの完了通知に今回の発注ID・最終head・差戻し項目ごとの変更/試験/残課題、独立レビュー証拠を記録し倫へ返す。自己承認、verify-preview、重CI、正式署名・配送・Release・mergeは禁止。対象外の⑥⑧⑨⑩、配送基盤、既存公開版は触らない。
 
+### 2026-12-19 倫の再審査差戻し（PR #36・head d91e7fc8d98734f5a5e47eb24c3cfd2fa0cdb8ec）
+
+**不合格。前回修正済みの導線・単一メタデータ取得・single-flight・トップ無操作・pause等は保持し、以下の具体的な残存不具合だけ修正する。** 発注7863760433の完了通知7864022877を確認済み。別PR/版上げ/全面やり直しは禁止。
+
+1. **P1・⑪ GitHub保存APKのノートが表示されない。** `SavedShelf.savedReleaseBinding` は台帳のasset identityの先頭をbinding.sourceと文字列一致させるが、実際は `Catalog.kt:50` の `ReleaseApk.identity()` がlegacy GitHubでは `github:<assetId>:...`、統合配布元では `github|https://github.com|<repoId>:<assetId>:...` を使用し、`ReleaseIntegrity.sourceKey/github` は `github-id|<repoId>` または `github|<owner/repo>` を返す。従ってGitHubの通常保存レコードは一致せず、releaseReferenceがnullになりノート取得自体が行われない。追加テストは現実には生成されない `${binding.source}:...` を組み立てており見逃している。既存Catalog.sources/配布元キーとReleaseIntegrity.sameSourceの対応を利用し、旧GitHub形式・IDあり/なし・統合済みGitHub・改名・Forgejo・複数bindingを安全に識別すること。assetIdのみの曖昧照合、他配布元へのfallback、新規永続台帳・既存保存レコード破壊は禁止。実際のReleaseApk.identity()と保存時のbinding生成規則を使うfixtureを追加し、正しいGitHub通知でノート1件、曖昧/不一致は0件、既存の通信上限を確認する。
+2. **P1・⑦a 外部IntentでOSインストーラ自動起動が可能。** ManifestでMainActivityはexported=true、SavedActivityはfalse。しかしMainActivity.onCreateで両者共通に `intent.getBooleanExtra("install", false)` を採用する。外部APK/URL共有Intentにinstall=trueを付けると、単一APKのload/persist/downloadRelease→confirmで、本来の明示操作なしに標準インストーラへ進む。自動開始はStoreActivityの明示APK操作からの非exported SavedActivity・指定済み保存ファイルにのみ限定すること。外部Intentや通知、保存一覧からは従来の手動開始。cancel/home/読込失敗で未消費の自動開始要求を消す。初回検査中の回転/再生成でも対象ファイルに紐づく一回限りの要求とし、別ファイルへの持ち越しや二重起動を防ぐ。OS同意と署名/ハッシュ等の安全条件は維持。API23/24+・外部install extra・通知・取消/回転のfixtureを追加。
+3. **⑦b/c 残存表示を小修正。** latestSummaryから直接のcode併記を消したが `Installation.status()` が「導入済み version (code)」を返すため通常詳細にcodeが残る。通常詳細の版名表示だけ整理し、技術詳細・競合説明と内部比較を維持。過去Release詳細の `label(r.repo + ...)` も内部app-IDでなく人間可読な名称にする。
+4. **証拠・完了条件:** 今回の独立レビュー担当・固定head/treeと原文報告は確認済み。最終headとの差はWORK_PROGRESSのみ。上記P1修正後に実データ形状を用いたfixture・軽量試験・別担当再レビューを記録し、同一PRに戻す。SDK/Gradleがない場合は未実施と記録し、重CIを代行起動しない。元の改名実機症状は根因未確定として検収項目に保持する。前回の合格箇所は再実装しない。
+
+自己承認・verify-preview・重CI・正式署名/配送/Release・merge禁止。
+
 ### 試験・完了条件
 
 - 既存の試験を再利用し、①同一GitHub ID改名/保存成功/失敗/表示・既存認証保存物、②停止/解除/旧登録・複数配布元・改名、全確認起点・一括除外・明示個別操作・通知、⑦新旧同一/未導入・未取得/保存済み・不適格/例外回線・複数APK、Release名優先順・両provider・追加通信なし、⑪単一/複数通知・対象版一致・ノート不明/オフライン・操作回数維持、⑫API23での名称/アイコン/画面横断トップ復帰・Back/実行中/通信起動なしを必要十分なfixture/軽量試験で検証。既存の更新時刻・保存整理・署名/ハッシュ/通知・配布元の回帰を確認。
