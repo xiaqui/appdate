@@ -8,6 +8,15 @@
 - 発注コメントID `7860902402`、開始head `05ffb27d24122ae1df290012ee636f72d829cc85`、基点main `334e66ee33751620d139db10c6fb510ea946c880`、TASK blob `55540d47b99483d052273263b2b5eada34e9821c`。対象PRのトップレベルConversationコメントがxiaquiによる装飾・空白・改行なしの `WORK_PILOT_START` と完全一致し、branchと本記録に同じ発注IDの開始・完了がないことを確認して着手した。
 - 現行TASK先頭の0.9.21/code38（①②⑦⑪⑫）のみを対象とする。自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
 
+### PR #36 AppDate Auto Dev完了（発注コメントID 7860902402）
+
+- 実装・独立レビュー固定head：`a64214209b0d08351bf30ce3aa991f507d64ba0c`。0.9.21 / versionCode 38として、①改名成功後のダイアログ廃止、②登録別の更新一時停止、⑦アップデート/インストール導線と表示名整理、⑪保存APK確認の厳密対応Releaseノート、⑫AppDate (Center)名称・Dアイコン・共通タイトルのトップ復帰を実装した。
+- 軽量確認：`python3 -m unittest discover -s tools` 36件成功、全main XMLの構文解析成功、`git diff --check` 成功、`tools/delivery_version.py` で `version_code=38` / `version_name=0.9.21` を確認した。追加fixtureはpause永続化/自動対象除外、Release表示名優先、ノートのrelease/tag/asset一致と16KiB上限、top/busy判定を追加した。作業環境にGradle/Android SDKがないため `testDebugUnitTest` とAPI23実機確認は未実施で、倫の後続工程へ明示して引き継ぐ。
+- 独立レビュー：別担当がbase `334e66ee33751620d139db10c6fb510ea946c880` から固定headを再レビューし合格。初回指摘の既存StoreActivity再利用時のtop復帰、処理途中pauseの未処理repo通信、試験fixture不足、旧見出し・ActionBar導線を修正後、新規P0/P1/P2なしを確認した。
+- 影響：自動/一括処理はpause済みrepoを対象作成時と各repo直前に除外し、個別明示確認だけは通信可能だが自動保存・通知を行わない。Release名は既存API応答だけを利用し追加通信なし。保存APKのノートは既存台帳のsource/release/assetを使い、キャッシュに本文がない場合だけ該当Release IDを1件取得し、失敗・不一致・オフラインでもインストールを妨げない。
+- 保存・遷移：追加永続化はregistrationの`paused` booleanだけで、旧データはfalseへ安全に移行する。Release名/本文やノートの新規台帳・全履歴キャッシュは追加していない。共通タイトル復帰は`CLEAR_TOP|SINGLE_TOP`と`top`要求で既存StoreActivityを再利用し、処理中は無効化するためActivity積み増し・処理再起動・追加通信を生じない。新規scheduler、二重走査、正式配送用状態は追加していない。
+- 未実施：自己承認、意図審査、`verify-preview`等の重いCI、正式署名、正式配送、Release公開、merge。倫へ引き継ぐ。
+
 ## 2026-12-09　AppDate 0.9.13/code30　Draft PR #25
 
 - API 23はセッションIDと試行を対応させ、最終成功と元画面の前景復帰を確認する。API 24以降は標準インストーラのActivity結果を試行ごとに受け取る。Android 7のAOSP実装を確認し、旧結果欄の公開ステータス0も成功のActivity結果と組み合わせて扱う。
