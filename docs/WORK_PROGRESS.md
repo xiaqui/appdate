@@ -2,6 +2,24 @@
 
 - 発注識別子 `PR37/7870377543/0e8c1ae6944b73bbb0d32137e337d2393cb1abbd`。基点main `6da54b3ea6bc47a5346a5a988fdeb08b993d16ff`。最新版と保存済みAPKのノート・検収表示を対象とする。
 
+## PR #37 AppDate 0.9.22/code39 完了（発注コメントID 7870377543）
+
+- 製品・試験・再レビュー対象は [`116da4ccf3965c290b196c56b33b0e347a7ebb13`](https://github.com/xiaqui/appdate/commit/116da4ccf3965c290b196c56b33b0e347a7ebb13)、tree `7dc019c2a15a5fab1a299bfb974d683720d9fd4b`。本節の追記は文書だけ。発注時のheadから20ファイル、+605/-201行（製品コード・版設定 +490/-187行）。
+- アプリ詳細は版→変更内容→既存APK操作の順に表示。検収・全文・技術情報は展開できる。保存APK確認は保存時の配布元・Release・Assetでノート対象を固定し、検収を初期展開する。導入状態をインストール成功と復帰時に再確認する。表示名を AppDate Center に訂正。
+- GitHub・Forgejoの通常確認で取得した選択版の本文を再利用するため、ノート目的の追加自動要求は0件。明示取得は対象Releaseのメタデータ1件で、GitHub共通PAT拒否時には従来の匿名再試行が最大1件。履歴・Asset全件・APKは追加取得しない。配布元・リポジトリ・認証世代・タグ・Release・Assetごとに通信を共有し、本文16,384文字・結果16件をプロセス内で保持する。永続化の追加は0件。
+- 試験は上記製品treeでAndroid 35 API参照のKotlinコンパイル（main・単体・計装）、JUnit 153件、配送Python 36件、main XML 4件の構文、`git diff --check`、`tools/delivery_version.py` の0.9.22/code39を確認した。配送Pythonは変更前の成功結果を配送コード差分がないため再利用。正式Gradle/lint、計装の端末実行、実機検収は未実施。
+- 独立レビュー担当は GitHub Copilot（`copilot-pull-request-reviewer[bot]`、lite）。[初回原文](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6424858118)の対象は `b67f0701d24b6b251214ba69662606ab74db444d`。指摘2件を修正した。[古いcallback](https://github.com/xiaqui/appdate/pull/37#discussion_r4988792473)では現在の対象を再評価する。[Markdown小見出し](https://github.com/xiaqui/appdate/pull/37#discussion_r4988792497)では階層を保ち、同階層または上位で区切る回帰試験を追加した。[修正版への再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6424879840)でCopilotが初回2スレッドを解決済みにした。再レビューの追加2件は、GitHub・Forgejoの通常確認で取得した追跡中の旧Release本文も保存画面へ渡す同じ提案。TASK.md第3節の「通常APIの既存応答を必要な最新版に限って活用」に従い、通常確認で旧版本文を保持する拡張は対象外と判断した。保存済み旧版は台帳の厳密な対応に基づき明示操作で該当Releaseだけを取得する。[GitHubの提案](https://github.com/xiaqui/appdate/pull/37#discussion_r4988812364)／[Forgejoの提案](https://github.com/xiaqui/appdate/pull/37#discussion_r4988812378)。
+- 版情報と [RELEASE.md](../RELEASE.md) を更新。実機検収項目にはAndroid 6を含む上書き、両配布元、同一版・未導入・オフライン・回転、標準インストーラの成功・取消・失敗、および起動先からの復帰を記載した。端末検証と意図審査、重いCI、正式署名・配送、Release公開、mergeは倫に引き継ぐ。
+
+GitHubコネクタで `expected_sha` と `force=false` を指定し、ローカルとリモートの内容をtree SHAで照合した。
+
+| 段階 | ローカルコミット | GitHubコミット | 一致したtree |
+| --- | --- | --- | --- |
+| 着手 | `e1c5d7511165100e8b5a0ae3a2e1b713fa491653` | `7456a89bb139a486400d5297841d68e1e77bf968` | `fa4c710c53241a4e6c25181b8e3d4c768612b2a5` |
+| 初回実装 | `67229f14c21148ec86f988e99c66ac5337deecd1` | `b67f0701d24b6b251214ba69662606ab74db444d` | `190ec8620f4b8471a59d721373281029ef80825e` |
+| callback・導入状態表示 | `7ba7e224fe54cdb056c3b8d92684b4580f0b6656` | `dc86f6bd2b1272177716990e30ab73ed9d447d4c` | `e95274f8cc84681066d519775e1e6205a8e9251a` |
+| 小見出し・回帰試験 | `c04029e28521de63f3ed3911c3b41a59537b590f` | `116da4ccf3965c290b196c56b33b0e347a7ebb13` | `7dc019c2a15a5fab1a299bfb974d683720d9fd4b` |
+
 ## 2026-12-19 AppDate 0.9.21/code38 発注準備（倫）
 
 - 基点main `334e66ee33751620d139db10c6fb510ea946c880`、branch `work/appdate-0921-ui`、TASK先頭の①②⑦⑪⑫のみ。社長と逐項確認・承認済み。
