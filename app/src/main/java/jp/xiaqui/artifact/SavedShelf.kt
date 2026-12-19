@@ -38,11 +38,11 @@ internal class SavedShelf(private val context: Context,
         if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile) return@synchronized null
         val row = record(file) ?: return@synchronized null
         val repo = row.optString("repo").takeIf { it.isNotBlank() } ?: return@synchronized null
-        val candidates = bindings(row).filter {
-            it.releaseId > 0 && it.assetId > 0
-        }
-        val binding = savedReleaseBinding(row.optString("asset"), candidates) ?: return@synchronized null
-        ReleaseReference(catalog.canonical(repo), row.optString("tag"), binding)
+        val currentRepo = catalog.canonical(repo)
+        val registration = catalog.get(currentRepo) ?: return@synchronized null
+        val binding = savedReleaseBinding(row.optString("asset"), bindings(row), catalog.sources(registration),
+            integrity.github(repo), integrity::sourceKey, integrity::sameSource) ?: return@synchronized null
+        ReleaseReference(currentRepo, row.optString("tag"), binding)
     }
 
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
@@ -302,8 +302,21 @@ internal class SavedShelf(private val context: Context,
     companion object { private val lock = repoDataLock; private val active=mutableMapOf<String,Int>() }
 }
 
-internal fun savedReleaseBinding(assetIdentity: String, bindings: List<ReleaseBinding>): ReleaseBinding? =
-    bindings.filter { assetIdentity.startsWith("${it.source}:${it.assetId}:") }.singleOrNull()
+internal fun savedReleaseBinding(assetIdentity: String, bindings: List<ReleaseBinding>,
+    sources: List<DistributionSource>, legacyGitHub: String, proofKey: (DistributionSource) -> String,
+    sameSource: (String, String) -> Boolean): ReleaseBinding? {
+    val source = sources.singleOrNull {
+        it.approved && (assetIdentity.startsWith("${it.key}:") ||
+            assetIdentity.startsWith("github:") && it.provider == PROVIDER_GITHUB &&
+            sameSource(proofKey(it), legacyGitHub))
+    } ?: return null
+    val assetKey = if (assetIdentity.startsWith("github:")) "github" else source.key
+    val sourceProof = proofKey(source)
+    return bindings.singleOrNull {
+        it.releaseId > 0 && it.assetId > 0 && assetIdentity.startsWith("$assetKey:${it.assetId}:") &&
+            sameSource(sourceProof, it.source)
+    }
+}
 
 internal fun newestReady(rows: List<Pair<File,ApkInfo>>): List<Pair<File,ApkInfo>> =
     rows.groupBy { it.second.pkg }.values.map { it.maxBy { row -> row.second.code } }

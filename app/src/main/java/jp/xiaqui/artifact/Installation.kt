@@ -65,10 +65,13 @@ internal object Installation {
         Build.VERSION.SDK_INT < 30 || context.checkSelfPermission(android.Manifest.permission.QUERY_ALL_PACKAGES) == PackageManager.PERMISSION_GRANTED
     )
 
-    fun status(context: Context, meta: ApkInfo): String {
+    fun status(context: Context, meta: ApkInfo, showVersionCode: Boolean = true): String {
         val local = installed(context, meta.pkg)
         val comparison = compareInstalled(meta, local, absenceKnown(context))
-        return if (local == null) comparison else "$comparison · 導入済み ${local.version} (${local.code})"
+        if (local == null) return comparison
+        val version = local.version.ifBlank { "版名未確認" }
+        val code = if (showVersionCode) " (${local.code})" else ""
+        return "$comparison · 導入済み $version$code"
     }
 
     fun inspect(context: Context, apk: File): String {

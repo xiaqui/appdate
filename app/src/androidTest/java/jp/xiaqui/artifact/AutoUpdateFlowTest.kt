@@ -86,6 +86,61 @@ class AutoUpdateFlowTest {
         assertTrue(row.versions.startsWith("未導入 →"))
         assertEquals("未導入",row.status)
     }
+    @Test fun savedGitHubReleaseNotesUseTheRealLedgerOriginAndOnlyOneMetadataRequest() {
+        val catalog = Catalog(context)
+        val shelf = SavedShelf(context)
+        val integrity = ReleaseIntegrity(context)
+        val requests = mutableListOf<String>()
+        val api = GitHubReleases(SessionAuth()) { url -> object : HttpURLConnection(url) {
+            override fun getResponseCode() = 200
+            override fun getInputStream(): java.io.InputStream {
+                requests.add(url.path)
+                return """{"id":81,"tag_name":"v1","body":"notes","assets":[{"id":91,"name":"app.apk","size":42}]}"""
+                    .byteInputStream()
+            }
+            override fun disconnect() {}
+            override fun connect() {}
+            override fun usingProxy() = false
+        } }
+        val service = StoreService(context, catalog, api)
+        val prefs = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
+        shelf.dir.mkdirs()
+        for (repositoryId in listOf(0L, 701L)) {
+            val repo = "notes-fixture/app-$repositoryId"
+            val row = catalog.register(null, repo, false, repositoryId)
+            val source = catalog.sources(row).single()
+            val asset = ReleaseApk(91, "app.apk", 42, null, releaseId = 81)
+            val file = File.createTempFile("notes-fixture-", ".apk", shelf.dir)
+            fun record(candidate: ReleaseApk, vararg proofs: ReleaseBinding) {
+                val data = JSONObject().put("repo", repo).put("tag", "v1").put("asset", candidate.identity())
+                    .put("bindings", JSONArray(proofs.map { it.json() }))
+                assertTrue(prefs.edit().putString(file.name, data.toString()).commit())
+            }
+            try {
+                val binding = ReleaseBinding(integrity.sourceKey(source), asset.releaseId, asset.id, asset.name, null)
+                val other = binding.copy(source = "forgejo|https://example.test|11")
+                record(asset, other, binding)
+                requests.clear()
+                assertEquals("notes", service.savedReleaseNotes(file))
+                assertEquals(listOf("/repos/$repo/releases/81"), requests)
+                record(asset.copy(sourceKey = source.key), binding)
+                requests.clear()
+                assertEquals("notes", service.savedReleaseNotes(file))
+                assertEquals(1, requests.size)
+                record(asset, other)
+                requests.clear()
+                assertNull(service.savedReleaseNotes(file))
+                assertTrue(requests.isEmpty())
+                record(asset, binding, binding)
+                assertNull(service.savedReleaseNotes(file))
+                assertTrue(requests.isEmpty())
+            } finally {
+                shelf.delete(file)
+                catalog.remove(repo)
+            }
+        }
+    }
+
     @Test fun metadataRefreshAndInspectionShareOneTransferWithSave() {
         val settings = AutoSettings(context)
         val previousDownload = settings.downloadEnabled

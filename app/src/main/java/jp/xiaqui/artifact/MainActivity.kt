@@ -45,6 +45,24 @@ internal class LatestSingleFlight<T> {
     }
 }
 
+internal class SavedInstallRequest(val target: String) {
+    private var pending = true
+
+    fun pendingTarget(): String? = target.takeIf { pending }
+
+    fun consume(fileName: String): Boolean {
+        val matches = pending && target == fileName
+        pending = false
+        return matches
+    }
+
+    companion object {
+        fun fromSavedScreen(privateScreen: Boolean, target: String?, requested: Boolean): SavedInstallRequest? =
+            target?.takeIf { privateScreen && requested && it.isNotBlank() && it == File(it).name }
+                ?.let(::SavedInstallRequest)
+    }
+}
+
 open class MainActivity : Activity() {
     private val worker = Executors.newCachedThreadPool()
     private lateinit var panel: LinearLayout
@@ -72,15 +90,25 @@ open class MainActivity : Activity() {
     private var notesKey: String? = null
     private var notesValue: String? = null
     private var notesLoaded = false
-    private var autoInstall = false
+    private data class Retained(val attempt: InstallAttempt?, val request: SavedInstallRequest?)
+    private var savedInstall: SavedInstallRequest? = null
+    private var stateSaved = false
     private val storeDir get() = shelf.dir
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        installAttempt = lastNonConfigurationInstance as? InstallAttempt
+        val retained = lastNonConfigurationInstance as? Retained
+        installAttempt = retained?.attempt
         lastInstallRequest = state?.getInt("lastInstallRequest", INSTALL_REQUEST_BASE) ?: INSTALL_REQUEST_BASE
         pendingInstallRequest = state?.getInt("pendingInstallRequest") ?: 0
-        autoInstall = state?.getBoolean("autoInstall") ?: intent.getBooleanExtra("install", false)
+        if (this is SavedActivity) {
+            savedInstall = when {
+                retained != null -> retained.request
+                state != null -> SavedInstallRequest.fromSavedScreen(true, state.getString("savedInstallTarget"), true)
+                else -> SavedInstallRequest.fromSavedScreen(true, intent.getStringExtra("saved"),
+                    intent.getBooleanExtra("install", false))
+            }
+        }
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val root = File(cacheDir, "imports")
         if (!started) {
@@ -94,7 +122,7 @@ open class MainActivity : Activity() {
             setPadding(margin, margin, margin, margin)
         }
         setContentView(ScrollView(this).apply { addView(panel) })
-        val previous = state?.getString("apk")?.let { File(storeDir, it) }?.takeIf { it.isFile }
+        val previous = state?.getString("apk")?.let(::savedFile)
         if (previous != null) {
             diagnostic = state?.getString("diagnostic").orEmpty()
             showSaved(previous)
@@ -103,10 +131,13 @@ open class MainActivity : Activity() {
             diagnostic = state?.getString("diagnostic").orEmpty()
             home("読み込みを再開できます。")
         } else if (this is SavedActivity) {
-            val name = intent.getStringExtra("saved").orEmpty()
-            if (name.isNotBlank() && name == File(name).name && File(storeDir, name).isFile) showSaved(File(storeDir, name))
-            else home("保存済みAPKがありません。")
+            val file = intent.getStringExtra("saved")?.let { this@MainActivity.savedFile(it) }
+            if (file == null) home("保存済みAPKがありません。") else showSaved(file)
         } else receive(intent)
+    }
+
+    private fun savedFile(name: String): File? = File(storeDir, name).takeIf {
+        name.isNotBlank() && name == File(name).name && it.isFile && it.canonicalFile.parentFile == storeDir.canonicalFile
     }
 
     private fun receive(incoming: Intent) {
@@ -119,13 +150,14 @@ open class MainActivity : Activity() {
         super.onSaveInstanceState(state)
         state.putInt("lastInstallRequest", lastInstallRequest)
         state.putInt("pendingInstallRequest", pendingInstallRequest)
-        state.putBoolean("autoInstall", autoInstall)
+        stateSaved = true
+        state.putString("savedInstallTarget", savedInstall?.pendingTarget())
         state.putString("apk", saved?.name)
         state.putString("diagnostic", diagnostic)
         state.putParcelable("source", source?.takeIf { it.scheme == "content" })
     }
 
-    override fun onRetainNonConfigurationInstance(): Any? = installAttempt
+    override fun onRetainNonConfigurationInstance(): Any = Retained(installAttempt, savedInstall)
 
     private fun page(title: String, titleEnabled: Boolean = true) {
         confirmationShown = false
@@ -150,6 +182,7 @@ open class MainActivity : Activity() {
     }
 
     private fun home(message: String = "") {
+        savedInstall = null
         clearInstallAttempt()
         saved = null
         page("ファイルを開く")
@@ -174,7 +207,7 @@ open class MainActivity : Activity() {
         home("処理を取り消しました。")
     }
 
-    private fun <T> work(title: String, operation: () -> T, done: (T) -> Unit) {
+    private fun <T> work(title: String, operation: () -> T, discarded: (T) -> Unit = {}, done: (T) -> Unit) {
         val current = ++generation
         val directory = session
         page(title, titleEnabled = false)
@@ -182,7 +215,10 @@ open class MainActivity : Activity() {
         task = worker.submit {
             try {
                 val result = operation()
-                runOnUiThread { if (generation == current && !isDestroyed) done(result) }
+                runOnUiThread {
+                    if (generation == current && !isDestroyed && !isFinishing) done(result)
+                    else discarded(result)
+                }
             } catch (e: Exception) {
                 directory.deleteRecursively()
                 val reason = when (e) {
@@ -191,7 +227,7 @@ open class MainActivity : Activity() {
                     is SecurityException -> "ファイルの読み取り許可がありません。ファイルを選び直してください。"
                     else -> "読み込みに失敗しました。通信、空き容量、ファイル形式を確認してください。"
                 }
-                runOnUiThread { if (generation == current && !isDestroyed) home(reason) }
+                runOnUiThread { if (generation == current && !isDestroyed && !isFinishing) home(reason) }
             }
         }
     }
@@ -206,7 +242,7 @@ open class MainActivity : Activity() {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     operation()
                 } finally { manualOperations.finish(manual) }
-            }, done)
+            }, done = done)
         } catch (failure: RuntimeException) {
             manualOperations.finish(manual)
             throw failure
@@ -345,11 +381,13 @@ open class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        stateSaved = false
         resumed = true
         installAttempt?.onSuccess = ::offerInstalledApp
         installAttempt?.updateForeground(hasWindowFocus())
         AutoUpdates.reconcileAsync(this)
         offerInstalledApp()
+        startRequestedInstall()
     }
 
     override fun onPause() {
@@ -374,6 +412,7 @@ open class MainActivity : Activity() {
     }
 
     private fun showSaved(file: File) {
+        saved = file
         protectSaved(file)
         work("APKを確認中…", { Installation.inspect(this, file) }) { confirm(file, it) }
     }
@@ -392,35 +431,63 @@ open class MainActivity : Activity() {
         button("他のファイルを開く") { source = null; home() }
         text(diagnostic)
         offerInstalledApp()
-        if (autoInstall) {
-            autoInstall = false
-            startInstaller(file, metadata)
-        }
+        startRequestedInstall()
     }
 
-    private fun startInstaller(file: File, metadata: String) {
+    private fun startRequestedInstall() {
+        if (!resumed || stateSaved || !confirmationShown || isFinishing) return
+        val file = saved ?: return
+        val request = savedInstall ?: return
+        if (request.pendingTarget() == file.name) startInstaller(file, details, request)
+        else savedInstall = null
+    }
+
+    private fun handOffInstall(request: SavedInstallRequest?, file: File): Boolean {
+        if (request == null) return true
+        if (!resumed || stateSaved || savedInstall !== request || !request.consume(file.name)) return false
+        savedInstall = null
+        return true
+    }
+
+    private fun startInstaller(file: File, metadata: String, request: SavedInstallRequest? = null) {
+        if (request == null) savedInstall = null
         clearInstallAttempt()
         val settings = Installation.permissionSettings(this)
         when {
             android.os.Build.VERSION.SDK_INT == 23 -> {
-                val attempt = InstallAttempt(file.name)
-                installAttempt = attempt
-                if (resumed) attempt.onSuccess = ::offerInstalledApp
-                SessionResult.attempts[attempt.callbackAction] = attempt
-                work("標準インストーラに転送中…", {
-                    requestMarshmallowInstall(this, file, attempt)
-                }) { confirm(file, metadata) }
+                fun abandon(staged: StagedInstall) {
+                    runCatching { packageManager.packageInstaller.abandonSession(staged.id) }
+                }
+                work("標準インストーラに転送中…", { stageInstall(this, file) }, discarded = ::abandon) { staged ->
+                    if (handOffInstall(request, file)) {
+                        val attempt = InstallAttempt(file.name)
+                        installAttempt = attempt
+                        if (resumed) attempt.onSuccess = ::offerInstalledApp
+                        SessionResult.attempts[attempt.callbackAction] = attempt
+                        try { commitMarshmallowInstall(this, staged, attempt) }
+                        catch (_: Exception) {
+                            clearInstallAttempt()
+                            home("標準インストーラに転送できませんでした。")
+                            return@work
+                        }
+                    } else abandon(staged)
+                    confirm(file, metadata)
+                }
             }
             settings != null -> work("保存したAPKを再照合中…", {
                 shelf.forInstall(file) { settings }
-            }) { launch(it, SETTINGS) }
+            }) {
+                if (handOffInstall(request, file)) launch(it, SETTINGS) else confirm(file, metadata)
+            }
             else -> work("保存したAPKを再照合中…", {
                 shelf.forInstall(file) { target -> Installation.installer(this, file) to target }
             }) { (installer, target) ->
-                val request = ++lastInstallRequest
-                pendingInstallRequest = request
-                installAttempt = InstallAttempt(file.name, request, target)
-                if (!launch(installer, request)) clearInstallAttempt()
+                if (handOffInstall(request, file)) {
+                    val requestCode = ++lastInstallRequest
+                    pendingInstallRequest = requestCode
+                    installAttempt = InstallAttempt(file.name, requestCode, target)
+                    if (!launch(installer, requestCode)) clearInstallAttempt()
+                } else confirm(file, metadata)
             }
         }
     }

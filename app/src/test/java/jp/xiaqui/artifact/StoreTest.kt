@@ -64,14 +64,44 @@ class StoreTest {
         assertFalse(isCatalogTop(false, false, null, null, "owner/repo", true))
     }
 
-    @Test fun savedReleaseOriginMustBeUniqueAndMatchTheRecordedAsset() {
-        val first = ReleaseBinding("forgejo|https://one.example|7", 3, 7, "app.apk", null)
-        val second = ReleaseBinding("github-id|9", 4, 8, "app.apk", null)
-        val identity = "${second.source}:${second.assetId}:42::2026"
-        assertEquals(second, savedReleaseBinding(identity, listOf(first, second)))
-        assertEquals(second, savedReleaseBinding(identity, listOf(second, first)))
-        assertNull(savedReleaseBinding("unknown:8:42::2026", listOf(first, second)))
-        assertNull(savedReleaseBinding(identity, listOf(second, second)))
+    @Test fun savedReleaseOriginUsesAssetIdentityAndTheUniqueApprovedProofSource() {
+        val repo = "owner/new-name"
+        val github = DistributionSource(sourceIdentity(PROVIDER_GITHUB, "https://github.com", 9).key,
+            PROVIDER_GITHUB, "https://github.com", 9, repo, 100)
+        val forgejoServer = "https://example.test/forge"
+        val forgejo = DistributionSource(sourceIdentity(PROVIDER_FORGEJO, forgejoServer, 7).key,
+            PROVIDER_FORGEJO, forgejoServer, 7, repo, 50)
+        val apk = ReleaseApk(8, "app.apk", 42, null)
+        val githubProof = ReleaseBinding("github-id|9", 4, apk.id, apk.name, null)
+        val forgejoProof = ReleaseBinding(forgejo.key, 4, apk.id, apk.name, null)
+        val legacyProof = githubProof.copy(source = "github|owner/old-name")
+        fun normalized(key: String) = if (key == legacyProof.source) githubProof.source else key
+        fun match(asset: ReleaseApk, proofs: List<ReleaseBinding>, sources: List<DistributionSource> = listOf(github, forgejo)) =
+            savedReleaseBinding(asset.identity(), proofs, sources, githubProof.source,
+                { if (it.provider == PROVIDER_GITHUB) githubProof.source else it.key },
+                { left, right -> normalized(left) == normalized(right) })
+
+        assertEquals(legacyProof, match(apk.copy(sourceKey = "github"), listOf(forgejoProof, legacyProof)))
+        assertEquals(githubProof, match(apk.copy(sourceKey = github.key), listOf(forgejoProof, githubProof)))
+        assertEquals(forgejoProof, match(apk.copy(sourceKey = forgejo.key), listOf(githubProof, forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = "unknown"), listOf(githubProof, forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(forgejoProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(legacyProof, githubProof)))
+        assertNull(match(apk.copy(sourceKey = github.key), listOf(githubProof), listOf(github.copy(approved = false))))
+    }
+
+    @Test fun onlyAnExplicitPrivateSavedApkRequestCanStartTheInstallerOnce() {
+        val target = "selected.apk"
+        assertNull(SavedInstallRequest.fromSavedScreen(false, target, true))
+        assertNull(SavedInstallRequest.fromSavedScreen(true, target, false))
+        assertNull(SavedInstallRequest.fromSavedScreen(true, "../$target", true))
+        val request = SavedInstallRequest.fromSavedScreen(true, target, true)!!
+        val recreated = SavedInstallRequest.fromSavedScreen(true, request.pendingTarget(), true)!!
+        assertTrue(recreated.consume(target))
+        assertFalse(recreated.consume(target))
+        assertNull(recreated.pendingTarget())
+        assertFalse(request.consume("other.apk"))
+        assertFalse(request.consume(target))
     }
 
     @Test fun releaseNotesSingleFlightCoalescesAndKeepsBoundedPerReleaseResults() {

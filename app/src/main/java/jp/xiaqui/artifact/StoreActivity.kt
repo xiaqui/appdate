@@ -342,7 +342,7 @@ class StoreActivity : Activity() {
                 appendLine((if (r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent)) "最新APK" else "保存済み取得情報") + " · ${latest.tag} ${if (latest.preview) "（プレリリース）" else "（正式版）"}")
                 assets.take(4).forEach { a ->
                     val info = r.inspected[a.identity()]
-                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${version(it)} / ${Installation.status(this@StoreActivity, it)}" } ?: "未解析・判定不能"))
+                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${version(it)} / ${Installation.status(this@StoreActivity, it, showVersionCode = false)}" } ?: "未解析・判定不能"))
                 }
                 if (assets.size > 4) appendLine("ほか ${assets.size - 4} 件")
             } else appendLine(if (r.fetched == 0L) "更新未確認" else "配布なし（対象APKなし）")
@@ -995,7 +995,7 @@ class StoreActivity : Activity() {
 
     private fun assets(r: Registration, h: StoreRelease) {
         page(h.tag)
-        label(r.repo + " · " + StoreTime.published(h.published))
+        label(registrationName(r) + " · " + StoreTime.published(h.published))
         label("Release対象コミット " + h.commit.ifBlank { "未提供" })
         label("リリースノート", true)
         label(h.body.ifBlank { "リリースノートはありません。" })
