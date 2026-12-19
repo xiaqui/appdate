@@ -17,6 +17,11 @@
 - 保存・遷移：追加永続化はregistrationの`paused` booleanだけで、旧データはfalseへ安全に移行する。Release名/本文やノートの新規台帳・全履歴キャッシュは追加していない。共通タイトル復帰は`CLEAR_TOP|SINGLE_TOP`と`top`要求で既存StoreActivityを再利用し、処理中は無効化するためActivity積み増し・処理再起動・追加通信を生じない。新規scheduler、二重走査、正式配送用状態は追加していない。
 - 未実施：自己承認、意図審査、`verify-preview`等の重いCI、正式署名、正式配送、Release公開、merge。倫へ引き継ぐ。
 
+### PR #36 意図審査差戻し Auto Dev再開（発注コメントID 7863760433）
+
+- 対象コメントがxiaquiによるトップレベルConversationコメントで、本文が空白・改行・装飾なしの `WORK_PILOT_START` と完全一致することを確認した。開始headは `a776a7aa91dae0f8b5fd3e3975af021ec023c1c9`。PRコメント、branch、既存の本記録に同じ発注IDの開始・完了がないことを確認した。
+- 現行TASKの「2026-12-19 倫の意図審査差戻し」だけを対象とし、既存0.9.21/code38実装を維持して⑦a・⑦b/c・⑪・⑫bの不一致と①②の証拠不足を最小修正する。対象外項目、新規PR、実装やり直し、自己承認、意図審査、`verify-preview`、重いCI、正式署名・配送、Release公開、mergeは禁止のまま進める。
+
 ## 2026-12-09　AppDate 0.9.13/code30　Draft PR #25
 
 - API 23はセッションIDと試行を対応させ、最終成功と元画面の前景復帰を確認する。API 24以降は標準インストーラのActivity結果を試行ごとに受け取る。Android 7のAOSP実装を確認し、旧結果欄の公開ステータス0も成功のActivity結果と組み合わせて扱う。
