@@ -202,11 +202,21 @@ class StoreActivity : Activity() {
 
     private fun page(heading: String) {
         manualSummaryView = null
-        title = "Release Store"
+        title = "AppDate (Center)"
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad,pad,pad,pad) }
         scroller = PullRefreshScrollView(this).apply { addView(panel) }
         setContentView(scroller)
+        panel.addView(TextView(this).apply {
+            text = "AppDate (Center)"; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, pad / 3, 0, pad / 2); isEnabled = !busy
+            setOnClickListener { if (!busy) top() }
+        })
         label(heading, true)
+    }
+    private fun top() {
+        settings = false; shelf = false; selected = null; releaseId = null; releaseSourceKey = null
+        historyRepo = null; browsedHistory = null; browsedInspected.clear(); offset = 0
+        render()
     }
     private fun label(value: String, heading: Boolean = false) {
         panel.addView(TextView(this).apply {
@@ -445,7 +455,19 @@ class StoreActivity : Activity() {
             if (release != null) { assets(r, release); return }
             releaseId = null
             releaseSourceKey = null
-            page(r.repo)
+            page(registrationName(r))
+            panel.addView(CheckBox(this).apply {
+                text = "更新一時停止"
+                isChecked = r.paused
+                setOnCheckedChangeListener { _, value ->
+                    if (value == r.paused) return@setOnCheckedChangeListener
+                    try {
+                        catalog.updatePaused(r, value)
+                        AutoUpdates.reconcileAsync(this@StoreActivity)
+                        render()
+                    } catch (e: ImportFailure) { notice(e.message.orEmpty()); render() }
+                }
+            })
             if (catalog.pendingAuth() != null) label("認証移行の完了待ち。登録を編集→保存で再試行してください。旧認証は保持しています。")
             label(if (r.previews) "最新の対象：正式版＋プレリリース" else "最新の対象：正式版のみ")
             label(latestSummary(r))
@@ -515,7 +537,14 @@ class StoreActivity : Activity() {
                     AutoUpdates.detailOutcome(this, r, asset)?.let { label("最新APKの自動/一括取得：$it") }
                     val installed = info?.let { Installation.installed(this, it.pkg) }
                     val update = info != null && updateEligible(info, installed, android.os.Build.VERSION.SDK_INT)
-                    if (update) apkAction(r, latest, asset, true)
+                    val install = info != null && installed == null && Installation.absenceKnown(this) &&
+                        info.sdk.supports(android.os.Build.VERSION.SDK_INT)
+                    if (update || install) apkAction(r, latest, asset,
+                        operation = if (update) "アップデート" else "インストール")
+                    else if (info != null && info.sdk.supports(android.os.Build.VERSION.SDK_INT))
+                        apkAction(r, latest, asset, operation = "インストール", onlyIfSaved = true)
+                    else if (info == null)
+                        apkAction(r, latest, asset, operation = "インストール", onlyIfSaved = true)
                 }
             }
             button("更新を確認 / 再試行", enabled = !AutoUpdates.manualRefreshPending()) { refresh(listOf(r)) }
@@ -537,7 +566,7 @@ class StoreActivity : Activity() {
                     val source = catalog.sources(r).firstOrNull { it.key == h.sourceKey }
                     val provider = if (source?.provider == PROVIDER_FORGEJO) "Forgejo" else "GitHub"
                     val attachments = if (h.assetsComplete) "APK ${h.assets.size} 件" else "添付は選択時に確認"
-                    button("${h.tag} · ${if (h.preview) "プレリリース" else "正式版"}\n" +
+                    button("${releaseDisplayName(h)} · ${if (h.preview) "プレリリース" else "正式版"}\n" +
                         "${StoreTime.published(h.published)} · $attachments · $provider") {
                         if (h.assetsComplete) {
                             releaseId = h.id; releaseSourceKey = h.sourceKey; offset = 0; render()
@@ -659,7 +688,6 @@ class StoreActivity : Activity() {
                     if (r != null && !hasGitHub) {
                         val updated = catalog.updatePreviews(r, previews)
                         dialog.dismiss(); selected = updated.repo; releaseId = null; render()
-                        notice("設定を保存しました。")
                     } else if (r != null) {
                         val name = repoName(field.text.toString())
                         dialog.dismiss()
@@ -667,8 +695,6 @@ class StoreActivity : Activity() {
                             RepoMigration(this, catalog, vault).rename(r, name, previews)
                         }) { updated ->
                             selected = updated.repo; releaseId = null; render()
-                            notice(if (r.repo == updated.repo) "設定を保存しました。" else
-                                "現在名：${updated.repo}\nRelease履歴・APK解析・取得日時・状態・個別認証・保存APK参照を保持して移行しました。")
                         }
                     } else {
                         val name = repoName(field.text.toString())
@@ -901,7 +927,8 @@ class StoreActivity : Activity() {
         }
     }
 
-    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk, latest: Boolean = false, browsing: Boolean = false) {
+    private fun apkAction(r: Registration, release: StoreRelease, asset: ReleaseApk,
+        operation: String = "インストール", browsing: Boolean = false, onlyIfSaved: Boolean = false) {
         val state = TextView(this).apply { text = "保存状態を照合中…" }
         val action = Button(this).apply { isAllCaps = false; isEnabled = false; text = "APKを確認中…" }
         panel.addView(state)
@@ -910,10 +937,12 @@ class StoreActivity : Activity() {
             val saved = runCatching { service.saved(r, asset) }.getOrNull()
             runOnUiThread {
                 if (isDestroyed || isFinishing || state.parent !== panel) return@runOnUiThread
+                if (onlyIfSaved && saved == null) {
+                    panel.removeView(state); panel.removeView(action); return@runOnUiThread
+                }
                 state.text = if (saved == null) "未取得・有効な保存APKなし"
                     else if (service.shelf.pending(saved)) "保存済み・インストール待ち" else "保存済み"
-                action.text = if (saved != null) "保存済みAPKを開く"
-                    else if (latest) "最新APKを取得" else "保存してインストール確認へ"
+                action.text = operation
                 action.isEnabled = true
                 action.setOnClickListener {
                     fun prepare(override: Boolean) {
@@ -965,7 +994,10 @@ class StoreActivity : Activity() {
                     }
                 }
             }
-            apkAction(r, h, a, browsing = true)
+            val installed = meta?.let { Installation.installed(this, it.pkg) }
+            apkAction(r, h, a, operation = if (meta != null &&
+                updateEligible(meta, installed, android.os.Build.VERSION.SDK_INT)) "アップデート" else "インストール",
+                browsing = true)
         }
     }
 
@@ -1002,4 +1034,9 @@ class StoreActivity : Activity() {
         }
     }
 }
+
+internal fun releaseDisplayName(release: StoreRelease): String =
+    release.name.trim().takeIf { it.isNotEmpty() }
+        ?: release.assets.singleOrNull()?.name?.takeIf { it.isNotBlank() }
+        ?: release.tag
 

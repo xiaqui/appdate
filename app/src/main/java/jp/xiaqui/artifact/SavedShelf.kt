@@ -30,6 +30,16 @@ internal class SavedShelf(private val context: Context,
     }
     private fun record(file: File) = runCatching { ledger.getString(file.name, null)?.let(::JSONObject) }.getOrNull()
 
+    internal data class ReleaseReference(val repo: String, val tag: String, val bindings: List<ReleaseBinding>)
+    fun releaseReference(file: File): ReleaseReference? = synchronized(lock) {
+        if (file.canonicalFile.parentFile != dir.canonicalFile || !file.isFile) return@synchronized null
+        val row = record(file) ?: return@synchronized null
+        val repo = row.optString("repo").takeIf { it.isNotBlank() } ?: return@synchronized null
+        ReleaseReference(catalog.canonical(repo), row.optString("tag"), bindings(row).filter {
+            it.releaseId > 0 && it.assetId > 0
+        })
+    }
+
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
         val files = snapshot() ?: throw ImportFailure("保存APKの実体を確認できません。")
         files.any { file ->

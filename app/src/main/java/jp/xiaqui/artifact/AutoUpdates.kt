@@ -358,9 +358,10 @@ internal object AutoUpdates {
 
     internal fun checkAndSave(context: Context, service: StoreService, initial: Registration,
         progress: (String) -> Unit = {}, network: (() -> NetworkState)? = null,
+        allowAutomaticActions: Boolean = true,
         checkActive: () -> Unit): CheckResult {
         val settings = AutoSettings(context)
-        val autoSave = settings.downloadEnabled
+        val autoSave = settings.downloadEnabled && allowAutomaticActions
         val allowAutoSave = {
             checkActive()
             if (!settings.downloadEnabled) throw UpdateDeferred("自動取得を停止しました。")
@@ -510,7 +511,8 @@ internal object AutoUpdates {
                     AutoSettings(context).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
                     started = true
                 }
-                checkAndSave(context, service, current, progress) {
+                checkAndSave(context, service, current, progress,
+                    allowAutomaticActions = !current.paused) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 }
             }
@@ -657,7 +659,7 @@ internal object AutoUpdates {
         val service=StoreService(context,catalog)
         checkedFiles.clear()
         catalog.names().mapNotNull(catalog::get).forEach { r ->
-            if (r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
+            if (r.paused || r.error.isNotEmpty() || r.sources.isNotEmpty() && !r.sourceSelectionCurrent) return@forEach
             r.visible.firstOrNull()?.assets?.singleOrNull()?.let { a ->
                 runCatching { service.saved(r,a) }.getOrNull()?.let { checkedFiles[key(r.repo,a)]=it to stamp(it) }
             }

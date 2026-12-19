@@ -11,7 +11,7 @@ internal data class StoreRelease(val id: Long, val tag: String, val published: S
     val preview: Boolean, val assets: List<ReleaseApk>, val commit: String = "", val sourceKey: String = "github",
     val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true,
     /** Browsing-only release notes. CatalogCodec deliberately does not persist this field. */
-    val body: String = "", val assetsComplete: Boolean = true)
+    val body: String = "", val assetsComplete: Boolean = true, val name: String = "")
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }
@@ -42,7 +42,7 @@ internal data class Registration(val repo: String, val previews: Boolean, val re
     val inspected: Map<String, ApkInfo> = emptyMap(), val checked: Long = 0, val githubId: Long = 0,
     val sources: List<DistributionSource> = emptyList(), val sourceChoice: SourceChoice? = null,
     val sourceNotice: String = "", val sourceSelectionCurrent: Boolean = true, val refreshBaseRevision: String? = null,
-    val appIdentity: AppIdentity? = null, val freshnessContext: String = "") {
+    val appIdentity: AppIdentity? = null, val freshnessContext: String = "", val paused: Boolean = false) {
     val link get() = ReleaseLink(repo, null, null, true)
     val visible get() = history.normalReleases().filter { previews || !it.preview }
 }
@@ -151,6 +151,7 @@ internal object CatalogCodec {
             .put("sourceChoice", r.sourceChoice?.let { JSONObject().put("sourceKey", it.sourceKey)
                 .put("versionCode", it.versionCode).put("digest", it.digest) })
             .put("sourceNotice", r.sourceNotice).put("sourceSelectionCurrent", r.sourceSelectionCurrent)
+            .put("paused", r.paused)
             .put("refreshBaseRevision", r.refreshBaseRevision).put("appIdentity", r.appIdentity?.let {
                 JSONObject().put("package", it.pkg).put("signer", it.signer)
             }).toString()
@@ -179,7 +180,8 @@ internal object CatalogCodec {
             sources, j.optJSONObject("sourceChoice")?.let { choice -> SourceChoice(
                 choice.getString("sourceKey"), choice.getLong("versionCode"), choice.getString("digest")) },
             j.optString("sourceNotice"), j.optBoolean("sourceSelectionCurrent", true),
-            j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() }, appIdentity, j.optString("freshnessContext"))
+            j.optString("refreshBaseRevision").takeIf { it.isNotEmpty() }, appIdentity, j.optString("freshnessContext"),
+            j.optBoolean("paused", false))
     }
 
     private fun inspected(json: JSONObject, history: List<StoreRelease>, legacy: Boolean): Map<String, ApkInfo> {
@@ -345,7 +347,8 @@ internal class Catalog(context: Context) {
                 retainChoice(choice, ordered, candidates)
             }
             if (choices.size > 1) continue
-            val united = aggregate(github, ordered, choices.singleOrNull()).copy(appIdentity = identity)
+            val united = aggregate(github, ordered, choices.singleOrNull()).copy(
+                appIdentity = identity, paused = github.paused || company.paused)
             val aliases = JSONObject(prefs.getString("@aliases", "{}")!!)
             aliases.keys().asSequence().toList().filter { aliases.getString(it) == company.repo }
                 .forEach { aliases.put(it, github.repo) }
@@ -379,6 +382,15 @@ internal class Catalog(context: Context) {
         else aggregate(current.copy(previews = previews), sources(current), current.sourceChoice)
         if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())
             throw ImportFailure("表示設定を保存できません。以前の設定は保持しています。")
+        updated
+    }
+
+    fun updatePaused(r: Registration, paused: Boolean): Registration = synchronized(lock) {
+        val current = get(r.repo) ?: throw ImportFailure("登録が変更されました。開き直してください。")
+        if (current.revision != r.revision) throw ImportFailure("登録が確認中に変更されました。開き直してください。")
+        val updated = current.copy(paused = paused, revision = UUID.randomUUID().toString(), refreshBaseRevision = null)
+        if (!prefs.edit().putString(current.repo, CatalogCodec.encode(updated)).commit())
+            throw ImportFailure("更新一時停止の設定を保存できません。以前の設定は保持しています。")
         updated
     }
 

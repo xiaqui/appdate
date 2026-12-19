@@ -34,6 +34,9 @@ open class MainActivity : Activity() {
     private val manualOperations = ManualOperationSlot()
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
+    private var notesFile: String? = null
+    private var notesValue: String? = null
+    private var notesLoaded = false
     private val storeDir get() = shelf.dir
 
     override fun onCreate(state: Bundle?) {
@@ -89,7 +92,18 @@ open class MainActivity : Activity() {
     private fun page(title: String) {
         confirmationShown = false
         panel.removeAllViews()
+        this.title = "AppDate (Center)"
+        panel.addView(TextView(this).apply {
+            text = "AppDate (Center)"; textSize = 18f
+            setOnClickListener { if (task?.isDone != false) returnToCatalog() }
+        })
         panel.addView(TextView(this).apply { text = title; textSize = 22f })
+    }
+
+    private fun returnToCatalog() {
+        startActivity(Intent(this, StoreActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
     }
 
     private fun text(value: String) {
@@ -338,6 +352,7 @@ open class MainActivity : Activity() {
         text(metadata)
         text(file.name)
         text(message)
+        releaseNotes(file)
         button("標準インストーラで開く") {
             clearInstallAttempt()
             val settings = Installation.permissionSettings(this)
@@ -367,6 +382,28 @@ open class MainActivity : Activity() {
         button("他のファイルを開く") { source = null; home() }
         text(diagnostic)
         offerInstalledApp()
+    }
+
+    private fun releaseNotes(file: File) {
+        if (notesFile != file.name) {
+            notesFile = file.name; notesValue = null; notesLoaded = false
+        }
+        val heading = TextView(this).apply { text = "リリースノート"; textSize = 18f }
+        val body = TextView(this).apply {
+            text = if (notesLoaded) notesValue ?: "リリースノートはありません。" else "取得中…"
+            setTextIsSelectable(true)
+        }
+        panel.addView(heading); panel.addView(body)
+        if (notesLoaded) return
+        worker.execute {
+            val value = runCatching { StoreService(this, Catalog(this)).savedReleaseNotes(file) }.getOrNull()
+            runOnUiThread {
+                if (!isDestroyed && notesFile == file.name && body.parent === panel) {
+                    notesValue = value; notesLoaded = true
+                    body.text = value ?: "リリースノートはありません。"
+                }
+            }
+        }
     }
 
     private fun clearInstallAttempt() {

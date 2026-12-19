@@ -501,6 +501,23 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return shelf.verified(r.repo, a, binding = binding(origin, a),
             requiredProofs = failedSourceProofs(r, origin, a), expectedInfo = r.inspected[a.identity()])
     }
+
+    fun savedReleaseNotes(file: File): String? {
+        val reference = shelf.releaseReference(file) ?: return null
+        val registration = catalog.get(reference.repo) ?: return null
+        val sources = catalog.sources(registration).filter { it.approved }
+        for (binding in reference.bindings) {
+            val origin = sources.firstOrNull { integrity.sameSource(integrity.sourceKey(it), binding.source) }
+                ?: continue
+            val cached = origin.history.firstOrNull { it.id == binding.releaseId && it.tag == reference.tag }
+            val release = cached?.takeIf { it.body.isNotBlank() }
+                ?: provider(origin).details(origin, binding.releaseId, reference.tag)
+            val exactAsset = release.assets.any { it.id == binding.assetId && it.name == binding.name }
+            if (release.id == binding.releaseId && release.tag == reference.tag && exactAsset)
+                return release.body.trim().take(16384).takeIf { it.isNotEmpty() }
+        }
+        return null
+    }
     fun save(r: Registration, release: StoreRelease, a: ReleaseApk, onCleanup: (Int) -> Unit = {}, progress: (String) -> Unit = {}, browsing: Boolean = false, allowed: () -> Unit = {}): File = synchronized(transferLock) {
         if (catalog.get(r.repo)?.revision != r.revision)
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
@@ -528,6 +545,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
     }
     fun manualCandidates(): List<ManualUpdate> = catalog.names().mapNotNull { repo ->
         val registration = catalog.get(repo) ?: return@mapNotNull null
+        if (registration.paused) return@mapNotNull null
         val update = manualUpdate(registration, android.os.Build.VERSION.SDK_INT, installed) ?: return@mapNotNull null
         runCatching { update.takeIf { saved(registration, update.asset) == null } }.getOrNull()
     }

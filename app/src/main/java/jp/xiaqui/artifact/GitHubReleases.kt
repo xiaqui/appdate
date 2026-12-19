@@ -274,7 +274,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             row.optBoolean("prerelease"), apks,
             row.optString("target_commitish").takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) }.orEmpty(),
             acceptance = classification.ref, acceptanceError = acceptanceContractError(classification, apks),
-            body = if (includeBody) row.optString("body") else "", assetsComplete = complete)
+            body = if (includeBody) row.optString("body") else "", assetsComplete = complete,
+            name = row.optString("name"))
     }
 
     fun current(link: ReleaseLink, includePreviews: Boolean, prior: List<StoreRelease> = emptyList(),

@@ -10,6 +10,24 @@ import java.io.RandomAccessFile
 class StoreTest {
     @get:Rule val temp = TemporaryFolder()
     private val apk = ApkInfo("org.test.app", "Sample", "v9", 9, "AA")
+    @Test fun pausedRegistrationRoundTripsAndUsesStoppedPresentation() {
+        val asset = ReleaseApk(10, "app.apk", 4, null)
+        val release = StoreRelease(1, "v9", "2026", false, listOf(asset))
+        val paused = Registration("o/r", false, "1", fetched = 1, history = listOf(release),
+            inspected = mapOf(asset.identity() to apk), paused = true)
+        val restored = CatalogCodec.decode(CatalogCodec.encode(paused))
+        assertTrue(restored.paused)
+        assertEquals("更新停止中", rowFor(restored, true) { apk }.status)
+        val legacy = org.json.JSONObject(CatalogCodec.encode(paused)).apply { remove("paused") }
+        assertFalse(CatalogCodec.decode(legacy.toString()).paused)
+    }
+
+    @Test fun releaseListNamePrefersApiNameThenSingleApkThenTag() {
+        val asset = ReleaseApk(10, "AppDate-v1.apk", 4, null)
+        assertEquals("配布名", releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset), name = "配布名")))
+        assertEquals(asset.name, releaseDisplayName(StoreRelease(1, "v1", "2026", false, listOf(asset))))
+        assertEquals("v1", releaseDisplayName(StoreRelease(1, "v1", "2026", false, emptyList())))
+    }
     @Test fun uninspectedLatestUsesOnlyVerifiedIdentityForInstalledVersion() {
         val asset = ReleaseApk(10, "new.apk", 4, null)
         val release = StoreRelease(1, "new", "2026", false, listOf(asset))
