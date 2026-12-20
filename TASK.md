@@ -1,12 +1,12 @@
 # TASK — AppDate
 
-## 現在のWork実行対象（唯一・未発注）：0.9.23/code40 一括更新の接続待ち・ノート切り出し修正・アイコン（2026-12-20 社長「たすk」）
+## 現在のWork実行対象（唯一）：0.9.23/code40 一括更新の接続待ち・ノート切り出し修正・アイコン（2026-12-20 社長「なげt」）
 
 repo: xiaqui/appdate
 parent: appdate.rin
-対象branch: `work/appdate-0923-wifi-notes-icon`（未発注）
+対象branch: `work/appdate-0923-wifi-notes-icon` のDraft PRのみ
 基点main: `a80b7d57b719fe69711d47b29003c7aa4fc09cc6`（0.9.22 PR #37 merge済み）。
-**今回はTASK確定のみ。** 社長の「まじおk」により0.9.22は実機総合承認・merge済み。次の明示発注または社長の手動Work指示が来るまで実装しない。手動Workでは上記branchから既存Draft PRがなければ同一branchで新規Draft PRを作り作業する。0.9.22の公開済みRelease・APKは変更しない。versionCode 40は候補、実装前に最新通常Release・tag・versionCodeと競合しないことを確認する。
+**社長の「なげt」により発注する。** 0.9.22は実機総合承認・merge済み。対象Draft PRへの正当な発注コメントを確認後、同一PRで実装する。0.9.22の公開済みRelease・APKは変更しない。versionCode 40は候補、実装前に最新通常Release・tag・versionCodeと競合しないことを確認する。
 
 今回は3項目を一度に扱う社長の合意。通信・接続待ちだけが新規内部動作。ノート切り出しは0.9.22の回帰修正、アイコンは表示資源変更。他のTODO・Gradleキャッシュ整備・配送基盤改修は同梱しない。
 
@@ -37,7 +37,7 @@ parent: appdate.rin
 - API23〜28のON要求→Wi-Fi接続→一回開始、API29+のパネル→戻り→一回開始、接続済み即開始、ON未接続・タイムアウト・取消・Wi-Fi拒否・重複操作・回転/復帰、起動/定期でONしないこと、既存VPN/Wi-Fi取得制約をfixture中心に確認。端末でOS制約の確認は必要。
 - XIZEN実例、従来AppDate形式、機種名付き見出し、入れ子、任意外部本文、技術情報のみ、空、コードフェンス・誤認対照の単体試験と両画面の表示確認。0.9.22計装試験とその安全条件は削除/弱体化しない。アイコンの参照比較、API23描画・manifest参照、既存正式名維持。
 - 版を0.9.23/code40へ（競合なし確認後）、RELEASE.mdは従来の変更内容・実機検収を記載する。CI用fixtureのActivity破棄完了待ち等、0.9.22の成果を維持。軽量試験・Copilot優先独立レビュー・指摘修正・再レビュー・WORK_PROGRESS・完了通知まで。未実行端末・正式Gradle/lintは明記。重CI、verify-preview、正式署名/配送/Release、自己承認、mergeは論君禁止。倫の「みt」後に必須CI。
-- 今回はたすkのみ。実装未発注・PR #37の承認headをmerge済み。手動Work推奨はSol中（既存基盤の限定修正）。UIライフサイクル/接続競合の難航時のみ上位モデル検討。
+- 今回はなげt。PR #37の承認headはmerge済み。対象Draft PRの発注IDを記録し、同一発注の重複実行を禁止する。手動Work推奨はSol中（既存基盤の限定修正）。UIライフサイクル/接続競合の難航時のみ上位モデル検討。
 
 ## 完了：0.9.22/code39 正式配送・実機総合承認・merge済み
 
