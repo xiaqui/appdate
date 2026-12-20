@@ -60,6 +60,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     timeoutMillis: Long = 30_000L,
     readNetwork: (() -> NetworkState)? = null,
     readWifiState: (() -> Int)? = null,
+    watchConnection: ((() -> Unit) -> (() -> Unit)?)? = null,
     private val submit: ((() -> Boolean, (Boolean) -> Unit) -> Unit)? = null) {
     private val app = context.applicationContext
     private val readNetwork = readNetwork ?: { networkState(app) }
@@ -67,20 +68,15 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         app.getSystemService(WifiManager::class.java)?.wifiState ?: WifiManager.WIFI_STATE_UNKNOWN
     }
     private val handler = Handler(Looper.getMainLooper())
+    private val watchConnection = watchConnection ?: ::registerConnectionCallback
     private val admission = ManualWifiAdmission()
     private var observer: ((ManualWifiWaitStatus) -> Unit)? = null
     private var active = false
     private val panel = ManualWifiPanelVisit()
-    private var callbackRegistered = false
+    private var watching = false
+    private var unregisterConnection: (() -> Unit)? = null
     private var last = ManualWifiWaitStatus("Wi-Fi接続を待っています（最大30秒）。", true)
-    private val manager = app.getSystemService(ConnectivityManager::class.java)
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { connectionChanged() }
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            connectionChanged()
-        }
-        override fun onLost(network: Network) { connectionChanged() }
-    }
+    private val checkConnection = Runnable { check() }
     private val poll = object : Runnable {
         override fun run() {
             check()
@@ -96,19 +92,30 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     }
 
     fun watch() {
-        try {
-            manager?.registerNetworkCallback(NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
-            callbackRegistered = manager != null
-        } catch (_: RuntimeException) { /* Polling also covers unsupported callbacks. */ }
+        if (watching || !admission.waiting()) return
+        watching = true
+        // Polling also covers devices that cannot register a callback.
+        unregisterConnection = runCatching { watchConnection(::connectionChanged) }.getOrNull()
         handler.post(poll)
     }
 
-    fun connectionChanged() { handler.post(::check) }
+    private fun registerConnectionCallback(changed: () -> Unit): (() -> Unit)? {
+        val manager = app.getSystemService(ConnectivityManager::class.java) ?: return null
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { changed() }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { changed() }
+            override fun onLost(network: Network) { changed() }
+        }
+        manager.registerNetworkCallback(NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
+        return { manager.unregisterNetworkCallback(callback) }
+    }
+
+    private fun connectionChanged() { handler.post(checkConnection) }
 
     fun attach(value: (ManualWifiWaitStatus) -> Unit, showInitial: Boolean = true) {
-        observer = value
+        observer = value.takeIf { last.waiting }
         if (showInitial) value(last)
     }
 
@@ -176,7 +183,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
                     "Wi-Fi接続を再確認し、一括更新確認を開始しました。"
                 else "Wi-Fi接続または実行枠を確保できず、一括更新確認を保留しました。",
                     waiting = false, started = started)
-                observer?.invoke(last)
+                publishTerminal()
             }
         }
         val launcher = submit
@@ -192,13 +199,22 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         handler.removeCallbacks(timeout)
         coverage.finish()
         last = ManualWifiWaitStatus(message, waiting = false, started = false)
-        observer?.invoke(last)
+        publishTerminal()
     }
 
     private fun stopWatching() {
         handler.removeCallbacks(poll)
-        if (callbackRegistered) runCatching { manager?.unregisterNetworkCallback(callback) }
-        callbackRegistered = false
+        handler.removeCallbacks(checkConnection)
+        val unregister = unregisterConnection
+        unregisterConnection = null
+        watching = false
+        if (unregister != null) runCatching(unregister)
+    }
+
+    private fun publishTerminal() {
+        val listener = observer
+        observer = null
+        listener?.invoke(last)
     }
 
 }

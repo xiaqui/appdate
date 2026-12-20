@@ -20,8 +20,11 @@ class ManualWifiWaiterTest {
         var submissions = 0
         var starts = 0
         var releases = 0
+        var registrations = 0
+        var unregistrations = 0
         lateinit var claim: () -> Boolean
         lateinit var decision: (Boolean) -> Unit
+        lateinit var connectionChanged: () -> Unit
         val terminal = CountDownLatch(1)
         private val coverage = AutoUpdates.ManualCoverage { releases++ }
         var status: ManualWifiWaitStatus? = null
@@ -33,13 +36,20 @@ class ManualWifiWaiterTest {
         init {
             onMain {
                 waiter = ManualWifiWaiter(instrumentation.targetContext, coverage, timeoutMillis,
-                    readNetwork = { network }, readWifiState = { wifiState }) { start, done ->
+                    readNetwork = { network }, readWifiState = { wifiState }, watchConnection = { changed ->
+                        registrations++
+                        connectionChanged = changed
+                        val unregister: () -> Unit = { unregistrations++ }
+                        unregister
+                    }) { start, done ->
                     submissions++
                     claim = start
                     decision = done
                 }
                 waiter.attach(observe)
                 waiter.resume()
+                waiter.watch()
+                waiter.watch()
             }
         }
 
@@ -48,10 +58,10 @@ class ManualWifiWaiterTest {
             instrumentation.waitForIdleSync()
         }
 
-        fun connect() {
+        fun connect(notify: Boolean = true) {
             wifiState = WifiManager.WIFI_STATE_ENABLED
             network = NetworkState(connected = true, wifi = true)
-            repeat(2) { waiter.connectionChanged() }
+            if (notify) repeat(2) { connectionChanged() }
         }
 
         fun finishWorker(available: Boolean = true) {
@@ -67,7 +77,7 @@ class ManualWifiWaiterTest {
         f.onMain {
             assertEquals(ManualWifiAction.ENABLE_AND_WAIT, manualWifiAction(f.network, false, 28))
             f.wifiState = WifiManager.WIFI_STATE_ENABLED
-            f.waiter.connectionChanged()
+            f.connectionChanged()
         }
         f.onMain {
             assertEquals(0, f.submissions)
@@ -79,7 +89,7 @@ class ManualWifiWaiterTest {
             assertEquals(0, f.submissions)
             f.waiter.attach(f.observe)
             f.waiter.resume()
-            f.waiter.connectionChanged()
+            f.connectionChanged()
         }
         f.onMain {
             assertEquals(1, f.submissions)
@@ -90,6 +100,8 @@ class ManualWifiWaiterTest {
             assertTrue(requireNotNull(f.status).started)
             assertEquals(1, f.starts)
             assertEquals(1, f.releases)
+            assertEquals(1, f.registrations)
+            assertEquals(1, f.unregistrations)
         }
     }
 
@@ -103,7 +115,7 @@ class ManualWifiWaiterTest {
         f.onMain {
             assertEquals(0, f.submissions)
             f.waiter.pause()
-            f.waiter.connectionChanged()
+            f.connectionChanged()
         }
         f.onMain {
             assertEquals(0, f.submissions)
@@ -129,6 +141,7 @@ class ManualWifiWaiterTest {
             assertFalse(requireNotNull(declined.status).waiting)
             assertEquals(0, declined.submissions)
             assertEquals(1, declined.releases)
+            assertEquals(1, declined.unregistrations)
         }
     }
 
@@ -153,6 +166,25 @@ class ManualWifiWaiterTest {
             assertFalse(requireNotNull(expired.status).waiting)
             assertEquals(0, expired.submissions)
             assertEquals(1, expired.releases)
+            assertEquals(1, expired.unregistrations)
+        }
+    }
+
+    @Test fun pollingCanStartWhenTheConnectionCallbackDoesNotFire() {
+        val f = Fixture()
+        val queued = CountDownLatch(1)
+        f.onMain {
+            f.waiter.attach { status ->
+                if (status.waiting && !status.canOpenSettings) queued.countDown()
+            }
+            f.connect(notify = false)
+        }
+        assertTrue(queued.await(5, TimeUnit.SECONDS))
+        f.onMain {
+            assertEquals(1, f.submissions)
+            assertEquals(1, f.unregistrations)
+            f.finishWorker()
+            assertEquals(1, f.releases)
         }
     }
 }
