@@ -174,9 +174,9 @@ class ManualWifiWaiterTest {
         val f = Fixture()
         val queued = CountDownLatch(1)
         f.onMain {
-            f.waiter.attach { status ->
+            f.waiter.attach(value = { status ->
                 if (status.waiting && !status.canOpenSettings) queued.countDown()
-            }
+            })
             f.connect(notify = false)
         }
         assertTrue(queued.await(5, TimeUnit.SECONDS))
