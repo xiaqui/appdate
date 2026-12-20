@@ -3,6 +3,20 @@
 - 発注識別子 `PR37/7874705848/e689fcd68dc3ce78a5f04675670b7ad30595d5f0`。倫の[限定差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7870893156)を今回の手動依頼で引き継ぐ。旧発注7870893524の置換コメントは7874705040。Auto Devが停止中で、対象の稼働中の実行とPR側の着手・完了記録がないことを確認した。同一発注の遅延到着は本記録を優先する。
 - 保存APK確認のノート自動取得・選択閲覧済み本文の再利用だけを修正する。アプリ詳細の明示取得とAppDate 0.9.22/code39を維持する。
 
+## PR #37 保存済みAPKノート差戻し対応
+
+- 発注識別子 `PR37/7874705848/e689fcd68dc3ce78a5f04675670b7ad30595d5f0`。[倫の差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7870893156)だけを修正。先行再発注を重複実行せず、既存Draft PRを使用した。
+- 保存APK確認に、取得済み・要求中の本文の共有と、未取得の対象Releaseだけの非同期取得（原則1件）を復元した。失敗後は明示再試行のみ。履歴で閲覧した本文も、確認した保存APK・配布元・Release・Asset・認証世代が一致するときに再利用する。アプリ詳細は未取得時に明示取得。既存のOS導線、GitHubの認証fallback、通常確認の最新版限定、プロセス内16件／本文16,384文字と保存形式を維持。
+- 製品head `7a70091a50c2c16c6f0042f43057f6f86fa5997f`（tree `31d5777e254bd3534fe3dd26dfcfb397bf425be7`）で、Kotlin 2.0.21のAndroid 35 API参照コンパイル（製品・単体・計装）とJUnit 153件、差分・0.9.22/code39の確認が成功。計装fixtureには保存画面の検収本文・初回1件・復帰/再生成で追加0件、失敗後の明示再試行、詳細側と対象不明時0件、閲覧済み本文と誤対応の対照を追加し、コンパイルを確認した。配送コードとXMLに差分がないため、前回の配送Python 36件・XML 4件の結果を再利用した。
+- GitHub Copilot（lite）の[独立レビュー原文](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428054815)は上記製品headを対象とする。[High 1件](https://github.com/xiaqui/appdate/pull/37#discussion_r4991225479)は、自己更新後にさらに新版が公開された場合のアプリ詳細で、最新版ではなく導入版に検収表示をひも付ける提案。差戻しは「次の一点（保存APK確認のノート導線回帰）だけ」に限定され、通常詳細の最新版表示を維持すると指定しているため、その版選択は変更していない。保存済みAPK側は台帳の対象版に固定した。アプリ詳細側の指摘はスレッドを開いたまま倫へ引き継ぐ。
+- 0.9.22/code39を維持。[README.md](../README.md)・[RELEASE.md](../RELEASE.md)で両画面の取得条件と実機検収項目を明記。正式Gradle/lint、端末計装、実機検収、意図審査、重CI、正式署名・配送・公開、mergeは未実施。
+- GitHubコネクタを使用して `expected_sha` と `force=false` を指定し、tree SHAを照合した。
+
+| 段階 | ローカルSHA | GitHub SHA | 一致したtree SHA |
+| --- | --- | --- | --- |
+| 着手 | `3c2c2aeea09c7c5b56b62b10e655a170dc36db83` | `a23777f358488f3a592ea034fe1be2c9660d2e68` | `9a6693967279be7364bf872d35e5e4e55fe57f79` |
+| 差戻し修正 | `ab9967d8dc82256669d1efa838f584f1047100b9` | `7a70091a50c2c16c6f0042f43057f6f86fa5997f` | `31d5777e254bd3534fe3dd26dfcfb397bf425be7` |
+
 ## PR #37 AppDate 0.9.22/code39 着手（発注コメントID 7870377543）
 
 - 発注識別子 `PR37/7870377543/0e8c1ae6944b73bbb0d32137e337d2393cb1abbd`。基点main `6da54b3ea6bc47a5346a5a988fdeb08b993d16ff`。最新版と保存済みAPKのノート・検収表示を対象とする。
