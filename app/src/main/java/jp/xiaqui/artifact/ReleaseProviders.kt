@@ -176,7 +176,7 @@ internal class ForgejoProvider(
         val selection = CurrentReleases(includePreviews, source.history, tracked)
         releaseRows(source) { row ->
             selection.visit(row.getLong("id"), row.getString("tag_name"), row.optBoolean("prerelease")) {
-                storeRelease(source, row, includeBody = false)
+                storeRelease(source, row, includeBody = false)?.copy(note = jsonReleaseNote(row))
             }
         }
         return selection.result(source.history) { id ->
@@ -197,7 +197,7 @@ internal class ForgejoProvider(
         val row = JSONObject(json(source, "${api(source)}/releases/$releaseId"))
         if (row.optBoolean("draft") || row.getLong("id") != releaseId || row.getString("tag_name") != tag)
             throw ImportFailure("Releaseが変更されました。更新確認をやり直してください。")
-        return storeRelease(source, row, includeBody = true, keepEmpty = true)
+        return storeRelease(source, row, includeBody = true, keepEmpty = true)?.copy(note = jsonReleaseNote(row))
             ?: throw ImportFailure("Release詳細を確認できません。")
     }
 

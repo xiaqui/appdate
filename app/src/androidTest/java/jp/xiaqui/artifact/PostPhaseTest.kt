@@ -323,15 +323,29 @@ class PostPhaseTest {
         val installed = Installation.describe(context, original)
         val newer = installed.copy(label = "保存状態テスト", code = installed.code + 1)
         val repo = "ui/selected-download"
-        val old = ReleaseApk(624, "old.apk", original.length(), null)
-        val current = ReleaseApk(625, "latest.apk", original.length(), null)
+        val old = ReleaseApk(624, "old.apk", original.length(), null, releaseId = 10)
+        val current = ReleaseApk(625, "latest.apk", original.length(), null, releaseId = 11)
         val registration = catalog.register(null, repo, true)
-        val saved = shelf.save(original.copyTo(File.createTempFile("ui-old-", ".apk", context.cacheDir), true),
-            old.name, installed, "GitHub Release", repo, "old", old)
-        catalog.update(registration) { it.copy(history = listOf(StoreRelease(1, "最新タグ", "2026", false, listOf(current))),
+        val origin = ReleaseIntegrity(context).github(repo)
+        val oldBinding = ReleaseBinding(origin, old.releaseId, old.id, old.name, null)
+        val staged = original.copyTo(File.createTempFile("ui-old-", ".apk", context.cacheDir), true)
+        val saved = try {
+            shelf.save(staged, old.name, installed, "GitHub Release", repo, "導入タグ", old, bindings = listOf(oldBinding))
+        } finally { staged.delete() }
+        catalog.update(registration) { it.copy(history = listOf(StoreRelease(11, "最新タグ", "2026", false, listOf(current))),
             inspected = mapOf(current.identity() to newer)) }
+        val service = StoreService(context, catalog)
+        val oldTarget = requireNotNull(service.savedNotesTarget(saved))
+        val currentTarget = requireNotNull(service.latestNotesTarget(requireNotNull(catalog.get(repo))))
+        val installedNote = NoteResult.Available(ReleaseNoteText("## 実機検収\n導入版Aの検収本文"))
+        val currentNote = NoteResult.Available(ReleaseNoteText("## 変更内容\n最新版Bの変更本文\n## 実機検収\n最新版Bの検収本文"))
+        releaseNoteRequests.remember(oldTarget.key, installedNote)
+        releaseNoteRequests.remember(currentTarget.key, currentNote)
         preferences.edit().putString("repo:$repo", "保存済み").commit()
         val activity = inst.startActivitySync(Intent(context, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val monitor = inst.addMonitor(SavedActivity::class.java.name, null, false)
+        var confirmation: android.app.Activity? = null
+        val installedAction = "導入版 ${installed.version} の実機検収ポイント"
         try {
             inst.waitForIdleSync()
             inst.runOnMainSync {
@@ -345,15 +359,55 @@ class PostPhaseTest {
                 inst.runOnMainSync {
                     currentState = all(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
                 }
-                if ("アップデート" in currentState) break
+                if ("アップデート" in currentState && installedAction in currentState) break
                 Thread.sleep(40)
             }
             assertTrue(currentState.toString(), "未取得・有効な保存APKなし" in currentState)
             assertTrue("アップデート" in currentState)
+            assertTrue(currentState.indexOf("変更内容") in 0 until currentState.indexOf("アップデート"))
+            assertTrue(currentState.indexOf("実機検収ポイント ▼") > currentState.indexOf("アップデート"))
             assertFalse(currentState.any { it.contains("自動/一括取得：保存済み") })
+            assertTrue("最新版Bの変更本文" in currentState)
+            assertTrue("最新版Bの検収本文" in currentState)
+            assertFalse("導入版Aの検収本文" in currentState)
+            assertTrue(installedAction in currentState)
+            inst.runOnMainSync {
+                all(activity.window.decorView).filterIsInstance<TextView>()
+                    .single { it.text.toString() == installedAction }.performClick()
+            }
+            val savedScreen = requireNotNull(monitor.waitForActivityWithTimeout(5_000))
+            confirmation = savedScreen
+            val confirmationDeadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            var visible = emptyList<String>()
+            while (android.os.SystemClock.elapsedRealtime() < confirmationDeadline) {
+                inst.runOnMainSync {
+                    visible = all(savedScreen.window.decorView).filterIsInstance<TextView>()
+                        .filter { it.isShown }.map { it.text.toString() }
+                }
+                if ("導入版Aの検収本文" in visible) break
+                Thread.sleep(40)
+            }
+            assertTrue("導入版Aの検収本文" in visible)
+            assertFalse("最新版Bの検収本文" in visible)
             assertTrue(saved.isFile)
         } finally {
-            inst.runOnMainSync { activity.finish() }
+            val opened = confirmation ?: monitor.lastActivity
+            inst.runOnMainSync { opened?.finish(); activity.finish() }
+            // SavedActivity releases the protected APK in onDestroy, not in finish().
+            // Wait for destruction before deleting the fixture, as in the notification test.
+            if (opened != null) {
+                val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+                var destroyed = false
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    inst.runOnMainSync { destroyed = opened.isDestroyed }
+                    if (destroyed) break
+                    Thread.sleep(40)
+                }
+                assertTrue("Confirmation Activity must release its saved APK before cleanup", destroyed)
+            }
+            inst.removeMonitor(monitor)
+            releaseNoteRequests.discard(oldTarget.key, installedNote)
+            releaseNoteRequests.discard(currentTarget.key, currentNote)
             preferences.edit().remove("manual-summary").remove("repo:$repo").commit()
             shelf.delete(saved)
             catalog.remove(repo)

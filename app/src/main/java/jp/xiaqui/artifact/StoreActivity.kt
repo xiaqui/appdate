@@ -19,10 +19,10 @@ internal fun protectSensitiveDialog(dialog: AlertDialog) {
 }
 
 internal fun Activity.installAppTitle(enabled: Boolean = true, action: () -> Unit) {
-    title = "AppDate (Center)"
+    title = "AppDate Center"
     val bar = actionBar ?: return
     val view = TextView(this).apply {
-        text = "AppDate (Center)"; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
+        text = "AppDate Center"; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
         gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
         isEnabled = enabled
         setPadding((8 * resources.displayMetrics.density).toInt(), 0, 0, 0)
@@ -325,6 +325,67 @@ class StoreActivity : Activity() {
 
     private fun refreshFromUi(rows: List<Registration>) = AutoUpdates.manualCheck(this, service, rows, ::publishStage)
 
+    private fun sourceDetails(r: Registration) {
+        if (r.sources.isNotEmpty()) {
+            label("承認済み配布元", true)
+            val ordered = catalog.sources(r).sortedBy { it.priority }
+            ordered.forEachIndexed { index, source ->
+                val provider = if (source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
+                val host = runCatching { java.net.URI(source.server).host }.getOrNull() ?: provider
+                label("${index + 1}. $provider · $host · ${source.repository}${if (source.approved) "" else "（解除済み・履歴保持）"}\n" + when {
+                    source.error.isNotEmpty() -> "今回失敗：${source.error}（Release情報取得 ${stamp(source.fetched)}）"
+                    source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.assets.orEmpty().isEmpty() ->
+                        "確認成功・今回の対象APKなし ${stamp(source.checked)}"
+                    source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.let { release ->
+                        release.assets.singleOrNull()?.let { source.inspected[it.identity()] } == null
+                    } == true -> "確認成功・APK照合不能（未解析または複数APK） ${stamp(source.checked)}"
+                    source.checked > 0 -> "確認成功 ${stamp(source.checked)}"
+                    else -> "未確認"
+                })
+                checksumOption(service.integrity.sourceKey(source))
+                if (source.approved && index > 0) button("この配布元を優先") {
+                    val keys = ordered.map { it.key }.toMutableList().also { list ->
+                        val key = list.removeAt(index); list.add(0, key)
+                    }
+                    try { catalog.reorderSources(r, keys); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                }
+                if (source.approved && ordered.count { it.approved } > 1) button("この配布元を解除") {
+                    AlertDialog.Builder(this).setMessage("配布元 ${source.repository} を解除します。履歴と保存APKは削除しません。")
+                        .setNegativeButton("戻る", null).setPositiveButton("解除") { _, _ ->
+                            try { catalog.removeSource(r, source.key); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                        }.show()
+                }
+                if (!source.approved) button("この配布元を再承認") {
+                    try { catalog.approveSource(r, source.key); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                }
+            }
+            label("障害時も設定した優先順位は書き換えません。復旧後は次回確認からこの順位へ戻ります。")
+            val conflicts = sourceConflictCandidates(catalog.sources(r), r.previews)
+            if (conflicts.isNotEmpty()) {
+                label("同じversionCodeで内容の異なるAPKがあります。明示選択はこの版・SHA-256だけに適用し、通常の配布元優先順位は変更しません。別versionCodeや内容変更時は再び自動停止します。", true)
+                conflicts.forEach { candidate ->
+                    val provider = if (candidate.source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
+                    val digest = candidate.asset.digest
+                    val selectedChoice = r.sourceChoice?.let { it.sourceKey == candidate.source.key &&
+                        it.versionCode == candidate.info.code && digest?.equals(it.digest, true) == true } == true
+                    if (candidate.source.error.isNotEmpty()) {
+                        label("$provider · ${candidate.source.repository} · 今回の確認に失敗（選択不可）")
+                    } else if (digest.isNullOrBlank()) {
+                        label("$provider · ${candidate.source.repository} · versionCode ${candidate.info.code}\nSHA-256未確認（選択不可）")
+                    } else button("${if (selectedChoice) "選択済み：" else "この版を選択："}$provider · ${candidate.source.repository}\nversionCode ${candidate.info.code} · SHA-256 ${digest.take(12)}…") {
+                        AlertDialog.Builder(this).setMessage(
+                            "${candidate.source.repository} のAPKをversionCode ${candidate.info.code}の競合解決として選択します。\n\nSHA-256: $digest\n\n配布元の通常優先順位は変えません。")
+                            .setNegativeButton("戻る", null).setPositiveButton("このAPKを選択") { _, _ ->
+                                try { catalog.chooseSource(r, candidate.source.key); render() }
+                                catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+                            }.show()
+                    }
+                }
+            }
+        }
+        if (r.sources.isEmpty()) checksumOption(service.integrity.github(r.repo))
+    }
+
     private fun latestSummary(r: Registration): String {
         val latest = r.visible.firstOrNull()
         val assets = latest?.assets.orEmpty()
@@ -342,7 +403,7 @@ class StoreActivity : Activity() {
                 appendLine((if (r.error.isEmpty() && (r.sources.isEmpty() || r.sourceSelectionCurrent)) "最新APK" else "保存済み取得情報") + " · ${latest.tag} ${if (latest.preview) "（プレリリース）" else "（正式版）"}")
                 assets.take(4).forEach { a ->
                     val info = r.inspected[a.identity()]
-                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${version(it)} / ${Installation.status(this@StoreActivity, it, showVersionCode = false)}" } ?: "未解析・判定不能"))
+                    appendLine(a.name + " · " + (info?.let { "${it.pkg} ${version(it)} (${it.code}) / ${Installation.status(this@StoreActivity, it, showVersionCode = false)}" } ?: "未解析・判定不能"))
                 }
                 if (assets.size > 4) appendLine("ほか ${assets.size - 4} 件")
             } else appendLine(if (r.fetched == 0L) "更新未確認" else "配布なし（対象APKなし）")
@@ -483,83 +544,30 @@ class StoreActivity : Activity() {
             releaseId = null
             releaseSourceKey = null
             page(registrationName(r))
-            panel.addView(CheckBox(this).apply {
-                text = "更新一時停止"
-                isChecked = r.paused
-                setOnCheckedChangeListener { _, value ->
-                    if (value == r.paused) return@setOnCheckedChangeListener
-                    try {
-                        catalog.updatePaused(r, value)
-                        AutoUpdates.reconcileAsync(this@StoreActivity)
-                        render()
-                    } catch (e: ImportFailure) { notice(e.message.orEmpty()); render() }
-                }
-            })
-            if (catalog.pendingAuth() != null) label("認証移行の完了待ち。登録を編集→保存で再試行してください。旧認証は保持しています。")
-            label(if (r.previews) "最新の対象：正式版＋プレリリース" else "最新の対象：正式版のみ")
-            label(latestSummary(r))
-            if (r.sources.isNotEmpty()) {
-                label("承認済み配布元", true)
-                val ordered = catalog.sources(r).sortedBy { it.priority }
-                ordered.forEachIndexed { index, source ->
-                    val provider = if (source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
-                    val host = runCatching { java.net.URI(source.server).host }.getOrNull() ?: provider
-                    label("${index + 1}. $provider · $host · ${source.repository}${if (source.approved) "" else "（解除済み・履歴保持）"}\n" + when {
-                        source.error.isNotEmpty() -> "今回失敗：${source.error}（Release情報取得 ${stamp(source.fetched)}）"
-                        source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.assets.orEmpty().isEmpty() ->
-                            "確認成功・今回の対象APKなし ${stamp(source.checked)}"
-                        source.checked > 0 && source.history.normalReleases().firstOrNull { r.previews || !it.preview }?.let { release ->
-                            release.assets.singleOrNull()?.let { source.inspected[it.identity()] } == null
-                        } == true -> "確認成功・APK照合不能（未解析または複数APK） ${stamp(source.checked)}"
-                        source.checked > 0 -> "確認成功 ${stamp(source.checked)}"
-                        else -> "未確認"
-                    })
-                    checksumOption(service.integrity.sourceKey(source))
-                    if (source.approved && index > 0) button("この配布元を優先") {
-                        val keys = ordered.map { it.key }.toMutableList().also { list ->
-                            val key = list.removeAt(index); list.add(0, key)
-                        }
-                        try { catalog.reorderSources(r, keys); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
-                    }
-                    if (source.approved && ordered.count { it.approved } > 1) button("この配布元を解除") {
-                        AlertDialog.Builder(this).setMessage("配布元 ${source.repository} を解除します。履歴と保存APKは削除しません。")
-                            .setNegativeButton("戻る", null).setPositiveButton("解除") { _, _ ->
-                                try { catalog.removeSource(r, source.key); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
-                            }.show()
-                    }
-                    if (!source.approved) button("この配布元を再承認") {
-                        try { catalog.approveSource(r, source.key); render() } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
-                    }
-                }
-                label("障害時も設定した優先順位は書き換えません。復旧後は次回確認からこの順位へ戻ります。")
-                val conflicts = sourceConflictCandidates(catalog.sources(r), r.previews)
-                if (conflicts.isNotEmpty()) {
-                    label("同じversionCodeで内容の異なるAPKがあります。明示選択はこの版・SHA-256だけに適用し、通常の配布元優先順位は変更しません。別versionCodeや内容変更時は再び自動停止します。", true)
-                    conflicts.forEach { candidate ->
-                        val provider = if (candidate.source.provider == PROVIDER_GITHUB) "GitHub" else "Forgejo"
-                        val digest = candidate.asset.digest
-                        val selectedChoice = r.sourceChoice?.let { it.sourceKey == candidate.source.key &&
-                            it.versionCode == candidate.info.code && digest?.equals(it.digest, true) == true } == true
-                        if (candidate.source.error.isNotEmpty()) {
-                            label("$provider · ${candidate.source.repository} · 今回の確認に失敗（選択不可）")
-                        } else if (digest.isNullOrBlank()) {
-                            label("$provider · ${candidate.source.repository} · versionCode ${candidate.info.code}\nSHA-256未確認（選択不可）")
-                        } else button("${if (selectedChoice) "選択済み：" else "この版を選択："}$provider · ${candidate.source.repository}\nversionCode ${candidate.info.code} · SHA-256 ${digest.take(12)}…") {
-                            AlertDialog.Builder(this).setMessage(
-                                "${candidate.source.repository} のAPKをversionCode ${candidate.info.code}の競合解決として選択します。\n\nSHA-256: $digest\n\n配布元の通常優先順位は変えません。")
-                                .setNegativeButton("戻る", null).setPositiveButton("このAPKを選択") { _, _ ->
-                                    try { catalog.chooseSource(r, candidate.source.key); render() }
-                                    catch (e: ImportFailure) { notice(e.message.orEmpty()) }
-                                }.show()
-                        }
-                    }
-                }
+            val latest = r.visible.firstOrNull()
+            val asset = latest?.assets?.singleOrNull()
+            val info = asset?.let { r.inspected[it.identity()] }
+            val row = rowFor(r, Installation.absenceKnown(this), android.os.Build.VERSION.SDK_INT) {
+                Installation.installed(this, it)
             }
-            if (r.sources.isEmpty()) checksumOption(service.integrity.github(r.repo))
+            label(row.versions)
+            if (catalog.pendingAuth() != null) label("認証移行の完了待ち。登録を編集→保存で再試行してください。旧認証は保持しています。")
+            if (r.paused) label("更新停止中")
+            if (r.error.isNotEmpty()) label(r.error)
+            if (r.sourceNotice.isNotEmpty()) label(r.sourceNotice)
+            r.sources.filter { it.approved }.map { it.error }.filter { it.isNotEmpty() && it != r.error }
+                .distinct().forEach { label(it) }
+            if (sourceConflictCandidates(r.sources, r.previews).isNotEmpty())
+                label("同じ版で内容の異なるAPKがあります。技術情報で配布元を確認できます。")
+            if (row.status !in setOf("同一版", "更新あり", "未導入", "更新停止中")) label(row.status)
+            val displayedNotesKey = service.latestNotesTarget(r)?.key
+            val notes = ReleaseNotePanel(this, info?.pkg ?: r.appIdentity?.pkg, acceptanceExpanded = false,
+                load = service::loadReleaseNote) {
+                selected?.takeIf { it == r.repo && releaseId == null }?.let(catalog::get)
+                    ?.let(service::latestNotesTarget)?.takeIf { it.key == displayedNotesKey }
+            }
+            panel.addView(notes.changes)
             if (r.error.isEmpty() && r.sourceSelectionCurrent) {
-                val latest = r.visible.firstOrNull()
-                val asset = latest?.assets?.singleOrNull()
-                val info = asset?.let { r.inspected[it.identity()] }
                 if (latest != null && asset != null) {
                     AutoUpdates.detailOutcome(this, r, asset)?.let { label("最新APKの自動/一括取得：$it") }
                     val installed = info?.let { Installation.installed(this, it.pkg) }
@@ -574,7 +582,40 @@ class StoreActivity : Activity() {
                         apkAction(r, latest, asset, operation = "インストール", onlyIfSaved = true)
                 }
             }
+            val ownRegistration = (r.appIdentity?.pkg ?: info?.pkg) == packageName
+            if (ownRegistration && latest != null) {
+                val current = r.sourceSelectionCurrent && (r.error.isEmpty() || r.error.startsWith(APK_INSPECTION_FAILED))
+                val candidate = if (current) "最新版候補" else "前回取得の候補"
+                val version = info?.version?.takeIf { it.isNotBlank() } ?: latest.tag
+                label("$candidate $version の実機検収・リリースノート")
+            }
+            panel.addView(notes.acceptance)
+            panel.addView(notes.full)
+            notes.refresh()
+            if (ownRegistration) installedAcceptance(r)
+            panel.addView(CheckBox(this).apply {
+                text = "更新一時停止"
+                isChecked = r.paused
+                setOnCheckedChangeListener { _, value ->
+                    if (value == r.paused) return@setOnCheckedChangeListener
+                    try {
+                        catalog.updatePaused(r, value)
+                        AutoUpdates.reconcileAsync(this@StoreActivity)
+                        render()
+                    } catch (e: ImportFailure) { notice(e.message.orEmpty()); render() }
+                }
+            })
             button("更新を確認 / 再試行", enabled = !AutoUpdates.manualRefreshPending()) { refresh(listOf(r)) }
+            panel.disclosure("技術情報") {
+                val page = panel
+                panel = this
+                try {
+                    label(if (r.previews) "最新の対象：正式版＋プレリリース" else "最新の対象：正式版のみ")
+                    label(latestSummary(r))
+                    addView(notes.technical)
+                    sourceDetails(r)
+                } finally { panel = page }
+            }
             button("個別PATの設定・再認証") { auth(r) }
             button("登録を編集") { edit(r) }
             label("Release履歴（この画面だけの一時取得）", true)
@@ -753,7 +794,12 @@ class StoreActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle(r?.repo ?: "共通PAT")
             .setMessage("Contents読み取り権限。端末内に暗号化保存します。個別PATを解除すると共通PATに戻ります。")
-            .setView(field).setNegativeButton("戻る", null).setNeutralButton("認証を解除") { _,_ -> try { if (r == null) vault.forgetCommon() else vault.forget(r.repo) } catch (e: ImportFailure) { notice(e.message.orEmpty()) } }
+            .setView(field).setNegativeButton("戻る", null).setNeutralButton("認証を解除") { _,_ ->
+                try {
+                    if (r == null) vault.forgetCommon() else vault.forget(r.repo)
+                    renderPreservingScroll()
+                } catch (e: ImportFailure) { notice(e.message.orEmpty()) }
+            }
             .setPositiveButton(if (r == null) "保存" else "認証して確認", null).create()
         protectSensitiveDialog(dialog)
         dialog.setOnShowListener {
@@ -951,6 +997,33 @@ class StoreActivity : Activity() {
                 .setNegativeButton("戻る", null)
                 .setPositiveButton("今回のみ許可") { _, _ -> proceed(true) }
                 .show()
+        }
+    }
+
+    private fun installedAcceptance(r: Registration) {
+        val local = Installation.installed(this, packageName) ?: return
+        val section = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(section)
+        val version = local.version.ifBlank { "（版名未確認）" }
+        executor.execute {
+            val result = runCatching { service.installedAppDateAcceptance(r, local) }
+                .getOrDefault(InstalledAcceptance.Unconfirmed)
+            runOnUiThread {
+                if (isDestroyed || isFinishing || section.parent !== panel) return@runOnUiThread
+                when (result) {
+                    InstalledAcceptance.Current -> Unit
+                    InstalledAcceptance.Unconfirmed -> section.noteText("導入版 $version に対応するReleaseを確認できません。")
+                    is InstalledAcceptance.Saved -> section.addView(Button(this).apply {
+                        isAllCaps = false
+                        text = "導入版 $version の実機検収ポイント"
+                        setOnClickListener {
+                            val current = runCatching { service.savedNotesTarget(result.file) }.getOrNull()
+                            if (current?.key == result.target.key) open(result.file)
+                            else renderPreservingScroll()
+                        }
+                    })
+                }
+            }
         }
     }
 

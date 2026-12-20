@@ -8,42 +8,8 @@ import android.os.Bundle
 import android.widget.*
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-
-internal class LatestSingleFlight<T> {
-    private data class Outcome<T>(val value: T)
-    private val waiting = mutableMapOf<String, MutableList<(T) -> Unit>>()
-    private val results = LinkedHashMap<String, Outcome<T>>(16, 0.75f, true)
-
-    fun request(key: String, executor: Executor, load: () -> T, deliver: (T) -> Unit) {
-        var cached: Outcome<T>? = null
-        var start = false
-        synchronized(this) {
-            cached = results[key]
-            if (cached != null) Unit
-            else {
-                val callbacks = waiting[key]
-                if (callbacks == null) {
-                    waiting[key] = mutableListOf(deliver)
-                    start = true
-                } else callbacks += deliver
-            }
-        }
-        cached?.let { deliver(it.value); return }
-        if (!start) return
-        executor.execute {
-            val outcome = Outcome(load())
-            val callbacks = synchronized(this) {
-                results[key] = outcome
-                while (results.size > 16) results.entries.iterator().run { next(); remove() }
-                waiting.remove(key).orEmpty()
-            }
-            callbacks.forEach { it(outcome.value) }
-        }
-    }
-}
 
 internal class SavedInstallRequest(val target: String) {
     private var pending = true
@@ -75,7 +41,10 @@ open class MainActivity : Activity() {
     private var diagnostic = ""
     private var saved: File? = null
     private var protectedApk: File? = null
-    private var details = ""
+    private data class SavedDetails(val info: ApkInfo, val cleanup: String = "")
+    private var details: SavedDetails? = null
+    private var notePanel: ReleaseNotePanel? = null
+    private var savedVersionStatus: TextView? = null
     private var installAttempt: InstallAttempt? = null
     private var lastInstallRequest = INSTALL_REQUEST_BASE
     private var pendingInstallRequest = 0
@@ -86,10 +55,6 @@ open class MainActivity : Activity() {
     private val manualOperations = ManualOperationSlot()
     private val shelf by lazy { SavedShelf(this) }
     private val integrity by lazy { ReleaseIntegrity(this) }
-    private var notesFile: String? = null
-    private var notesKey: String? = null
-    private var notesValue: String? = null
-    private var notesLoaded = false
     private data class Retained(val attempt: InstallAttempt?, val request: SavedInstallRequest?)
     private var savedInstall: SavedInstallRequest? = null
     private var stateSaved = false
@@ -161,6 +126,8 @@ open class MainActivity : Activity() {
 
     private fun page(title: String, titleEnabled: Boolean = true) {
         confirmationShown = false
+        notePanel = null
+        savedVersionStatus = null
         panel.removeAllViews()
         installAppTitle(titleEnabled, ::returnToCatalog)
         panel.addView(TextView(this).apply { text = title; textSize = 22f })
@@ -185,6 +152,7 @@ open class MainActivity : Activity() {
         savedInstall = null
         clearInstallAttempt()
         saved = null
+        details = null
         page("ファイルを開く")
         text(message)
         if (source != null) button("再試行") { load() }
@@ -345,8 +313,7 @@ open class MainActivity : Activity() {
     }
 
     private fun saveApk(candidate: File, name: String, directory: File, link: ReleaseLink? = null,
-        asset: ReleaseApk? = null, bindings: List<ReleaseBinding> = emptyList()): Pair<File, String> {
-        val metadata = Installation.inspect(this, candidate)
+        asset: ReleaseApk? = null, bindings: List<ReleaseBinding> = emptyList()): Pair<File, SavedDetails> {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val origin = if (link != null) "GitHub Release" else if (source?.scheme == "content") "端末ファイル" else "共有URL"
         var removed = 0
@@ -355,7 +322,7 @@ open class MainActivity : Activity() {
         val dest = shelf.save(candidate, name, info, origin,
             link?.repository, link?.tag, asset, bindings = bindings, onCleanup = { removed = it })
         directory.deleteRecursively()
-        return dest to if (removed == 0) metadata else "$metadata\n古いAPKを${removed}件整理しました。"
+        return dest to SavedDetails(info, if (removed == 0) "" else "古いAPKを${removed}件整理しました。")
     }
 
     private fun persist(entry: String?) {
@@ -386,6 +353,8 @@ open class MainActivity : Activity() {
         installAttempt?.onSuccess = ::offerInstalledApp
         installAttempt?.updateForeground(hasWindowFocus())
         AutoUpdates.reconcileAsync(this)
+        refreshSavedVersionStatus()
+        notePanel?.refresh()
         offerInstalledApp()
         startRequestedInstall()
     }
@@ -414,31 +383,61 @@ open class MainActivity : Activity() {
     private fun showSaved(file: File) {
         saved = file
         protectSaved(file)
-        work("APKを確認中…", { Installation.inspect(this, file) }) { confirm(file, it) }
+        work("APKを確認中…", { SavedDetails(Installation.describe(this, file)) }) { confirm(file, it) }
     }
 
-    private fun confirm(file: File, metadata: String, message: String = "") {
+    private fun confirm(file: File, metadata: SavedDetails, message: String = "") {
         protectSaved(file)
         saved = file
         details = metadata
         page("保存済みAPKの確認")
         confirmationShown = true
-        text(metadata)
-        text(file.name)
+        val info = metadata.info
+        text(info.label)
+        savedVersionStatus = TextView(this).apply { setTextIsSelectable(true); panel.addView(this) }
+        refreshSavedVersionStatus()
+        if (!info.sdk.supports(android.os.Build.VERSION.SDK_INT)) text(info.sdk.label)
+        text("旧版や異なる署名はOSが拒否する場合があります。アンインストールすると対象アプリのデータが消えます。")
         text(message)
-        releaseNotes(file)
+        text(metadata.cleanup)
+        val app = applicationContext
+        val service = StoreService(app, Catalog(app))
+        val notes = ReleaseNotePanel(this, info.pkg, acceptanceExpanded = true,
+            load = service::loadReleaseNote, autoFetch = true) {
+            file.takeIf { saved == it && confirmationShown }?.let { runCatching { service.savedNotesTarget(it) }.getOrNull() }
+        }
+        notePanel = notes
+        panel.addView(notes.changes)
         button("標準インストーラで開く") { startInstaller(file, metadata) }
+        panel.addView(notes.acceptance)
+        panel.addView(notes.full)
         button("他のファイルを開く") { source = null; home() }
-        text(diagnostic)
+        panel.disclosure("技術情報") {
+            noteText(file.name)
+            noteText(info.summary)
+            noteText(info.sdk.detail)
+            noteText("署名 SHA-256\n${info.signer.ifEmpty { "取得不能" }}")
+            noteText(diagnostic)
+            addView(notes.technical)
+        }
+        notes.refresh()
         offerInstalledApp()
         startRequestedInstall()
+    }
+
+    private fun refreshSavedVersionStatus() {
+        val view = savedVersionStatus ?: return
+        val info = details?.info ?: return
+        val version = info.version.ifBlank { "版名未確認" }
+        view.text = "APK版 $version · ${Installation.status(this, info, showVersionCode = false)}"
     }
 
     private fun startRequestedInstall() {
         if (!resumed || stateSaved || !confirmationShown || isFinishing) return
         val file = saved ?: return
         val request = savedInstall ?: return
-        if (request.pendingTarget() == file.name) startInstaller(file, details, request)
+        val metadata = details ?: return
+        if (request.pendingTarget() == file.name) startInstaller(file, metadata, request)
         else savedInstall = null
     }
 
@@ -449,7 +448,7 @@ open class MainActivity : Activity() {
         return true
     }
 
-    private fun startInstaller(file: File, metadata: String, request: SavedInstallRequest? = null) {
+    private fun startInstaller(file: File, metadata: SavedDetails, request: SavedInstallRequest? = null) {
         if (request == null) savedInstall = null
         clearInstallAttempt()
         val settings = Installation.permissionSettings(this)
@@ -492,35 +491,6 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun releaseNotes(file: File) {
-        val reference = shelf.releaseReference(file)
-        val key = reference?.fingerprint
-        if (notesFile != file.name || notesKey != key) {
-            notesFile = file.name; notesKey = key; notesValue = null; notesLoaded = false
-        }
-        val heading = TextView(this).apply { text = "リリースノート"; textSize = 18f }
-        val body = TextView(this).apply {
-            text = if (notesLoaded) notesValue ?: "リリースノートはありません。" else "取得中…"
-            setTextIsSelectable(true)
-        }
-        panel.addView(heading); panel.addView(body)
-        if (reference == null) {
-            notesLoaded = true
-            body.text = "リリースノートはありません。"
-            return
-        }
-        if (notesLoaded) return
-        releaseNotesRequests.request(reference.fingerprint, worker,
-            { runCatching { StoreService(this, Catalog(this)).savedReleaseNotes(file) }.getOrNull() }) { value ->
-            runOnUiThread {
-                if (!isDestroyed && notesFile == file.name && notesKey == reference.fingerprint) {
-                    notesValue = value; notesLoaded = true
-                    if (body.parent === panel) body.text = value ?: "リリースノートはありません。"
-                }
-            }
-        }
-    }
-
     private fun clearInstallAttempt() {
         installAttempt?.let {
             it.onSuccess = null
@@ -536,6 +506,7 @@ open class MainActivity : Activity() {
         if (saved?.name != attempt.fileName) return
         val target = attempt.takeLaunchTarget(foreground = true) ?: return
         clearInstallAttempt()
+        refreshSavedVersionStatus()
         if (runCatching { target.launchIntent(this) }.getOrNull() == null) {
             Toast.makeText(this, installStatus(android.content.pm.PackageInstaller.STATUS_SUCCESS), Toast.LENGTH_LONG).show()
             return
@@ -570,7 +541,9 @@ open class MainActivity : Activity() {
             return true
         } catch (_: RuntimeException) {
             val message = "対応するシステム画面を開けません。端末の設定を確認してください。"
-            saved?.let { confirm(it, details, message) } ?: home(message)
+            val file = saved
+            val metadata = details
+            if (file != null && metadata != null) confirm(file, metadata, message) else home(message)
             return false
         }
     }
@@ -583,7 +556,7 @@ open class MainActivity : Activity() {
         else if (requestCode == SETTINGS) {
             saved?.let {
                 Toast.makeText(this, "提供元の許可設定から戻りました。", Toast.LENGTH_LONG).show()
-                confirm(it, details, "保存済みAPKは再度開けます。")
+                details?.let { metadata -> confirm(it, metadata, "保存済みAPKは再度開けます。") }
             }
         } else if (pendingInstallRequest != 0 && requestCode == pendingInstallRequest) {
             pendingInstallRequest = 0
@@ -594,7 +567,7 @@ open class MainActivity : Activity() {
                 clearInstallAttempt()
                 Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
             }
-            saved?.let { confirm(it, details, "保存済みAPKは再度開けます。") }
+            saved?.let { file -> details?.let { confirm(file, it, "保存済みAPKは再度開けます。") } }
         }
     }
 
@@ -614,7 +587,6 @@ open class MainActivity : Activity() {
 
     companion object {
         private var started = false
-        private val releaseNotesRequests = LatestSingleFlight<String?>()
         private const val PICK = 1
         private const val SETTINGS = 2
         private const val INSTALL_REQUEST_BASE = 100

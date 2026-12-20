@@ -1,3 +1,63 @@
+## PR #37 自己更新後の版別検収導線の修正に着手
+
+- 手動継続の発注識別子 `PR37/ab81b8d7d536987ee34466db5b4c3871c9214c86/high-4991225479`。前回発注7874705848は完了通知7879895456で終了。本件はTASKの再意図審査にあるHigh 1件に限定し、Auto Devを再発注しない。
+
+## PR #37 自己更新後の版別検収導線の修正完了
+
+- 発注識別子 `PR37/ab81b8d7d536987ee34466db5b4c3871c9214c86/high-4991225479`。[倫の限定差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7880058687)を実施。前回の保存APK自動取得・既閲覧本文の再利用と0.9.22/code39を継続。
+- AppDate自身の通常詳細に最新版候補・前回候補の版を明示し、最新版の変更内容・APK操作・明示取得を維持。導入版のパッケージ・versionCode・署名と実際に導入済みのAPKのダイジェストを保存証跡と照合し、保存版のReleaseとAssetが一意の場合に既存の保存APK確認へつなぐ。同一版で検収導線を重複させず、不明・曖昧な場合は確認不能と表示。照合はワーカー上のローカル処理。導線を表示するための通信・永続化・新規画面の追加は0件。
+- 最終製品head `134bb6c8be771ab84aed4f92bf1c9ca72dbccf25`（tree `cac7d395cd93a57d8799f0c989fd5e6a47f63621`）で、Kotlin 2.0.21によるAndroid 35 API参照コンパイル（製品・単体・計装）、JUnit 153件、差分・版情報の確認が成功。導入版A／候補B、同一版、証跡なし・署名不一致・曖昧な証跡、無効記録との混在、候補Bの変更本文・更新操作と保存確認Aの検収本文、選択前の通信0件を扱う回帰fixtureを追加し、計装コードのコンパイルを確認した。配送ツールとXMLは変更がないため、配送Python 36件とXML 4件の既存結果を再利用。
+- GitHub Copilot（lite）の[初回再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428191178)で[無効な保存記録が検索全体を止めるHigh](https://github.com/xiaqui/appdate/pull/37#discussion_r4991315108)が出た。無効な行だけを除外し、有効な候補が複数ある場合は確認不能とするよう修正した。版の見出しと本文の対象も固定した。[最終再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428222822)は上記最終製品headで「No open issues」。Copilotが[元のHigh](https://github.com/xiaqui/appdate/pull/37#discussion_r4991225479)と追加Highを解決済みにした。寸評にはAPI23/24/34・計装の端末実行と実機検証が未実施と記載されており、検収は倫に引き継ぐ。
+- [README.md](../README.md)・[RELEASE.md](../RELEASE.md)を更新。端末での計装実行・実機検収、正式Gradle/lint、verify-preview・重CI、正式署名・配送・公開、mergeは未実施。
+- GitHubコネクタの `expected_sha`・`force=false` を用い、ローカルとGitHubのtreeを照合。
+
+| 段階 | ローカルSHA | GitHub SHA | 一致したtree SHA |
+| --- | --- | --- | --- |
+| 着手 | `7d7b86b1a5232ce45b10e314e974f7df243cbe19` | `40488d692bec0a8cc451bcc1555c448468166c94` | `d282ab108071a26a2be6fdedb28df8bcbce31206` |
+| 版別検収導線 | `8d6783d7a98fe7a593d6764dc754a4e64aa25029` | `5c8c739780e1b1002d1ea91fa055cfc2d9efc02b` | `4cef421147c4a2e557b0c1073ae3b626d818f4cb` |
+| 保存記録除外・版固定 | `71bf34a88d4a936af0f7f0fbf9f90e050456a57f` | `134bb6c8be771ab84aed4f92bf1c9ca72dbccf25` | `cac7d395cd93a57d8799f0c989fd5e6a47f63621` |
+
+## PR #37 保存済みAPKノート差戻し着手
+
+- 発注識別子 `PR37/7874705848/e689fcd68dc3ce78a5f04675670b7ad30595d5f0`。倫の[限定差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7870893156)を今回の手動依頼で引き継ぐ。旧発注7870893524の置換コメントは7874705040。Auto Devが停止中で、対象の稼働中の実行とPR側の着手・完了記録がないことを確認した。同一発注の遅延到着は本記録を優先する。
+- 保存APK確認のノート自動取得・選択閲覧済み本文の再利用だけを修正する。アプリ詳細の明示取得とAppDate 0.9.22/code39を維持する。
+
+## PR #37 保存済みAPKノート差戻し対応
+
+- 発注識別子 `PR37/7874705848/e689fcd68dc3ce78a5f04675670b7ad30595d5f0`。[倫の差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7870893156)だけを修正。先行再発注を重複実行せず、既存Draft PRを使用した。
+- 保存APK確認に、取得済み・要求中の本文の共有と、未取得の対象Releaseだけの非同期取得（原則1件）を復元した。失敗後は明示再試行のみ。履歴で閲覧した本文も、確認した保存APK・配布元・Release・Asset・認証世代が一致するときに再利用する。アプリ詳細は未取得時に明示取得。既存のOS導線、GitHubの認証fallback、通常確認の最新版限定、プロセス内16件／本文16,384文字と保存形式を維持。
+- 製品head `7a70091a50c2c16c6f0042f43057f6f86fa5997f`（tree `31d5777e254bd3534fe3dd26dfcfb397bf425be7`）で、Kotlin 2.0.21のAndroid 35 API参照コンパイル（製品・単体・計装）とJUnit 153件、差分・0.9.22/code39の確認が成功。計装fixtureには保存画面の検収本文・初回1件・復帰/再生成で追加0件、失敗後の明示再試行、詳細側と対象不明時0件、閲覧済み本文と誤対応の対照を追加し、コンパイルを確認した。配送コードとXMLに差分がないため、前回の配送Python 36件・XML 4件の結果を再利用した。
+- GitHub Copilot（lite）の[独立レビュー原文](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428054815)は上記製品headを対象とする。[High 1件](https://github.com/xiaqui/appdate/pull/37#discussion_r4991225479)は、自己更新後にさらに新版が公開された場合のアプリ詳細で、最新版ではなく導入版に検収表示をひも付ける提案。差戻しは「次の一点（保存APK確認のノート導線回帰）だけ」に限定され、通常詳細の最新版表示を維持すると指定しているため、その版選択は変更していない。保存済みAPK側は台帳の対象版に固定した。アプリ詳細側の指摘はスレッドを開いたまま倫へ引き継ぐ。
+- 0.9.22/code39を維持。[README.md](../README.md)・[RELEASE.md](../RELEASE.md)で両画面の取得条件と実機検収項目を明記。正式Gradle/lint、端末計装、実機検収、意図審査、重CI、正式署名・配送・公開、mergeは未実施。
+- GitHubコネクタを使用して `expected_sha` と `force=false` を指定し、tree SHAを照合した。
+
+| 段階 | ローカルSHA | GitHub SHA | 一致したtree SHA |
+| --- | --- | --- | --- |
+| 着手 | `3c2c2aeea09c7c5b56b62b10e655a170dc36db83` | `a23777f358488f3a592ea034fe1be2c9660d2e68` | `9a6693967279be7364bf872d35e5e4e55fe57f79` |
+| 差戻し修正 | `ab9967d8dc82256669d1efa838f584f1047100b9` | `7a70091a50c2c16c6f0042f43057f6f86fa5997f` | `31d5777e254bd3534fe3dd26dfcfb397bf425be7` |
+
+## PR #37 AppDate 0.9.22/code39 着手（発注コメントID 7870377543）
+
+- 発注識別子 `PR37/7870377543/0e8c1ae6944b73bbb0d32137e337d2393cb1abbd`。基点main `6da54b3ea6bc47a5346a5a988fdeb08b993d16ff`。最新版と保存済みAPKのノート・検収表示を対象とする。
+
+## PR #37 AppDate 0.9.22/code39 完了（発注コメントID 7870377543）
+
+- 製品・試験・再レビュー対象は [`116da4ccf3965c290b196c56b33b0e347a7ebb13`](https://github.com/xiaqui/appdate/commit/116da4ccf3965c290b196c56b33b0e347a7ebb13)、tree `7dc019c2a15a5fab1a299bfb974d683720d9fd4b`。本節の追記は文書だけ。発注時のheadから20ファイル、+605/-201行（製品コード・版設定 +490/-187行）。
+- アプリ詳細は版→変更内容→既存APK操作の順に表示。検収・全文・技術情報は展開できる。保存APK確認は保存時の配布元・Release・Assetでノート対象を固定し、検収を初期展開する。導入状態をインストール成功と復帰時に再確認する。表示名を AppDate Center に訂正。
+- GitHub・Forgejoの通常確認で取得した選択版の本文を再利用するため、ノート目的の追加自動要求は0件。明示取得は対象Releaseのメタデータ1件で、GitHub共通PAT拒否時には従来の匿名再試行が最大1件。履歴・Asset全件・APKは追加取得しない。配布元・リポジトリ・認証世代・タグ・Release・Assetごとに通信を共有し、本文16,384文字・結果16件をプロセス内で保持する。永続化の追加は0件。
+- 試験は上記製品treeでAndroid 35 API参照のKotlinコンパイル（main・単体・計装）、JUnit 153件、配送Python 36件、main XML 4件の構文、`git diff --check`、`tools/delivery_version.py` の0.9.22/code39を確認した。配送Pythonは変更前の成功結果を配送コード差分がないため再利用。正式Gradle/lint、計装の端末実行、実機検収は未実施。
+- 独立レビュー担当は GitHub Copilot（`copilot-pull-request-reviewer[bot]`、lite）。[初回原文](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6424858118)の対象は `b67f0701d24b6b251214ba69662606ab74db444d`。指摘2件を修正した。[古いcallback](https://github.com/xiaqui/appdate/pull/37#discussion_r4988792473)では現在の対象を再評価する。[Markdown小見出し](https://github.com/xiaqui/appdate/pull/37#discussion_r4988792497)では階層を保ち、同階層または上位で区切る回帰試験を追加した。[修正版への再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6424879840)でCopilotが初回2スレッドを解決済みにした。再レビューの追加2件は、GitHub・Forgejoの通常確認で取得した追跡中の旧Release本文も保存画面へ渡す同じ提案。TASK.md第3節の「通常APIの既存応答を必要な最新版に限って活用」に従い、通常確認で旧版本文を保持する拡張は対象外と判断した。保存済み旧版は台帳の厳密な対応に基づき明示操作で該当Releaseだけを取得する。[GitHubの提案](https://github.com/xiaqui/appdate/pull/37#discussion_r4988812364)／[Forgejoの提案](https://github.com/xiaqui/appdate/pull/37#discussion_r4988812378)。
+- 版情報と [RELEASE.md](../RELEASE.md) を更新。実機検収項目にはAndroid 6を含む上書き、両配布元、同一版・未導入・オフライン・回転、標準インストーラの成功・取消・失敗、および起動先からの復帰を記載した。端末検証と意図審査、重いCI、正式署名・配送、Release公開、mergeは倫に引き継ぐ。
+
+GitHubコネクタで `expected_sha` と `force=false` を指定し、ローカルとリモートの内容をtree SHAで照合した。
+
+| 段階 | ローカルコミット | GitHubコミット | 一致したtree |
+| --- | --- | --- | --- |
+| 着手 | `e1c5d7511165100e8b5a0ae3a2e1b713fa491653` | `7456a89bb139a486400d5297841d68e1e77bf968` | `fa4c710c53241a4e6c25181b8e3d4c768612b2a5` |
+| 初回実装 | `67229f14c21148ec86f988e99c66ac5337deecd1` | `b67f0701d24b6b251214ba69662606ab74db444d` | `190ec8620f4b8471a59d721373281029ef80825e` |
+| callback・導入状態表示 | `7ba7e224fe54cdb056c3b8d92684b4580f0b6656` | `dc86f6bd2b1272177716990e30ab73ed9d447d4c` | `e95274f8cc84681066d519775e1e6205a8e9251a` |
+| 小見出し・回帰試験 | `c04029e28521de63f3ed3911c3b41a59537b590f` | `116da4ccf3965c290b196c56b33b0e347a7ebb13` | `7dc019c2a15a5fab1a299bfb974d683720d9fd4b` |
+
 ## 2026-12-19 AppDate 0.9.21/code38 発注準備（倫）
 
 - 基点main `334e66ee33751620d139db10c6fb510ea946c880`、branch `work/appdate-0921-ui`、TASK先頭の①②⑦⑪⑫のみ。社長と逐項確認・承認済み。
