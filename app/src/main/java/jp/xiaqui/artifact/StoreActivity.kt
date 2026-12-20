@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.ActionBar
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.graphics.Typeface
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.MotionEvent
@@ -171,6 +173,17 @@ class StoreActivity : Activity() {
     private var shelf = false
     private var offset = 0
     private var restoredScrollY: Int? = null
+    private var wifiWaiter: ManualWifiWaiter? = null
+    private var wifiDialog: AlertDialog? = null
+    private val wifiObserver: (ManualWifiWaitStatus) -> Unit = { status ->
+        if (status.waiting) showWifiWait(status) else {
+            wifiDialog?.dismiss()
+            wifiDialog = null
+            wifiWaiter = null
+            if (status.started) requestRedraw()
+            else if (!isDestroyed && !isFinishing) notice(status.message)
+        }
+    }
     private val pad get() = (16 * resources.displayMetrics.density).toInt()
 
     override fun onCreate(state: Bundle?) {
@@ -184,6 +197,7 @@ class StoreActivity : Activity() {
         restoredScrollY = state?.takeIf { it.containsKey("scrollY") }?.getInt("scrollY")
         shelf = state?.getBoolean("shelf") ?: intent.getBooleanExtra("shelf", false)
         settings = state?.getBoolean("settings") ?: intent.getBooleanExtra("settings", false)
+        wifiWaiter = lastNonConfigurationInstance as? ManualWifiWaiter
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -205,6 +219,8 @@ class StoreActivity : Activity() {
         firstScreen.started()?.let { AutoUpdates.foreground(this, it) }
     }
     override fun onStop() {
+        if (!isChangingConfigurations && wifiWaiter?.panelOpen() != true)
+            wifiWaiter?.cancel("画面を離れたため、一括更新確認を中止しました。")
         firstScreen.stopped(isChangingConfigurations)
         super.onStop()
     }
@@ -214,9 +230,15 @@ class StoreActivity : Activity() {
         catalogPrefs.registerOnSharedPreferenceChangeListener(catalogListener)
         batchPrefs.registerOnSharedPreferenceChangeListener(batchListener)
         automatic.prefs.registerOnSharedPreferenceChangeListener(manualListener)
+        wifiWaiter?.attach(wifiObserver)
+        wifiWaiter?.resume()
         if (!busy) renderPreservingScroll()
     }
     override fun onPause() {
+        wifiWaiter?.pause()
+        wifiWaiter?.detach()
+        wifiDialog?.dismiss()
+        wifiDialog = null
         catalogPrefs.unregisterOnSharedPreferenceChangeListener(catalogListener)
         batchPrefs.unregisterOnSharedPreferenceChangeListener(batchListener)
         redrawHandler.removeCallbacks(redraw)
@@ -224,10 +246,14 @@ class StoreActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
+        wifiWaiter?.detach()
+        if (!isChangingConfigurations) wifiWaiter?.cancel("画面を離れたため、一括更新確認を中止しました。")
         manualOperations.cancelPending()
         if (isChangingConfigurations) executor.shutdown() else executor.shutdownNow()
         super.onDestroy()
     }
+
+    override fun onRetainNonConfigurationInstance(): Any? = wifiWaiter
 
     private fun page(heading: String) {
         manualSummaryView = null
@@ -461,7 +487,67 @@ class StoreActivity : Activity() {
     }
 
     private fun checkAll() {
-        if (AutoUpdates.manualRefresh(this)) requestRedraw()
+        val coverage = AutoUpdates.reserveManualRefresh(this) ?: return
+        val state = runCatching { networkState(this) }.getOrElse { NetworkState(false, false, uncertain = true) }
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val enabled = runCatching { wifi?.isWifiEnabled == true }.getOrDefault(false)
+        val action = manualWifiAction(state, enabled, android.os.Build.VERSION.SDK_INT)
+        val waiter = ManualWifiWaiter(this, coverage)
+        wifiWaiter = waiter
+        waiter.attach(wifiObserver, showInitial = action != ManualWifiAction.START)
+        waiter.resume()
+        waiter.watch()
+        when (action) {
+            ManualWifiAction.ENABLE_AND_WAIT -> {
+                @Suppress("DEPRECATION")
+                val requested = runCatching { wifi?.setWifiEnabled(true) == true }.getOrDefault(false)
+                if (!requested) waiter.cancel("Wi-FiをONにできなかったため、一括更新確認を保留しました。")
+            }
+            ManualWifiAction.OPEN_PANEL_AND_WAIT -> if (!openWifiSettings()) {
+                waiter.cancel("Wi-Fi設定を開けなかったため、一括更新確認を保留しました。")
+            }
+            ManualWifiAction.START, ManualWifiAction.WAIT -> Unit
+        }
+    }
+
+    private fun showWifiWait(status: ManualWifiWaitStatus) {
+        val current = wifiDialog
+        if (current?.isShowing == true) {
+            current.setMessage(status.message)
+            current.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = status.canOpenSettings
+            return
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("一括更新確認")
+            .setMessage(status.message).setNegativeButton("中止", null)
+            .setNeutralButton("Wi-Fi設定", null).create()
+        dialog.setOnCancelListener { wifiWaiter?.cancel() }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { wifiWaiter?.cancel() }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = status.canOpenSettings
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                if (!openWifiSettings()) wifiWaiter?.cancel("Wi-Fi設定を開けなかったため、一括更新確認を保留しました。")
+                dialog.dismiss()
+            }
+        }
+        wifiDialog = dialog
+        dialog.show()
+    }
+
+    private fun openWifiSettings(): Boolean {
+        if (wifiWaiter?.panelOpened() != true) return false
+        val primary = if (android.os.Build.VERSION.SDK_INT >= 29)
+            Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS)
+        return try {
+            startActivity(primary)
+            true
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
     }
 
     private fun <T> itemsPage(items: List<T>, draw: (T) -> Unit) {

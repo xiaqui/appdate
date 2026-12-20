@@ -240,9 +240,10 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             val source = catalog.sources(r).single()
             val config = freshnessContext(r, source)
             val notesAuth = noteAuthVersion(source)
+            val tracked = trackedReleaseIds(source)
             progress("Release一覧を取得中…")
             checkActive()
-            val history = api.current(r.link, r.previews, r.history, trackedReleaseIds(source))
+            val history = api.current(r.link, r.previews, r.history, tracked)
             rememberChecksumChanges(source, r.history, history, r.previews, r.error)
             integrity.observe(integrity.github(r.repo), history)
             val known = retainedInspection(r.history, history, r.inspected, r.freshnessContext == config, integrity.github(r.repo))
@@ -377,9 +378,10 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             try {
                 val config = freshnessContext(current, original)
                 val notesAuth = noteAuthVersion(original)
+                val tracked = trackedReleaseIds(original)
                 progress("Release一覧を取得中…")
                 checkActive()
-                var history = provider(original).current(original, current.previews, trackedReleaseIds(original))
+                var history = provider(original).current(original, current.previews, tracked)
                 rememberChecksumChanges(original, original.history, history, current.previews, original.error)
                 integrity.observe(integrity.sourceKey(original), history)
                 val sameContext = original.freshnessContext == config ||
