@@ -448,14 +448,13 @@ internal object AutoUpdates {
                         }
                         requireWifi()
                         var started = false
+                        var beginFailedReport: (() -> Unit)? = null
                         try {
                             val catalog=Catalog(app)
                             val service=StoreService(app,catalog)
                             val repos=refreshOrder(catalog)
                             val pendingRows = mutableListOf<StoreRow?>()
                             fun beginReport() {
-                                requireWifi()
-                                if (claimWifiStart != null && !claimWifiStart()) throw InterruptedException()
                                 val run = BatchResults(app).begin(CheckMethod.MANUAL, repos.size, repos)
                                 report = run
                                 pendingRows.forEach(run::record)
@@ -465,6 +464,7 @@ internal object AutoUpdates {
                                 val run = report
                                 if (run == null) pendingRows.add(row) else run.record(row)
                             }
+                            beginFailedReport = ::beginReport
                             if (claimWifiStart == null) {
                                 beginReport()
                                 decide(true)
@@ -487,7 +487,7 @@ internal object AutoUpdates {
                                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                                     requireWifi()
                                     if (!started) {
-                                        if (report == null) beginReport()
+                                        if (claimWifiStart != null && !claimWifiStart()) throw InterruptedException()
                                         val prefs = AutoSettings(app).prefs
                                         prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
                                         try {
@@ -500,6 +500,8 @@ internal object AutoUpdates {
                                         decide(true)
                                     }
                                 }.registration
+                                // Keep the previous batch visible until a Wi-Fi check has actually started.
+                                if (started && report == null) beginReport()
                                 val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
                                     rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
                                         Installation.installed(app,pkg)
@@ -507,10 +509,18 @@ internal object AutoUpdates {
                                 }
                                 recordRow(row)
                             }
-                            if (report == null) beginReport()
+                            if (report == null) {
+                                requireWifi()
+                                if (!started && claimWifiStart != null && !claimWifiStart())
+                                    throw InterruptedException()
+                                beginReport()
+                            }
                             catalog.convergeSources()
                             report?.complete()
                             decide(true)
+                        } catch (e: Exception) {
+                            if (started && report == null) beginFailedReport?.invoke()
+                            throw e
                         } finally {
                             // A started manual check advances the baseline on success, partial
                             // failure, or interruption. A request rejected before this block does not.
