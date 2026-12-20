@@ -2,6 +2,21 @@
 
 - 手動継続の発注識別子 `PR37/ab81b8d7d536987ee34466db5b4c3871c9214c86/high-4991225479`。前回発注7874705848は完了通知7879895456で終了。本件はTASKの再意図審査にあるHigh 1件に限定し、Auto Devを再発注しない。
 
+## PR #37 自己更新後の版別検収導線の修正完了
+
+- 発注識別子 `PR37/ab81b8d7d536987ee34466db5b4c3871c9214c86/high-4991225479`。[倫の限定差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7880058687)を実施。前回の保存APK自動取得・既閲覧本文の再利用と0.9.22/code39を継続。
+- AppDate自身の通常詳細に最新版候補・前回候補の版を明示し、最新版の変更内容・APK操作・明示取得を維持。導入版のパッケージ・versionCode・署名と実際に導入済みのAPKのダイジェストを保存証跡と照合し、保存版のReleaseとAssetが一意の場合に既存の保存APK確認へつなぐ。同一版で検収導線を重複させず、不明・曖昧な場合は確認不能と表示。照合はワーカー上のローカル処理。導線を表示するための通信・永続化・新規画面の追加は0件。
+- 最終製品head `134bb6c8be771ab84aed4f92bf1c9ca72dbccf25`（tree `cac7d395cd93a57d8799f0c989fd5e6a47f63621`）で、Kotlin 2.0.21によるAndroid 35 API参照コンパイル（製品・単体・計装）、JUnit 153件、差分・版情報の確認が成功。導入版A／候補B、同一版、証跡なし・署名不一致・曖昧な証跡、無効記録との混在、候補Bの変更本文・更新操作と保存確認Aの検収本文、選択前の通信0件を扱う回帰fixtureを追加し、計装コードのコンパイルを確認した。配送ツールとXMLは変更がないため、配送Python 36件とXML 4件の既存結果を再利用。
+- GitHub Copilot（lite）の[初回再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428191178)で[無効な保存記録が検索全体を止めるHigh](https://github.com/xiaqui/appdate/pull/37#discussion_r4991315108)が出た。無効な行だけを除外し、有効な候補が複数ある場合は確認不能とするよう修正した。版の見出しと本文の対象も固定した。[最終再レビュー](https://github.com/xiaqui/appdate/pull/37#pullrequestreview-6428222822)は上記最終製品headで「No open issues」。Copilotが[元のHigh](https://github.com/xiaqui/appdate/pull/37#discussion_r4991225479)と追加Highを解決済みにした。寸評にはAPI23/24/34・計装の端末実行と実機検証が未実施と記載されており、検収は倫に引き継ぐ。
+- [README.md](../README.md)・[RELEASE.md](../RELEASE.md)を更新。端末での計装実行・実機検収、正式Gradle/lint、verify-preview・重CI、正式署名・配送・公開、mergeは未実施。
+- GitHubコネクタの `expected_sha`・`force=false` を用い、ローカルとGitHubのtreeを照合。
+
+| 段階 | ローカルSHA | GitHub SHA | 一致したtree SHA |
+| --- | --- | --- | --- |
+| 着手 | `7d7b86b1a5232ce45b10e314e974f7df243cbe19` | `40488d692bec0a8cc451bcc1555c448468166c94` | `d282ab108071a26a2be6fdedb28df8bcbce31206` |
+| 版別検収導線 | `8d6783d7a98fe7a593d6764dc754a4e64aa25029` | `5c8c739780e1b1002d1ea91fa055cfc2d9efc02b` | `4cef421147c4a2e557b0c1073ae3b626d818f4cb` |
+| 保存記録除外・版固定 | `71bf34a88d4a936af0f7f0fbf9f90e050456a57f` | `134bb6c8be771ab84aed4f92bf1c9ca72dbccf25` | `cac7d395cd93a57d8799f0c989fd5e6a47f63621` |
+
 ## PR #37 保存済みAPKノート差戻し着手
 
 - 発注識別子 `PR37/7874705848/e689fcd68dc3ce78a5f04675670b7ad30595d5f0`。倫の[限定差戻し](https://github.com/xiaqui/appdate/pull/37#issuecomment-7870893156)を今回の手動依頼で引き継ぐ。旧発注7870893524の置換コメントは7874705040。Auto Devが停止中で、対象の稼働中の実行とPR側の着手・完了記録がないことを確認した。同一発注の遅延到着は本記録を優先する。
