@@ -8,7 +8,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 internal enum class ManualWifiAction { START, ENABLE_AND_WAIT, OPEN_PANEL_AND_WAIT, WAIT }
 
@@ -16,12 +16,26 @@ internal fun manualWifiReady(state: NetworkState) = state.connected && state.wif
 
 internal fun manualWifiAction(state: NetworkState, wifiEnabled: Boolean, api: Int): ManualWifiAction = when {
     manualWifiReady(state) -> ManualWifiAction.START
+    wifiEnabled -> ManualWifiAction.WAIT
     api >= 29 -> ManualWifiAction.OPEN_PANEL_AND_WAIT
-    !wifiEnabled -> ManualWifiAction.ENABLE_AND_WAIT
-    else -> ManualWifiAction.WAIT
+    else -> ManualWifiAction.ENABLE_AND_WAIT
 }
 
-internal data class ManualWifiWaitStatus(val message: String, val waiting: Boolean, val started: Boolean = false)
+internal data class ManualWifiWaitStatus(val message: String, val waiting: Boolean,
+    val started: Boolean = false, val canOpenSettings: Boolean = waiting)
+
+internal class ManualWifiAdmission {
+    private enum class Phase { WAITING, QUEUED, STARTED, STOPPED }
+    private val phase = AtomicReference(Phase.WAITING)
+    private var foreground = false
+
+    fun waiting() = phase.get() == Phase.WAITING
+    fun queue() = phase.compareAndSet(Phase.WAITING, Phase.QUEUED)
+    @Synchronized fun foreground(active: Boolean) { foreground = active }
+    @Synchronized fun claim() = foreground && phase.compareAndSet(Phase.QUEUED, Phase.STARTED)
+    fun cancel() = phase.compareAndSet(Phase.WAITING, Phase.STOPPED) ||
+        phase.compareAndSet(Phase.QUEUED, Phase.STOPPED)
+}
 
 /**
  * Holds the manual-refresh admission while a usable default Wi-Fi route appears. It does not hold
@@ -32,8 +46,10 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     timeoutMillis: Long = 30_000L) {
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
-    private val finished = AtomicBoolean(false)
+    private val admission = ManualWifiAdmission()
     private var observer: ((ManualWifiWaitStatus) -> Unit)? = null
+    private var active = false
+    private var panelPending = false
     private var callbackRegistered = false
     private var last = ManualWifiWaitStatus("Wi-Fi接続を待っています（最大30秒）。", true)
     private val manager = app.getSystemService(ConnectivityManager::class.java)
@@ -47,7 +63,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     private val poll = object : Runnable {
         override fun run() {
             check()
-            if (!finished.get()) handler.postDelayed(this, 500L)
+            if (admission.waiting()) handler.postDelayed(this, 500L)
         }
     }
     private val timeout = Runnable {
@@ -55,45 +71,68 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     }
 
     init {
-        try {
-            manager.registerNetworkCallback(NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
-            callbackRegistered = true
-            handler.post(poll)
-            handler.postDelayed(timeout, timeoutMillis)
-        } catch (_: RuntimeException) {
-            stop("Wi-Fi接続の監視を開始できなかったため、一括更新確認を保留しました。")
-        }
+        handler.postDelayed(timeout, timeoutMillis)
     }
 
-    fun attach(value: (ManualWifiWaitStatus) -> Unit) {
+    fun watch() {
+        try {
+            manager?.registerNetworkCallback(NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
+            callbackRegistered = manager != null
+        } catch (_: RuntimeException) { /* Polling also covers unsupported callbacks. */ }
+        handler.post(poll)
+    }
+
+    fun attach(value: (ManualWifiWaitStatus) -> Unit, showInitial: Boolean = true) {
         observer = value
-        value(last)
-        if (!finished.get()) handler.post(::check)
+        if (showInitial) value(last)
     }
 
     fun detach() { observer = null }
 
+    fun resume() {
+        active = true
+        admission.foreground(true)
+        handler.post(::check)
+    }
+
+    fun pause() {
+        active = false
+        admission.foreground(false)
+    }
+
+    fun panelOpened(): Boolean {
+        if (!admission.waiting()) return false
+        panelPending = true
+        return true
+    }
+
+    fun panelOpen() = panelPending
+
     fun checkAfterPanel() {
-        if (finished.get()) return
-        if (!wifiEnabled()) stop("Wi-FiがOFFのままのため、一括更新確認を保留しました。")
+        if (!admission.waiting()) return
+        panelPending = false
+        val turningOn = runCatching {
+            app.getSystemService(WifiManager::class.java)?.wifiState == WifiManager.WIFI_STATE_ENABLING
+        }.getOrDefault(false)
+        if (!wifiEnabled() && !turningOn) stop("Wi-FiがOFFのままのため、一括更新確認を保留しました。")
         else handler.post(::check)
     }
 
     fun cancel(message: String = "一括更新確認を中止しました。") { stop(message) }
 
     private fun wifiEnabled(): Boolean = try {
-        app.getSystemService(WifiManager::class.java).isWifiEnabled
+        app.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
     } catch (_: RuntimeException) {
         false
     }
 
     private fun check() {
-        if (finished.get()) return
+        if (!admission.waiting()) return
         val state = runCatching { networkState(app) }.getOrElse { NetworkState(false, false, uncertain = true) }
-        if (manualWifiReady(state)) {
-            finish(start = true, message = "Wi-Fi接続を確認し、一括更新確認を開始しました。")
+        if (manualWifiReady(state) && active && !panelPending) {
+            start()
             return
         }
         last = ManualWifiWaitStatus(if (wifiEnabled())
@@ -102,21 +141,40 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         observer?.invoke(last)
     }
 
-    private fun stop(message: String) { finish(start = false, message = message) }
+    private fun stop(message: String) { finish(message) }
 
-    private fun finish(start: Boolean, message: String) {
-        if (!finished.compareAndSet(false, true)) return
-        handler.removeCallbacks(poll)
-        handler.removeCallbacks(timeout)
-        if (callbackRegistered) runCatching { manager.unregisterNetworkCallback(callback) }
-        callbackRegistered = false
-        val started = if (start) AutoUpdates.startReservedManualRefresh(app, coverage) else {
-            coverage.finish()
-            false
+    private fun start() {
+        if (!admission.queue()) return
+        stopWatching()
+        last = ManualWifiWaitStatus("Wi-Fi接続を確認しました。一括更新確認の開始を待っています。",
+            waiting = true, canOpenSettings = false)
+        observer?.invoke(last)
+        AutoUpdates.startReservedManualRefresh(app, coverage, claimWifiStart = admission::claim) { started ->
+            handler.post {
+                if (!started && !admission.cancel()) return@post
+                handler.removeCallbacks(timeout)
+                last = ManualWifiWaitStatus(if (started)
+                    "Wi-Fi接続を再確認し、一括更新確認を開始しました。"
+                else "Wi-Fi接続または実行枠を確保できず、一括更新確認を保留しました。",
+                    waiting = false, started = started)
+                observer?.invoke(last)
+            }
         }
-        last = ManualWifiWaitStatus(if (start && !started)
-            "別の更新処理が始まったため、一括更新確認を保留しました。" else message,
-            waiting = false, started = started)
+    }
+
+    private fun finish(message: String) {
+        if (!admission.cancel()) return
+        stopWatching()
+        handler.removeCallbacks(timeout)
+        coverage.finish()
+        last = ManualWifiWaitStatus(message, waiting = false, started = false)
         observer?.invoke(last)
     }
+
+    private fun stopWatching() {
+        handler.removeCallbacks(poll)
+        if (callbackRegistered) runCatching { manager?.unregisterNetworkCallback(callback) }
+        callbackRegistered = false
+    }
+
 }

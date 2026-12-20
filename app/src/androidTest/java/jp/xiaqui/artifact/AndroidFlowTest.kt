@@ -217,9 +217,11 @@ class AndroidFlowTest {
             # XIZEN 2.9.10（versionCode 30）BoardのRoll描画軽量化
             Boardの全配色でRollの投影影を省きます。Color・Dark・Monoの鏡像はRoll中も1パスで描きます。半透明Casinoの深度・色パスは従来どおりです。Tile・FeltではRoll影が出ます。
             ## Xperia Z3 Tablet Compact・Xperia Z4 Tabletの実機検収
-            1. Z3TCでColor × Boardの通常密度と高密度を試します。
-            2. PauseでTimeを∞に設定してプレイへ戻ります。
-            3. Z4 Tabletでも外観と操作を確認します。
+            1. Z3TCでColor × Boardの通常密度と高密度を試します。少し休止した直後の最初のRollと連続Rollについて、反応、着地、鏡像の目、白黒境界と接地感を旧2.9.9の記録・所感と比べます。Casino × Boardの透過・白い目・鏡像と、Color × Line／Tile／Feltの操作・外観も確認します。
+            2. PauseでTimeを∞に設定してプレイへ戻り、条件を反映してからViewを開きます。旧版と同程度のGrid・密度・Zoom・Tilt・Rotate・向きに揃え、FPS・Frame平均／最大・CPU平均／最大を間隔を空けて複数回控えます。静止画面では鏡像の描画経路が従来と同じため、Roll時の差がViewの数値に現れない場合があります。Roll途中を止めたViewの値は補助指標です。入力から表示までの遅延やGPU完了時間を直接は測れません。
+            3. Z4 Tabletでも外観と操作を確認します。端末・OS・版・source SHA・設定、確認できれば解像度とEGL構成、計測値とRoll体感を別々に記録します。
+
+            2.9.10の実機検収は未実施です。旧版の比較には記録済みの実測・所感を使います。[2.9.9実測資料](https://github.com/xiaqui/xizen/blob/44daad7a3565f5b1d21c9404442d47e260e864db/docs/DEVICE_RENDER_MEASUREMENTS_2026-12-20_JA.md) · [TASK 26作業記録](docs/WORK_PROGRESS_TASK26.md)
         """.trimIndent()
         val result = NoteResult.Available(ReleaseNoteText(body))
         releaseNoteRequests.remember(target.key, result)
@@ -249,7 +251,13 @@ class AndroidFlowTest {
                             view.text.toString() == "実機検収ポイント ▼"
                         }.performClick()
                     }
-                    awaitView(instrumentation, activity, "3. Z4 Tabletでも外観と操作を確認します。")
+                    val acceptance = body.substringAfter("の実機検収").trim()
+                    awaitView(instrumentation, activity, acceptance)
+                    scenario.onActivity {
+                        assertTrue(visibleTexts(it.window.decorView).single { view ->
+                            view.text.toString() == acceptance
+                        }.isShown)
+                    }
                 }
             } finally {
                 releaseNoteRequests.discard(target.key, result)

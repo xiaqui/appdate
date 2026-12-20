@@ -22,23 +22,38 @@ private val deliveryHeader = Regex(
 private val markdownTitle = Regex("""^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$""")
 private val changeHeadings = setOf("変更内容", "変更点")
 private val acceptanceHeadings = setOf("実機検収", "実機検収ポイント", "検収ポイント")
-private val deviceAcceptanceHeading = Regex("""^.+の実機検収(?:ポイント)?$""")
+private val releaseVersionTitle = Regex("""(?:^|[ \t（(])v?[0-9]+(?:\.[0-9]+)+(?:$|[ \t（(])""",
+    RegexOption.IGNORE_CASE)
+private val deviceAcceptanceHeading = Regex(
+    """^(?=.{1,120}の実機検収)(?=.*(?:[0-9]|・|Xperia|Pixel|Galaxy|Surface|Nexus|AQUOS|Tablet|Phone|端末|機種)).+の実機検収(?:ポイント)?$""",
+    RegexOption.IGNORE_CASE)
 private val reviewedPrHeader = Regex(
     """^(?:[ \t]*\n)*Reviewed PR: (?:#?[0-9]+|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+)[ \t]*(?:\n|$)"""
 )
 
 private data class NoteHeading(val index: Int, val level: Int, val name: String)
+private data class NoteFence(val marker: Char, val length: Int)
+
+private fun fenceRun(line: String): NoteFence? {
+    val trimmed = line.trimStart()
+    val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
+    val length = trimmed.takeWhile { it == marker }.length
+    return if (length >= 3) NoteFence(marker, length) else null
+}
 
 private fun headings(lines: List<String>): List<NoteHeading> {
     val result = mutableListOf<NoteHeading>()
-    var fence: Char? = null
+    var fence: NoteFence? = null
     lines.forEachIndexed { index, line ->
         val trimmed = line.trim()
-        val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
-        if (marker != null && trimmed.takeWhile { it == marker }.length >= 3 &&
-            (fence == null || fence == marker)) {
-            fence = if (fence == null) marker else null
-        } else if (fence == null) {
+        val run = fenceRun(line)
+        val open = fence
+        if (open != null) {
+            if (run != null && run.marker == open.marker && run.length >= open.length &&
+                trimmed.drop(run.length).isBlank()) fence = null
+        } else if (run != null) {
+            fence = run
+        } else {
             markdownTitle.matchEntire(trimmed)?.let { heading ->
                 result += NoteHeading(index, heading.groupValues[1].length,
                     heading.groupValues[2].trimEnd(':', '：').trim())
@@ -63,9 +78,11 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
     val markdownHeadings = headings(lines)
     val wrapper = markdownHeadings.indexOfFirst { it.name == "リリースノート" }
     val title = when {
-        wrapper >= 0 -> markdownHeadings.drop(wrapper + 1).firstOrNull { it.level == 1 }
+        wrapper >= 0 -> markdownHeadings.drop(wrapper + 1)
+            .firstOrNull { it.level == 1 }?.takeIf { releaseVersionTitle.containsMatchIn(it.name) }
         else -> markdownHeadings.firstOrNull()?.takeIf { first ->
-            first.level == 1 && markdownHeadings.any { it.index > first.index && acceptanceHeading(it.name, true) }
+            first.level == 1 && releaseVersionTitle.containsMatchIn(first.name) &&
+                markdownHeadings.any { it.index > first.index && acceptanceHeading(it.name, true) }
         }
     }
     val fallbackChanges = if (title == null) "" else {
@@ -76,12 +93,17 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
     val acceptance = mutableListOf<String>()
     var section: MutableList<String>? = null
     var sectionLevel = 6
-    var fence: Char? = null
+    var fence: NoteFence? = null
     for (line in lines) {
         val trimmed = line.trim()
-        val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
-        if (marker != null && trimmed.takeWhile { it == marker }.length >= 3 && (fence == null || fence == marker)) {
-            fence = if (fence == null) marker else null
+        val run = fenceRun(line)
+        if (fence == null && run != null) {
+            fence = run
+            section?.add(line)
+            continue
+        } else if (fence != null && run != null && run.marker == fence.marker &&
+            run.length >= fence.length && trimmed.drop(run.length).isBlank()) {
+            fence = null
             section?.add(line)
             continue
         }

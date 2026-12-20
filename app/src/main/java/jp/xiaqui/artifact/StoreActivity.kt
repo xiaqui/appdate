@@ -177,7 +177,7 @@ class StoreActivity : Activity() {
     private var wifiWaiter: ManualWifiWaiter? = null
     private var wifiDialog: AlertDialog? = null
     private val wifiObserver: (ManualWifiWaitStatus) -> Unit = { status ->
-        if (status.waiting) showWifiWait(status.message) else {
+        if (status.waiting) showWifiWait(status) else {
             wifiDialog?.dismiss()
             wifiDialog = null
             wifiWaiter = null
@@ -220,6 +220,8 @@ class StoreActivity : Activity() {
         firstScreen.started()?.let { AutoUpdates.foreground(this, it) }
     }
     override fun onStop() {
+        if (!isChangingConfigurations && wifiWaiter?.panelOpen() != true)
+            wifiWaiter?.cancel("画面を離れたため、一括更新確認を中止しました。")
         firstScreen.stopped(isChangingConfigurations)
         super.onStop()
     }
@@ -230,9 +232,11 @@ class StoreActivity : Activity() {
         batchPrefs.registerOnSharedPreferenceChangeListener(batchListener)
         automatic.prefs.registerOnSharedPreferenceChangeListener(manualListener)
         wifiWaiter?.attach(wifiObserver)
+        wifiWaiter?.resume()
         if (!busy) renderPreservingScroll()
     }
     override fun onPause() {
+        wifiWaiter?.pause()
         wifiWaiter?.detach()
         wifiDialog?.dismiss()
         wifiDialog = null
@@ -492,39 +496,41 @@ class StoreActivity : Activity() {
     private fun checkAll() {
         val coverage = AutoUpdates.reserveManualRefresh(this) ?: return
         val state = runCatching { networkState(this) }.getOrElse { NetworkState(false, false, uncertain = true) }
-        val wifi = getSystemService(android.net.wifi.WifiManager::class.java)
-        val enabled = runCatching { wifi.isWifiEnabled }.getOrDefault(false)
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val enabled = runCatching { wifi?.isWifiEnabled == true }.getOrDefault(false)
         val action = manualWifiAction(state, enabled, android.os.Build.VERSION.SDK_INT)
+        val waiter = ManualWifiWaiter(this, coverage)
+        wifiWaiter = waiter
+        waiter.attach(wifiObserver, showInitial = action != ManualWifiAction.START)
+        waiter.resume()
+        waiter.watch()
         when (action) {
-            ManualWifiAction.START -> {
-                if (AutoUpdates.startReservedManualRefresh(this, coverage)) requestRedraw()
+            ManualWifiAction.ENABLE_AND_WAIT -> {
+                @Suppress("DEPRECATION")
+                val requested = runCatching { wifi?.setWifiEnabled(true) == true }.getOrDefault(false)
+                if (!requested) waiter.cancel("Wi-FiをONにできなかったため、一括更新確認を保留しました。")
             }
-            else -> {
-                val waiter = ManualWifiWaiter(this, coverage)
-                wifiWaiter = waiter
-                waiter.attach(wifiObserver)
-                if (action == ManualWifiAction.ENABLE_AND_WAIT) {
-                    @Suppress("DEPRECATION")
-                    val requested = runCatching { wifi.setWifiEnabled(true) }.getOrDefault(false)
-                    if (!requested) waiter.cancel("Wi-FiをONにできなかったため、一括更新確認を保留しました。")
-                } else if (action == ManualWifiAction.OPEN_PANEL_AND_WAIT && !openWifiSettings()) {
-                    waiter.cancel("Wi-Fi設定を開けなかったため、一括更新確認を保留しました。")
-                }
+            ManualWifiAction.OPEN_PANEL_AND_WAIT -> if (!openWifiSettings()) {
+                waiter.cancel("Wi-Fi設定を開けなかったため、一括更新確認を保留しました。")
             }
+            ManualWifiAction.START, ManualWifiAction.WAIT -> Unit
         }
     }
 
-    private fun showWifiWait(message: String) {
+    private fun showWifiWait(status: ManualWifiWaitStatus) {
         val current = wifiDialog
         if (current?.isShowing == true) {
-            current.setMessage(message)
+            current.setMessage(status.message)
+            current.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = status.canOpenSettings
             return
         }
         val dialog = AlertDialog.Builder(this).setTitle("一括更新確認")
-            .setMessage(message).setNegativeButton("中止", null)
+            .setMessage(status.message).setNegativeButton("中止", null)
             .setNeutralButton("Wi-Fi設定", null).create()
+        dialog.setOnCancelListener { wifiWaiter?.cancel() }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { wifiWaiter?.cancel() }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = status.canOpenSettings
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 if (!openWifiSettings()) wifiWaiter?.cancel("Wi-Fi設定を開けなかったため、一括更新確認を保留しました。")
                 dialog.dismiss()
@@ -535,6 +541,7 @@ class StoreActivity : Activity() {
     }
 
     private fun openWifiSettings(): Boolean {
+        if (wifiWaiter?.panelOpened() != true) return false
         val primary = if (android.os.Build.VERSION.SDK_INT >= 29)
             Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS)
         return try {

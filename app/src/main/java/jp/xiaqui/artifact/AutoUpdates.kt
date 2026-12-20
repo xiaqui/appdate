@@ -425,8 +425,13 @@ internal object AutoUpdates {
         return startReservedManualRefresh(context, coverage)
     }
 
-    fun startReservedManualRefresh(context: Context, coverage: ManualCoverage): Boolean {
+    fun startReservedManualRefresh(context: Context, coverage: ManualCoverage,
+        claimWifiStart: (() -> Boolean)? = null, decision: (Boolean) -> Unit = {}): Boolean {
         val app=context.applicationContext
+        val decided=AtomicBoolean(false)
+        fun decide(started: Boolean) {
+            if (decided.compareAndSet(false,true)) decision(started)
+        }
         return try {
             executor.submit {
                 var report: BatchRun? = null
@@ -435,6 +440,12 @@ internal object AutoUpdates {
                     if (!running.compareAndSet(false,true)) return@submit
                     acquired = true
                     synchronized(updateCheckLock) {
+                        if (claimWifiStart != null) {
+                            val state=runCatching { networkState(app) }
+                                .getOrElse { NetworkState(false,false,uncertain=true) }
+                            if (!manualWifiReady(state) || !claimWifiStart()) return@synchronized
+                        }
+                        decide(true)
                         var started = false
                         try {
                             val catalog=Catalog(app)
@@ -482,12 +493,14 @@ internal object AutoUpdates {
                 } catch(e: Exception) {
                     report?.fail(e)
                 } finally {
+                    decide(false)
                     if (acquired) running.set(false)
                     coverage.finish()
                 }
             }
             true
         } catch (_: RuntimeException) {
+            decide(false)
             coverage.finish()
             false
         }

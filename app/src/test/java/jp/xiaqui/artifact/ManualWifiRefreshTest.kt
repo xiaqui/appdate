@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ManualWifiRefreshTest {
+    @Test fun queuedRequestCanBeCanceledButCanOnlyStartOnce() {
+        val canceled = ManualWifiAdmission()
+        assertTrue(canceled.queue())
+        assertTrue(canceled.cancel())
+        assertFalse(canceled.claim())
+        assertFalse(canceled.queue())
+
+        val started = ManualWifiAdmission()
+        assertFalse(started.claim())
+        assertTrue(started.queue())
+        assertFalse(started.queue())
+        assertFalse(started.claim())
+        started.foreground(true)
+        assertTrue(started.claim())
+        assertFalse(started.cancel())
+        assertFalse(started.claim())
+    }
+
     @Test fun connectedWifiStartsWithoutChangingWifiOrOpeningSettings() {
         val connected = NetworkState(connected = true, wifi = true)
         assertTrue(manualWifiReady(connected))
@@ -27,7 +45,7 @@ class ManualWifiRefreshTest {
             assertFalse(manualWifiReady(state))
             assertEquals(ManualWifiAction.OPEN_PANEL_AND_WAIT,
                 manualWifiAction(state, wifiEnabled = false, api = 29))
-            assertEquals(ManualWifiAction.OPEN_PANEL_AND_WAIT,
+            assertEquals(ManualWifiAction.WAIT,
                 manualWifiAction(state, wifiEnabled = true, api = 35))
         }
     }
