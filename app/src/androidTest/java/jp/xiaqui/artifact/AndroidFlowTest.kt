@@ -132,6 +132,79 @@ class AndroidFlowTest {
         }
     }
 
+    @Test fun savedNotePanelLoadsOnceAndShowsAcceptanceWithoutBlockingInstall() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val source = DistributionSource("note-fixture", PROVIDER_GITHUB, "https://github.com", 42, "fixture/panel", 0)
+        val binding = ReleaseBinding("github-id|42", 81, 91, "app.apk", null)
+        val target = ReleaseNotesTarget("fixture/panel", source, binding, "v1", "fixture-auth")
+        val loads = java.util.concurrent.atomic.AtomicInteger()
+        val result = NoteResult.Available(ReleaseNoteText("## 実機検収\n確認用の本文"))
+        val failure = target.copy(tag = "v2")
+        val load = { request: ReleaseNotesTarget ->
+            val count = loads.incrementAndGet()
+            if (request == failure && count == 2) NoteResult.Failed else result
+        }
+        val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        androidx.test.core.app.ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            lateinit var activity: MainActivity
+            lateinit var panel: ReleaseNotePanel
+            fun mount(saved: Boolean, selection: ReleaseNotesTarget? = target) {
+                scenario.onActivity {
+                    activity = it
+                    panel = ReleaseNotePanel(it, null, acceptanceExpanded = saved, load = load, autoFetch = saved) { selection }
+                    val layout = android.widget.LinearLayout(it).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        addView(panel.changes)
+                        addView(android.widget.Button(it).apply { text = "標準インストーラで開く" })
+                        addView(panel.acceptance)
+                    }
+                    it.setContentView(layout)
+                    panel.refresh()
+                }
+            }
+            try {
+                mount(saved = false)
+                awaitView(instrumentation, activity, "リリースノートを取得")
+                assertEquals(0, loads.get())
+                mount(saved = true, selection = null)
+                awaitView(instrumentation, activity, "対象のリリースノートは確認できません。")
+                assertEquals(0, loads.get())
+
+                mount(saved = true)
+                awaitView(instrumentation, activity, "標準インストーラで開く")
+                awaitView(instrumentation, activity, "確認用の本文")
+                scenario.onActivity {
+                    val texts = visibleTexts(it.window.decorView)
+                    assertTrue(texts.single { view -> view.text.toString() == "確認用の本文" }.isShown)
+                    assertTrue(texts.single { view -> view.text.toString() == "標準インストーラで開く" }.isEnabled)
+                }
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.onActivity { panel.refresh() }
+                awaitView(instrumentation, activity, "確認用の本文")
+                scenario.recreate()
+                mount(saved = true)
+                awaitView(instrumentation, activity, "確認用の本文")
+                assertEquals(1, loads.get())
+
+                mount(saved = true, selection = failure)
+                awaitView(instrumentation, activity, "リリースノートを取得できませんでした。")
+                scenario.onActivity { panel.refresh() }
+                assertEquals(2, loads.get())
+                scenario.onActivity {
+                    visibleTexts(panel.changes).single { view -> view.text.toString() == "リリースノートを取得" }.performClick()
+                }
+                awaitView(instrumentation, activity, "確認用の本文")
+                assertEquals(3, loads.get())
+            } finally {
+                releaseNoteRequests.discard(target.key, result)
+                releaseNoteRequests.discard(failure.key, NoteResult.Failed)
+                releaseNoteRequests.discard(failure.key, result)
+            }
+        }
+    }
+
     @Test fun explicitPrivateSavedInstallHandsOffOnlyOnceAcrossRecreation() {
         org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 24)
         val instrumentation = InstrumentationRegistry.getInstrumentation()

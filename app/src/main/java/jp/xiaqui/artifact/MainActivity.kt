@@ -402,8 +402,9 @@ open class MainActivity : Activity() {
         text(metadata.cleanup)
         val app = applicationContext
         val service = StoreService(app, Catalog(app))
-        val notes = ReleaseNotePanel(this, info.pkg, acceptanceExpanded = true) {
-            file.takeIf { saved == it && confirmationShown }?.let(service::savedNotesTarget)
+        val notes = ReleaseNotePanel(this, info.pkg, acceptanceExpanded = true,
+            load = service::loadReleaseNote, autoFetch = true) {
+            file.takeIf { saved == it && confirmationShown }?.let { runCatching { service.savedNotesTarget(it) }.getOrNull() }
         }
         notePanel = notes
         panel.addView(notes.changes)

@@ -560,7 +560,8 @@ class StoreActivity : Activity() {
             if (sourceConflictCandidates(r.sources, r.previews).isNotEmpty())
                 label("同じ版で内容の異なるAPKがあります。技術情報で配布元を確認できます。")
             if (row.status !in setOf("同一版", "更新あり", "未導入", "更新停止中")) label(row.status)
-            val notes = ReleaseNotePanel(this, info?.pkg ?: r.appIdentity?.pkg, acceptanceExpanded = false) {
+            val notes = ReleaseNotePanel(this, info?.pkg ?: r.appIdentity?.pkg, acceptanceExpanded = false,
+                load = service::loadReleaseNote) {
                 selected?.takeIf { it == r.repo && releaseId == null }?.let(catalog::get)?.let(service::latestNotesTarget)
             }
             panel.addView(notes.changes)

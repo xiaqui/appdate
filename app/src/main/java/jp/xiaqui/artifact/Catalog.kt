@@ -12,7 +12,7 @@ internal data class StoreRelease(val id: Long, val tag: String, val published: S
     val acceptance: AcceptanceRef? = null, val acceptanceError: String = "", val current: Boolean = true,
     /** Browsing-only release notes. CatalogCodec deliberately does not persist this field. */
     val body: String = "", val assetsComplete: Boolean = true, val name: String = "",
-    val note: ReleaseNoteText? = null)
+    val note: ReleaseNoteText? = null, val viewedNoteContext: String? = null)
 internal data class ApkInfo(val pkg: String, val label: String, val version: String, val code: Long, val signer: String, val sdk: ApkSdk = ApkSdk(), val sdkChecked: Boolean = false) {
     val summary get() = "$label · $pkg\n$version ($code)"
 }

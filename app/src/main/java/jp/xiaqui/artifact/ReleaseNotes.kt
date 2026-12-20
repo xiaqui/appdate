@@ -89,7 +89,8 @@ internal class LatestSingleFlight<T> {
 
     @Synchronized fun value(key: String): T? = results[key]?.value
 
-    @Synchronized fun remember(key: String, value: T) {
+    @Synchronized fun remember(key: String, value: T, retain: (T) -> Boolean = { false }) {
+        if (results[key]?.let { retain(it.value) } == true) return
         results[key] = Outcome(value)
         while (results.size > 16) results.entries.iterator().run { next(); remove() }
     }

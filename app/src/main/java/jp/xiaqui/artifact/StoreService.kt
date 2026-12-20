@@ -463,9 +463,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         val errors = mutableListOf<String>()
         catalog.sources(r).filter { it.approved }.sortedBy { it.priority }.forEach { source ->
             try {
+                val noteContext = freshnessContext(r, source)
                 val rows = if (source.provider == PROVIDER_GITHUB) githubProvider.browse(source) else provider(source).history(source)
                 val reservedIds = source.history.filter { it.legacyAcceptance }.map { it.id }.toSet()
                 releases += rows.normalReleases().filter { it.id !in reservedIds && (r.previews || !it.preview) }
+                    .map { it.copy(viewedNoteContext = noteContext) }
             } catch (e: Exception) {
                 if (e is InterruptedException) throw e
                 errors += "${source.repository}: ${storeError(e)}"
@@ -480,7 +482,9 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             ?: throw ImportFailure("配布元が変更されました。履歴を再取得してください。")
         if (source.history.any { it.id == release.id && it.legacyAcceptance })
             throw ImportFailure("Releaseの分類が変更されました。履歴を再取得してください。")
-        return if (release.assetsComplete) release else githubProvider.browseDetails(source, release)
+        if (release.assetsComplete) return release
+        val noteContext = freshnessContext(r, source)
+        return githubProvider.browseDetails(source, release).copy(viewedNoteContext = noteContext)
     }
 
     private fun persistedAsset(r: Registration, a: ReleaseApk): Boolean {
@@ -550,6 +554,19 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
         return ReleaseNotesTarget(r.repo, origin, reference.binding, reference.tag, noteAuthVersion(origin))
     }
 
+    fun rememberViewedNote(file: File, release: StoreRelease, asset: ReleaseApk) {
+        val context = release.viewedNoteContext ?: return
+        val body = release.body.takeIf { it.isNotBlank() } ?: return
+        val target = savedNotesTarget(file) ?: return
+        val registration = catalog.get(target.repo) ?: return
+        if (release.sourceKey != target.source.key || asset.sourceKey != target.source.key ||
+            asset.releaseId != target.binding.releaseId || asset.id != target.binding.assetId ||
+            asset.name != target.binding.name || !releaseMatches(target.tag, target.binding, release) ||
+            context != freshnessContext(registration, target.source) || target.auth != noteAuthVersion(target.source)) return
+        val note = ReleaseNoteText(body.take(RELEASE_NOTE_LIMIT), body.length > RELEASE_NOTE_LIMIT)
+        releaseNoteRequests.remember(target.key, NoteResult.Available(note)) { it is NoteResult.Available }
+    }
+
     fun loadReleaseNote(target: ReleaseNotesTarget): NoteResult {
         fun stillAuthorized(): Boolean {
             val r = catalog.get(catalog.canonical(target.repo)) ?: return false
@@ -582,6 +599,7 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             throw ImportFailure("登録が変更されたため、現在の配布物を確認してください。")
         saved(r, a)?.let {
             shelf.pin(it)
+            if (browsing) runCatching { rememberViewedNote(it, release, a) }
             return@synchronized it
         }
         if (!browsing) upgradeDescriptor(r, a, allowed)?.let { (updated, fresh) ->
@@ -598,7 +616,8 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
                     throw ImportFailure("登録が変更されたため保存を中止しました。現在の登録から再試行してください。")
                 val providerName = if (source(r,a).provider == PROVIDER_GITHUB) "GitHub Release" else "Forgejo Release"
                 progress("検証済みAPKを保存中…")
-                shelf.save(staged, a.name, info, providerName, r.repo, release.tag, a, bindings = proofs, onCleanup = onCleanup)
+                shelf.save(staged, a.name, info, providerName, r.repo, release.tag, a, bindings = proofs,
+                    onCleanup = onCleanup).also { if (browsing) runCatching { rememberViewedNote(it, release, a) } }
             }
         }
     }

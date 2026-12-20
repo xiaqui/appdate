@@ -35,7 +35,8 @@ internal fun LinearLayout.disclosure(title: String, expanded: Boolean = false, c
 }
 
 internal class ReleaseNotePanel(private val activity: Activity, private val packageName: String?,
-    private val acceptanceExpanded: Boolean, private val target: () -> ReleaseNotesTarget?) {
+    private val acceptanceExpanded: Boolean, private val load: (ReleaseNotesTarget) -> NoteResult,
+    private val autoFetch: Boolean = false, private val target: () -> ReleaseNotesTarget?) {
     val changes = column(activity)
     val acceptance = column(activity)
     val full = column(activity)
@@ -52,7 +53,19 @@ internal class ReleaseNotePanel(private val activity: Activity, private val pack
             if (!releaseNoteRequests.observe(key) { showIfCurrent(key) }) watchKey = null
         }
         val result = key?.let(releaseNoteRequests::value)
+        if (autoFetch && current != null && result == null && watchKey != key) {
+            request(current)
+            return
+        }
         show(current, result, result == null && watchKey == key && key != null)
+    }
+
+    private fun request(current: ReleaseNotesTarget) {
+        watchKey = current.key
+        show(current, null, loading = true)
+        releaseNoteRequests.request(current.key, releaseNoteExecutor,
+            { runCatching { load(current) }.getOrDefault(NoteResult.Failed) },
+            { showIfCurrent(current.key) })
     }
 
     private fun showIfCurrent(key: String) {
@@ -88,12 +101,7 @@ internal class ReleaseNotePanel(private val activity: Activity, private val pack
                 setOnClickListener {
                     if (target()?.key != current.key) { refresh(); return@setOnClickListener }
                     releaseNoteRequests.discard(current.key, NoteResult.Failed)
-                    watchKey = current.key
-                    show(current, null, loading = true)
-                    val app = activity.applicationContext
-                    releaseNoteRequests.request(current.key, releaseNoteExecutor,
-                        { runCatching { StoreService(app, Catalog(app)).loadReleaseNote(current) }.getOrDefault(NoteResult.Failed) },
-                        { showIfCurrent(current.key) })
+                    request(current)
                 }
             })
         }
