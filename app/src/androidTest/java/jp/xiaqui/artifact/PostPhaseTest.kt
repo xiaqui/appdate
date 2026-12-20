@@ -391,7 +391,20 @@ class PostPhaseTest {
             assertFalse("最新版Bの検収本文" in visible)
             assertTrue(saved.isFile)
         } finally {
-            inst.runOnMainSync { confirmation?.finish(); activity.finish() }
+            val opened = confirmation ?: monitor.lastActivity
+            inst.runOnMainSync { opened?.finish(); activity.finish() }
+            // SavedActivity releases the protected APK in onDestroy, not in finish().
+            // Wait for destruction before deleting the fixture, as in the notification test.
+            if (opened != null) {
+                val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+                var destroyed = false
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    inst.runOnMainSync { destroyed = opened.isDestroyed }
+                    if (destroyed) break
+                    Thread.sleep(40)
+                }
+                assertTrue("Confirmation Activity must release its saved APK before cleanup", destroyed)
+            }
             inst.removeMonitor(monitor)
             releaseNoteRequests.discard(oldTarget.key, installedNote)
             releaseNoteRequests.discard(currentTarget.key, currentNote)
