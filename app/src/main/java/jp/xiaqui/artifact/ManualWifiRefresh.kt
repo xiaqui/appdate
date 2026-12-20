@@ -57,8 +57,15 @@ internal class ManualWifiAdmission {
  * changes; a final Activity destruction must cancel it.
  */
 internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpdates.ManualCoverage,
-    timeoutMillis: Long = 30_000L) {
+    timeoutMillis: Long = 30_000L,
+    readNetwork: (() -> NetworkState)? = null,
+    readWifiState: (() -> Int)? = null,
+    private val submit: ((() -> Boolean, (Boolean) -> Unit) -> Unit)? = null) {
     private val app = context.applicationContext
+    private val readNetwork = readNetwork ?: { networkState(app) }
+    private val readWifiState = readWifiState ?: {
+        app.getSystemService(WifiManager::class.java)?.wifiState ?: WifiManager.WIFI_STATE_UNKNOWN
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val admission = ManualWifiAdmission()
     private var observer: ((ManualWifiWaitStatus) -> Unit)? = null
@@ -68,11 +75,11 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     private var last = ManualWifiWaitStatus("Wi-Fi接続を待っています（最大30秒）。", true)
     private val manager = app.getSystemService(ConnectivityManager::class.java)
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { handler.post(::check) }
+        override fun onAvailable(network: Network) { connectionChanged() }
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            handler.post(::check)
+            connectionChanged()
         }
-        override fun onLost(network: Network) { handler.post(::check) }
+        override fun onLost(network: Network) { connectionChanged() }
     }
     private val poll = object : Runnable {
         override fun run() {
@@ -97,6 +104,8 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         } catch (_: RuntimeException) { /* Polling also covers unsupported callbacks. */ }
         handler.post(poll)
     }
+
+    fun connectionChanged() { handler.post(::check) }
 
     fun attach(value: (ManualWifiWaitStatus) -> Unit, showInitial: Boolean = true) {
         observer = value
@@ -128,24 +137,19 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
 
     private fun checkAfterPanel() {
         if (!admission.waiting()) return
-        val turningOn = runCatching {
-            app.getSystemService(WifiManager::class.java)?.wifiState == WifiManager.WIFI_STATE_ENABLING
-        }.getOrDefault(false)
-        if (!wifiEnabled() && !turningOn) stop("Wi-FiがOFFのままのため、一括更新確認を保留しました。")
+        val wifiState = runCatching(readWifiState).getOrDefault(WifiManager.WIFI_STATE_UNKNOWN)
+        if (wifiState != WifiManager.WIFI_STATE_ENABLED && wifiState != WifiManager.WIFI_STATE_ENABLING)
+            stop("Wi-FiがOFFのままのため、一括更新確認を保留しました。")
         else handler.post(::check)
     }
 
     fun cancel(message: String = "一括更新確認を中止しました。") { stop(message) }
 
-    private fun wifiEnabled(): Boolean = try {
-        app.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
-    } catch (_: RuntimeException) {
-        false
-    }
+    private fun wifiEnabled(): Boolean = runCatching(readWifiState).getOrNull() == WifiManager.WIFI_STATE_ENABLED
 
     private fun check() {
         if (!admission.waiting()) return
-        val state = runCatching { networkState(app) }.getOrElse { NetworkState(false, false, uncertain = true) }
+        val state = runCatching(readNetwork).getOrElse { NetworkState(false, false, uncertain = true) }
         if (manualWifiReady(state) && active && !panel.pending()) {
             start()
             return
@@ -164,7 +168,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         last = ManualWifiWaitStatus("Wi-Fi接続を確認しました。一括更新確認の開始を待っています。",
             waiting = true, canOpenSettings = false)
         observer?.invoke(last)
-        AutoUpdates.startReservedManualRefresh(app, coverage, claimWifiStart = admission::claim) { started ->
+        val onDecision: (Boolean) -> Unit = { started ->
             handler.post {
                 if (!started && !admission.failedStart()) return@post
                 handler.removeCallbacks(timeout)
@@ -175,6 +179,11 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
                 observer?.invoke(last)
             }
         }
+        val launcher = submit
+        if (launcher == null)
+            AutoUpdates.startReservedManualRefresh(app, coverage, claimWifiStart = admission::claim,
+                decision = onDecision)
+        else launcher(admission::claim, onDecision)
     }
 
     private fun finish(message: String) {
