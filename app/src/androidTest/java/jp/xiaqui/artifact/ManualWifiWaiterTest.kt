@@ -98,8 +98,12 @@ class ManualWifiWaiterTest {
         f.onMain {
             assertEquals(ManualWifiAction.OPEN_PANEL_AND_WAIT, manualWifiAction(f.network, false, 29))
             assertTrue(f.waiter.panelOpened())
-            f.waiter.pause()
             f.connect()
+        }
+        f.onMain {
+            assertEquals(0, f.submissions)
+            f.waiter.pause()
+            f.waiter.connectionChanged()
         }
         f.onMain {
             assertEquals(0, f.submissions)
