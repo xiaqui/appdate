@@ -52,10 +52,10 @@ internal class SavedShelf(private val context: Context,
                 row.optString("package") != installed.pkg || row.optLong("versionCode") != installed.code ||
                 row.optString("signer") != installed.signer || !row.optString("sha256").equals(digest, true) ||
                 !file.isFile || !normalOrigin(row)) return@mapNotNull null
-            val reference = releaseReference(file)?.takeIf { it.tag.isNotBlank() && it.binding.acceptance == null }
-                ?: return@synchronized null
+            val reference = runCatching { releaseReference(file) }.getOrNull()
+                ?.takeIf { it.tag.isNotBlank() && it.binding.acceptance == null } ?: return@mapNotNull null
             if (!runCatching { authorizedHash(file, row).equals(digest, true) }.getOrDefault(false))
-                return@synchronized null
+                return@mapNotNull null
             file to reference.fingerprint
         }
         matching.firstOrNull()?.takeIf { first -> matching.all { it.second == first.second } }?.first

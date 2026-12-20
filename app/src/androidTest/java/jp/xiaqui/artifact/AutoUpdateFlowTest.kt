@@ -216,7 +216,12 @@ class AutoUpdateFlowTest {
             assertEquals("tag-b", service.latestNotesTarget(requireNotNull(catalog.get(repo)))?.tag)
             assertEquals("tag-a", service.savedNotesTarget(savedA)?.tag)
 
-            // Another recorded Release for the same installed bytes makes the origin ambiguous.
+            record(ambiguous, b, "", bProof)
+            assertEquals(separate, result())
+            record(ambiguous, b, bRelease.tag, bProof)
+            ambiguous.writeText("damaged APK")
+            assertEquals(separate, result())
+            // Another verified Release for the same installed bytes makes the origin ambiguous.
             record(ambiguous, b, bRelease.tag, bProof)
             assertEquals(InstalledAcceptance.Unconfirmed, result())
             shelf.delete(ambiguous)
