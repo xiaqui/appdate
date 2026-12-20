@@ -1,43 +1,14 @@
 # TASK — AppDate
 
-## 現在のWork実行対象（唯一）：0.9.23/code40 一括更新の接続待ち・ノート切り出し修正・アイコン（2026-12-20 社長「なげt」）
+## 現在のWork実行対象（唯一）：なし（2026-12-21）
 
-repo: xiaqui/appdate
-parent: appdate.rin
-対象branch: `work/appdate-0923-wifi-notes-icon` のDraft PRのみ
-基点main: `a80b7d57b719fe69711d47b29003c7aa4fc09cc6`（0.9.22 PR #37 merge済み）。
-**社長の「なげt」により発注する。** 0.9.22は実機総合承認・merge済み。対象Draft PRへの正当な発注コメントを確認後、同一PRで実装する。0.9.22の公開済みRelease・APKは変更しない。versionCode 40は候補、実装前に最新通常Release・tag・versionCodeと競合しないことを確認する。
+0.9.23/code40は実機総合承認・merge済み。次回は社長の指示により新規TASKを確定する。旧発注・旧PRの再実行禁止。[最新引き継ぎ](docs/HANDOFF.md)・[TODO索引 #34](https://github.com/xiaqui/appdate/issues/34) を参照。独立調査PR #16は未承認のまま維持する。
 
-今回は3項目を一度に扱う社長の合意。通信・接続待ちだけが新規内部動作。ノート切り出しは0.9.22の回帰修正、アイコンは表示資源変更。他のTODO・Gradleキャッシュ整備・配送基盤改修は同梱しない。
+## 完了：0.9.23/code40 手動一括Wi-Fi接続待ち・ノート切り出し・アイコン（2026-12-21）
 
-### 1. 手動一括更新確認の前にWi-Fiを接続
-
-- 対象はトップの明示操作「一括更新確認」と同じ処理を呼ぶ下スワイプ等の手動入口のみ（現行 StoreActivity.checkAll → AutoUpdates.manualRefresh を確認）。起動時・定期・通知・バックグラウンド・個別確認・自動取得・一括ダウンロードではWi-FiのON操作やOSパネル表示を追加しない。
-- 既存Wi-Fi経路で通信可能なら待機せず従来の一括確認へ。Wi-FiがOFFならAndroid 6〜9（API23〜28）のみ WifiManager.setWifiEnabled(true) を一度呼び、必要最小限の ACCESS_WIFI_STATE / CHANGE_WIFI_STATE 権限を付ける。Android 10以降（API29+、targetSdk35）は直接ON不可のため Settings.Panel.ACTION_WIFI（必要時はWi-Fi設定のフォールバック）を利用者の明示操作に対して開く。特権・root・ADB・targetSdk引下げ等による回避は禁止。参考：[Android Wi-Fi制限](https://developer.android.com/about/versions/10/privacy/changes#enable-disable-wifi)、[Settings.Panel](https://developer.android.com/reference/android/provider/Settings.Panel#ACTION_WIFI)。
-- ONだけでは開始しない。Wi-FiがONでも未接続の場合は接続待ち。既存networkState/通信許可・VPN例外を活用し、既定のWi-Fi通信経路が利用可能と確認してから既存一括確認を一度だけ開始する。接続待ちの表示・キャンセル・30秒程度の有限待機（OSパネルを閉じた後の待機も考慮し無期限にしない）。接続拒否・パネル取消・タイムアウト・OFFのままなら保留を明示して終了し、モバイル通信へ勝手にフォールバックしない。Wi-Fiは確認後もONのまま。自動OFFなし。
-- 待機中も二重タップ/下スワイプ・画面回転・復帰・既存実行との競合から同一要求を守る。OSパネルを閉じて戻る経路と接続通知の両方で重複起動させない。Activityを離れた/破棄された場合の停止・再生成時の扱いを簡潔に定め、コールバック/タイマー解放。接続待ちでUIスレッドをブロックしない、updateCheckLockや既存ワーカーを長時間占有しない。待機キャンセルで既存結果・更新時刻を誤更新しない。
-- 既存の起動/定期更新、通信ポリシー、APK取得時のWi-Fi厳格判定、VPN例外、PAT、停止中の登録、一覧を維持する処理、取得回数・単一実行を維持する。新規設定スイッチ・SSID保存・接続先探索は不要。連続失敗で勝手に繰り返しONしない。Wi-Fi接続後に既存確認・自動保存を開始する以外の処理は変更しない。
-
-### 2. リリースノートの変更内容・実機検収の切り出し修正
-
-- 社長の0.9.22実機写真：XIZEN 2.9.9→2.9.10で、アプリ詳細にも通知タップ後の保存APK確認にも「変更内容の記載なし」「実機検収ポイントの記載なし」と表示。全文には本文が存在する。取得や対象版照合ではなく共通 noteSections の節認識不足。全文の先頭に Source / Package / Version code / APK SHA-256 / Reviewed PR がある。
-- 実際の固定版 [XIZEN 2.9.10 RELEASE.md](https://github.com/xiaqui/xizen/blob/aff545bc3e67c2ff06c1629c78bb7edac744d3fa/RELEASE.md) を再現fixtureにする。タイトル直下に変更説明の平文段落があり、検収見出しは「## Xperia Z3 Tablet Compact・Xperia Z4 Tabletの実機検収」。現行 noteHeadings の完全一致のみでは両方拾えない。GitHub上の当該タグのRelease APIは取得不能だったため、実機写真と固定sourceのRELEASE.mdで根拠を確保。会社Forgejoの本文は直接未照合。
-- 両画面共通の ReleaseNotes.kt の軽量パーサーだけを改善。明確な変更見出しがない場合、配送ラッパー「## リリースノート」および版タイトル直下の説明段落/箇条書きから、最初の別目的の節（検収など）までを変更内容候補として切り出す。明確な変更節がある場合はそちらを優先。明確なリリース本文でない任意外部本文を勝手に変更と断定しない。管理情報・タイトル・検収を混ぜない。Reviewed PR等の既知管理項目は厳密な管理ヘッダーと連続する場合に技術情報扱いとする。原文全文は保持。
-- 検収見出しは従来の完全一致に加え、機種名などが前置された「…の実機検収」「…の実機検収ポイント」等の明確な見出しを認識する。必要最小限のパターンに限定し、本文中の「実機検収」や「実機検収は未実施」、コードフェンス、通常の他節を誤認しない。既存のMarkdown見出し階層・小見出しの扱い、長文上限、見出しなし/管理情報のみ/空/不明の扱いを維持。AI要約・ネット追加取得・全履歴探索・新規永続化は不要。
-- XIZEN 2.9.10の変更説明「Boardの全配色でRollの投影影を省きます。…」と3つの検収項目が両画面に表示されること。0.9.22で承認された版固定、取得済み本文再利用、保存確認の自動取得と通常詳細の明示取得、検収折り畳み初期状態、OSインストーラ導線は変更しない。AppDate自己更新後の版別検収も維持。過去Releaseの本文や他repoのRELEASE.mdを書き換えない。
-
-### 3. アイコン差し替え（社長指定のCインジケータ版）
-
-- [承認画像参照](docs/assets/appdate-center-icon-reference-c-indicator.png)。会話で提供された AppDate_C_indicator_aligned.png の縮小128×128・20色PNGを参照用に保存済み。原画は1024×1024。現在の app/src/main/res/drawable/ic_appdate_center.xml（Manifest icon/roundIcon）を、指定画像に忠実な静的Vector Drawable等へ置換する。画像の新案・アニメーション・横線メーター・回転矢印・文字は不要。
-- 原画の座標系1024: 背景 #0C2B31、中心 (512,512)、12個の円は半径48.5、中心半径365、上から時計回りに (512,147),(695,196),(828,330),(877,512),(828,695),(695,828),(512,877),(330,828),(196,695),(147,512),(196,330),(330,196)。中心色の実測は順に #80ABD6 #9DBEDF #BBD4E7 #DFEAF4 #FAFFFF #FFFDFA #004E9B #14589F #2367B0 #3479B9 #4D88C0 #6799CC。中央Android頭部は左右端約268/757、頭頂375、底617、触角先端付近(365,336),(662,336)、目中心(406,512),(619,512)、目半径約28、緑中心色 #A0E649、目は背景同色。円と目の水平中心を維持。原画の細かなアンチエイリアスはVector化に伴う差を許容し、意匠を変更しない。
-- 倫が差し替えを担当してもよいが、今回はTASK/参照保存のみ。実装担当の重複を避ける。Android 6ランチャーで見切れず、通知の既存小アイコン等は用途別に必要な既存形状を保つ。正式名 AppDate Center、applicationId、署名、内部キー、PAT・保存データ不変。
-
-### 4. 必要十分な確認
-
-- API23〜28のON要求→Wi-Fi接続→一回開始、API29+のパネル→戻り→一回開始、接続済み即開始、ON未接続・タイムアウト・取消・Wi-Fi拒否・重複操作・回転/復帰、起動/定期でONしないこと、既存VPN/Wi-Fi取得制約をfixture中心に確認。端末でOS制約の確認は必要。
-- XIZEN実例、従来AppDate形式、機種名付き見出し、入れ子、任意外部本文、技術情報のみ、空、コードフェンス・誤認対照の単体試験と両画面の表示確認。0.9.22計装試験とその安全条件は削除/弱体化しない。アイコンの参照比較、API23描画・manifest参照、既存正式名維持。
-- 版を0.9.23/code40へ（競合なし確認後）、RELEASE.mdは従来の変更内容・実機検収を記載する。CI用fixtureのActivity破棄完了待ち等、0.9.22の成果を維持。軽量試験・Copilot優先独立レビュー・指摘修正・再レビュー・WORK_PROGRESS・完了通知まで。未実行端末・正式Gradle/lintは明記。重CI、verify-preview、正式署名/配送/Release、自己承認、mergeは論君禁止。倫の「みt」後に必須CI。
-- 今回はなげt。PR #37の承認headはmerge済み。対象Draft PRの発注IDを記録し、同一発注の重複実行を禁止する。手動Work推奨はSol中（既存基盤の限定修正）。UIライフサイクル/接続競合の難航時のみ上位モデル検討。
+- [PR #38](https://github.com/xiaqui/appdate/pull/38)・検収source `fe40939d98a07b3496a71ece3241a415b6acb96c`、merge `f32904041f33728bef3591957508c9d229135573`。 [CI 50648928749](https://github.com/xiaqui/appdate/actions/runs/50648928749) 全5ジョブ・[配送50649610545](https://github.com/xiaqui/appdate/actions/runs/50649610545) 全4ジョブとも初回成功。[v0.9.23](https://github.com/xiaqui/appdate/releases/tag/v0.9.23) のtagとAPK digest `4432a252aee4dd36e0ec2b7a48a9358b7a1147f110083ec1d2372c56985565a5` をmerge前後で照合。再配送なし。[社長まじおk](https://github.com/xiaqui/appdate/pull/38#issuecomment-7891217230) 記録済み。個別端末・異常系の実機結果は未報告。
+- Wi-Fi自動ONは手動一括・下スワイプ限定。API23–28はON要求、29+はOS設定パネル。起動・復帰時への拡張は [TODO⑬](https://github.com/xiaqui/appdate/issues/34) として保留し、Bubble側のBookLive起動後のWi-Fi復帰を優先。現行仕様の不具合扱いにしない。
+- 旧実行仕様は[固定TASK](https://github.com/xiaqui/appdate/blob/fe40939d98a07b3496a71ece3241a415b6acb96c/TASK.md)、開発・レビュー証拠は[WORK_PROGRESS](docs/WORK_PROGRESS.md)。旧発注の再実行禁止。
 
 ## 完了：0.9.22/code39 正式配送・実機総合承認・merge済み
 
