@@ -119,7 +119,6 @@ internal open class PullRefreshScrollView(context: android.content.Context) : Sc
 }
 
 class StoreActivity : Activity() {
-    private companion object { const val WIFI_PANEL_REQUEST = 9230 }
     private lateinit var catalog: Catalog
     private lateinit var service: StoreService
     private lateinit var panel: LinearLayout
@@ -255,12 +254,6 @@ class StoreActivity : Activity() {
     }
 
     override fun onRetainNonConfigurationInstance(): Any? = wifiWaiter
-
-    @Deprecated("Activity result is used for the Android Wi-Fi panel on API 29+.")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == WIFI_PANEL_REQUEST) wifiWaiter?.checkAfterPanel()
-    }
 
     private fun page(heading: String) {
         manualSummaryView = null
@@ -545,11 +538,11 @@ class StoreActivity : Activity() {
         val primary = if (android.os.Build.VERSION.SDK_INT >= 29)
             Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS)
         return try {
-            startActivityForResult(primary, WIFI_PANEL_REQUEST)
+            startActivity(primary)
             true
         } catch (_: ActivityNotFoundException) {
             try {
-                startActivityForResult(Intent(Settings.ACTION_WIFI_SETTINGS), WIFI_PANEL_REQUEST)
+                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
                 true
             } catch (_: ActivityNotFoundException) {
                 false

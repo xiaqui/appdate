@@ -440,47 +440,77 @@ internal object AutoUpdates {
                     if (!running.compareAndSet(false,true)) return@submit
                     acquired = true
                     synchronized(updateCheckLock) {
-                        if (claimWifiStart != null) {
+                        fun requireWifi() {
+                            if (claimWifiStart == null) return
                             val state=runCatching { networkState(app) }
                                 .getOrElse { NetworkState(false,false,uncertain=true) }
-                            if (!manualWifiReady(state) || !claimWifiStart()) return@synchronized
+                            if (!manualWifiReady(state)) throw InterruptedException("Wi-Fi接続を確認できません。")
                         }
-                        decide(true)
+                        requireWifi()
                         var started = false
                         try {
                             val catalog=Catalog(app)
                             val service=StoreService(app,catalog)
                             val repos=refreshOrder(catalog)
-                            report=BatchResults(app).begin(CheckMethod.MANUAL,repos.size,repos)
+                            val pendingRows = mutableListOf<StoreRow?>()
+                            fun beginReport() {
+                                requireWifi()
+                                if (claimWifiStart != null && !claimWifiStart()) throw InterruptedException()
+                                val run = BatchResults(app).begin(CheckMethod.MANUAL, repos.size, repos)
+                                report = run
+                                pendingRows.forEach(run::record)
+                                pendingRows.clear()
+                            }
+                            fun recordRow(row: StoreRow?) {
+                                val run = report
+                                if (run == null) pendingRows.add(row) else run.record(row)
+                            }
+                            if (claimWifiStart == null) {
+                                beginReport()
+                                decide(true)
+                            }
                             for (repo in repos) {
                                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                                 val initial=catalog.get(repo)
                                 if (initial == null) {
-                                    report?.record(null)
+                                    recordRow(null)
                                     continue
                                 }
                                 if (!automaticWorkAllowed(initial)) {
-                                    report?.record(rowFor(initial, Installation.absenceKnown(app), Build.VERSION.SDK_INT) { pkg ->
+                                    recordRow(rowFor(initial, Installation.absenceKnown(app), Build.VERSION.SDK_INT) { pkg ->
                                         Installation.installed(app, pkg)
                                     })
                                     continue
                                 }
-                                if (!started) {
-                                    AutoSettings(app).prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
-                                    started = true
-                                }
+                                requireWifi()
                                 val current = checkAndSave(app, service, initial) {
                                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                                    requireWifi()
+                                    if (!started) {
+                                        if (report == null) beginReport()
+                                        val prefs = AutoSettings(app).prefs
+                                        prefs.edit().putString(RUNNING_CHECK_PROCESS, batchProcessId).commit()
+                                        try {
+                                            requireWifi()
+                                        } catch (disconnected: InterruptedException) {
+                                            prefs.edit().remove(RUNNING_CHECK_PROCESS).commit()
+                                            throw disconnected
+                                        }
+                                        started = true
+                                        decide(true)
+                                    }
                                 }.registration
                                 val row=current?.takeIf { unchangedRegistration(initial,it) }?.let {
                                     rowFor(it,Installation.absenceKnown(app),Build.VERSION.SDK_INT) { pkg ->
                                         Installation.installed(app,pkg)
                                     }
                                 }
-                                report?.record(row)
+                                recordRow(row)
                             }
+                            if (report == null) beginReport()
                             catalog.convergeSources()
                             report?.complete()
+                            decide(true)
                         } finally {
                             // A started manual check advances the baseline on success, partial
                             // failure, or interruption. A request rejected before this block does not.

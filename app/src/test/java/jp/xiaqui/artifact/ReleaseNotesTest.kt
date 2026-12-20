@@ -110,6 +110,13 @@ class ReleaseNotesTest {
             noteSections(ReleaseNoteText(body), null))
     }
 
+    @Test fun plainAcceptanceHeadingEndsFallbackAndEmptyExplicitChangesWin() {
+        val body = "## リリースノート\n# App 1.0\n更新説明\n実機検収：\n起動する"
+        assertEquals(NoteSections("更新説明", "起動する", ""), noteSections(ReleaseNoteText(body), null))
+        val explicit = body.replace("実機検収：", "## 変更内容\n実機検収：")
+        assertEquals(NoteSections("", "起動する", ""), noteSections(ReleaseNoteText(explicit), null))
+    }
+
     @Test fun classifiesOnlyTheCompleteDeliveryHeaderForTheSamePackage() {
         val body = "Source: " + "a".repeat(40) + "\n\nPackage: example.app\nVersion code: 4\n\nAPK SHA-256: " + "b".repeat(64)
         assertEquals(NoteSections("", "", body), noteSections(ReleaseNoteText(body), "example.app"))

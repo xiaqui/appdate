@@ -31,7 +31,9 @@ private val reviewedPrHeader = Regex(
     """^(?:[ \t]*\n)*Reviewed PR: (?:#?[0-9]+|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+)[ \t]*(?:\n|$)"""
 )
 
-private data class NoteHeading(val index: Int, val level: Int, val name: String)
+private data class NoteHeading(val index: Int, val level: Int, val text: String, val markdown: Boolean) {
+    val name = text.trimEnd(':', '：').trim()
+}
 private data class NoteFence(val marker: Char, val length: Int)
 
 private fun fenceRun(line: String): NoteFence? {
@@ -54,10 +56,11 @@ private fun headings(lines: List<String>): List<NoteHeading> {
         } else if (run != null) {
             fence = run
         } else {
-            markdownTitle.matchEntire(trimmed)?.let { heading ->
-                result += NoteHeading(index, heading.groupValues[1].length,
-                    heading.groupValues[2].trimEnd(':', '：').trim())
-            }
+            val heading = markdownTitle.matchEntire(trimmed)
+            val noteHeading = NoteHeading(index, heading?.groupValues?.get(1)?.length ?: 6,
+                heading?.groupValues?.get(2) ?: trimmed, heading != null)
+            if (noteHeading.markdown || noteHeading.name in changeHeadings ||
+                noteHeading.name in acceptanceHeadings) result += noteHeading
         }
     }
     return result
@@ -82,7 +85,7 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
             .firstOrNull { it.level == 1 }?.takeIf { releaseVersionTitle.containsMatchIn(it.name) }
         else -> markdownHeadings.firstOrNull()?.takeIf { first ->
             first.level == 1 && releaseVersionTitle.containsMatchIn(first.name) &&
-                markdownHeadings.any { it.index > first.index && acceptanceHeading(it.name, true) }
+                markdownHeadings.any { it.index > first.index && acceptanceHeading(it.name, it.markdown) }
         }
     }
     val fallbackChanges = if (title == null) "" else {
@@ -93,38 +96,23 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
     val acceptance = mutableListOf<String>()
     var section: MutableList<String>? = null
     var sectionLevel = 6
-    var fence: NoteFence? = null
-    for (line in lines) {
-        val trimmed = line.trim()
-        val run = fenceRun(line)
-        if (fence == null && run != null) {
-            fence = run
+    val headingsByLine = markdownHeadings.associateBy { it.index }
+    for ((index, line) in lines.withIndex()) {
+        val heading = headingsByLine[index]
+        if (heading == null) {
             section?.add(line)
-            continue
-        } else if (fence != null && run != null && run.marker == fence.marker &&
-            run.length >= fence.length && trimmed.drop(run.length).isBlank()) {
-            fence = null
-            section?.add(line)
-            continue
+        } else if (heading.name in changeHeadings || acceptanceHeading(heading.name, heading.markdown)) {
+            section = if (heading.name in changeHeadings) changes else acceptance
+            sectionLevel = heading.level
+        } else if (heading.level <= sectionLevel) {
+            section = null
+        } else {
+            section?.add(heading.text)
         }
-        if (fence == null) {
-            val heading = markdownTitle.matchEntire(trimmed)
-            val name = (heading?.groupValues?.get(2) ?: trimmed).trimEnd(':', '：').trim()
-            val level = heading?.groupValues?.get(1)?.length ?: 6
-            if (name in changeHeadings || acceptanceHeading(name, heading != null)) {
-                section = if (name in changeHeadings) changes else acceptance
-                sectionLevel = level
-                continue
-            }
-            if (heading != null) {
-                if (level <= sectionLevel) section = null
-                else section?.add(heading.groupValues[2])
-                continue
-            }
-        }
-        section?.add(line)
     }
-    return NoteSections(changes.joinToString("\n").trim().ifEmpty { fallbackChanges },
+    val changesText = if (markdownHeadings.any { it.name in changeHeadings }) changes.joinToString("\n").trim()
+        else fallbackChanges
+    return NoteSections(changesText,
         acceptance.joinToString("\n").trim(), header.trim())
 }
 

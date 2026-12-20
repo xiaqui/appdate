@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ManualWifiRefreshTest {
+    @Test fun panelRequiresAnActualPauseAndResumeBeforeConnectionCanStart() {
+        val panel = ManualWifiPanelVisit()
+        assertFalse(panel.pending())
+        panel.open()
+        assertTrue(panel.pending())
+        assertFalse(panel.returned())
+        panel.pause()
+        panel.pause()
+        assertTrue(panel.pending())
+        assertTrue(panel.returned())
+        assertFalse(panel.pending())
+        assertFalse(panel.returned())
+    }
+
     @Test fun queuedRequestCanBeCanceledButCanOnlyStartOnce() {
         val canceled = ManualWifiAdmission()
         assertTrue(canceled.queue())

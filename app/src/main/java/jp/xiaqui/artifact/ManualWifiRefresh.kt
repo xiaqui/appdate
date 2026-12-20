@@ -24,6 +24,19 @@ internal fun manualWifiAction(state: NetworkState, wifiEnabled: Boolean, api: In
 internal data class ManualWifiWaitStatus(val message: String, val waiting: Boolean,
     val started: Boolean = false, val canOpenSettings: Boolean = waiting)
 
+internal class ManualWifiPanelVisit {
+    private enum class State { CLOSED, OPENING, AWAY }
+    private var state = State.CLOSED
+    fun pending() = state != State.CLOSED
+    fun open() { state = State.OPENING }
+    fun pause() { if (state == State.OPENING) state = State.AWAY }
+    fun returned(): Boolean {
+        if (state != State.AWAY) return false
+        state = State.CLOSED
+        return true
+    }
+}
+
 internal class ManualWifiAdmission {
     private enum class Phase { WAITING, QUEUED, STARTED, STOPPED }
     private val phase = AtomicReference(Phase.WAITING)
@@ -35,6 +48,7 @@ internal class ManualWifiAdmission {
     @Synchronized fun claim() = foreground && phase.compareAndSet(Phase.QUEUED, Phase.STARTED)
     fun cancel() = phase.compareAndSet(Phase.WAITING, Phase.STOPPED) ||
         phase.compareAndSet(Phase.QUEUED, Phase.STOPPED)
+    fun failedStart() = cancel() || phase.compareAndSet(Phase.STARTED, Phase.STOPPED)
 }
 
 /**
@@ -49,7 +63,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     private val admission = ManualWifiAdmission()
     private var observer: ((ManualWifiWaitStatus) -> Unit)? = null
     private var active = false
-    private var panelPending = false
+    private val panel = ManualWifiPanelVisit()
     private var callbackRegistered = false
     private var last = ManualWifiWaitStatus("Wi-Fi接続を待っています（最大30秒）。", true)
     private val manager = app.getSystemService(ConnectivityManager::class.java)
@@ -94,25 +108,26 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     fun resume() {
         active = true
         admission.foreground(true)
+        if (panel.returned()) checkAfterPanel()
         handler.post(::check)
     }
 
     fun pause() {
         active = false
         admission.foreground(false)
+        panel.pause()
     }
 
     fun panelOpened(): Boolean {
         if (!admission.waiting()) return false
-        panelPending = true
+        panel.open()
         return true
     }
 
-    fun panelOpen() = panelPending
+    fun panelOpen() = panel.pending()
 
-    fun checkAfterPanel() {
+    private fun checkAfterPanel() {
         if (!admission.waiting()) return
-        panelPending = false
         val turningOn = runCatching {
             app.getSystemService(WifiManager::class.java)?.wifiState == WifiManager.WIFI_STATE_ENABLING
         }.getOrDefault(false)
@@ -131,7 +146,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
     private fun check() {
         if (!admission.waiting()) return
         val state = runCatching { networkState(app) }.getOrElse { NetworkState(false, false, uncertain = true) }
-        if (manualWifiReady(state) && active && !panelPending) {
+        if (manualWifiReady(state) && active && !panel.pending()) {
             start()
             return
         }
@@ -151,7 +166,7 @@ internal class ManualWifiWaiter(context: Context, private val coverage: AutoUpda
         observer?.invoke(last)
         AutoUpdates.startReservedManualRefresh(app, coverage, claimWifiStart = admission::claim) { started ->
             handler.post {
-                if (!started && !admission.cancel()) return@post
+                if (!started && !admission.failedStart()) return@post
                 handler.removeCallbacks(timeout)
                 last = ManualWifiWaitStatus(if (started)
                     "Wi-Fi接続を再確認し、一括更新確認を開始しました。"
