@@ -27,6 +27,12 @@ internal data class ForgejoApprovalReport(val approved: List<Registration>, val 
         failed.take(3).joinToString("") { "\n$it" }
 }
 internal data class ReleaseBrowseResult(val releases: List<StoreRelease>, val errors: List<String>)
+internal sealed interface InstalledAcceptance {
+    data object Current : InstalledAcceptance
+    data object Unconfirmed : InstalledAcceptance
+    data class Saved(val file: File, val target: ReleaseNotesTarget) : InstalledAcceptance
+}
+
 internal class StoreService(private val context: Context, val catalog: Catalog,
     private val api: GitHubReleases = GitHubReleases(StoredAuth(context), GitHubRateLimits.app),
     private val forgejoOverride: ReleaseProvider? = null,
@@ -43,6 +49,11 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             temp.mkdirs()
         }
     }
+    private val installedBaseDigest by lazy {
+        val app = context.applicationInfo
+        if (app.splitSourceDirs.isNullOrEmpty()) runCatching { sha256File(File(app.sourceDir)) }.getOrNull() else null
+    }
+
     internal class CheckedDownload : java.io.Closeable {
         internal data class Payload(val asset: ReleaseApk, val file: File, val info: ApkInfo,
             val proofs: List<ReleaseBinding>)
@@ -552,6 +563,25 @@ internal class StoreService(private val context: Context, val catalog: Catalog,
             it.approved && integrity.sameSource(integrity.sourceKey(it), reference.binding.source)
         } ?: return null
         return ReleaseNotesTarget(r.repo, origin, reference.binding, reference.tag, noteAuthVersion(origin))
+    }
+
+    fun installedAppDateAcceptance(r: Registration, installed: ApkInfo): InstalledAcceptance {
+        if (installed.pkg != context.packageName || installed.signer.isBlank()) return InstalledAcceptance.Unconfirmed
+        val digest = installedBaseDigest ?: return InstalledAcceptance.Unconfirmed
+        val candidate = latestNotesTarget(r)
+        val asset = r.visible.firstOrNull()?.assets?.singleOrNull()
+        val info = asset?.let { r.inspected[it.identity()] }
+        if (candidate != null && info != null && info.pkg == installed.pkg && info.code == installed.code &&
+            info.signer == installed.signer && asset.digest.equals(digest, true)) return InstalledAcceptance.Current
+        val file = shelf.installedReleaseFile(r.repo, installed, digest) ?: return InstalledAcceptance.Unconfirmed
+        val target = savedNotesTarget(file) ?: return InstalledAcceptance.Unconfirmed
+        if (target.source.freshnessContext.isNotEmpty() &&
+            target.source.freshnessContext != freshnessContext(r, target.source)) return InstalledAcceptance.Unconfirmed
+        if (candidate?.key == target.key) {
+            return if (asset?.digest == null || asset.digest.equals(digest, true)) InstalledAcceptance.Current
+            else InstalledAcceptance.Unconfirmed
+        }
+        return InstalledAcceptance.Saved(file, target)
     }
 
     fun rememberViewedNote(file: File, release: StoreRelease, asset: ReleaseApk) {

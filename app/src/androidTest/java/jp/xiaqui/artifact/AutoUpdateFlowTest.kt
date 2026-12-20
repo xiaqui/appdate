@@ -171,6 +171,67 @@ class AutoUpdateFlowTest {
         }
     }
 
+    @Test fun installedAppDateAcceptanceRequiresUniqueBinaryAndReleaseProof() {
+        val catalog = Catalog(context)
+        val shelf = SavedShelf(context)
+        val repo = "notes-fixture/installed-appdate"
+        val prefs = context.getSharedPreferences("saved-release-v1", Context.MODE_PRIVATE)
+        val registration = catalog.register(null, repo, false)
+        val installed = requireNotNull(Installation.installed(context, context.packageName))
+        val archive = File(context.applicationInfo.sourceDir)
+        val digest = sha256File(archive)
+        val source = ReleaseIntegrity(context).github(repo)
+        val a = ReleaseApk(271, "version-a.apk", archive.length(), null, releaseId = 31)
+        val b = ReleaseApk(272, "version-b.apk", archive.length(), "a".repeat(64), releaseId = 32)
+        val aRelease = StoreRelease(31, "tag-a", "2026", false, listOf(a))
+        val bRelease = StoreRelease(32, "tag-b", "2026", false, listOf(b))
+        val aProof = ReleaseBinding(source, a.releaseId, a.id, a.name, null)
+        val bProof = ReleaseBinding(source, b.releaseId, b.id, b.name, null)
+        var requests = 0
+        val service = StoreService(context, catalog, GitHubReleases(SessionAuth()) {
+            requests++
+            error("Installed acceptance must not request network metadata")
+        })
+        shelf.dir.mkdirs()
+        val savedA = File.createTempFile("installed-a-", ".apk", shelf.dir)
+        val ambiguous = File.createTempFile("installed-conflict-", ".apk", shelf.dir)
+        fun record(file: File, asset: ReleaseApk, tag: String, proof: ReleaseBinding, signer: String = installed.signer) {
+            archive.copyTo(file, overwrite = true)
+            val row = JSONObject().put("repo", repo).put("tag", tag).put("asset", asset.identity())
+                .put("package", installed.pkg).put("versionCode", installed.code).put("signer", signer)
+                .put("sha256", digest).put("bindings", JSONArray(listOf(proof.json())))
+            assertTrue(prefs.edit().putString(file.name, row.toString()).commit())
+        }
+        try {
+            catalog.update(registration) { it.copy(history = listOf(bRelease), inspected = mapOf(b.identity() to installed)) }
+            fun result() = service.installedAppDateAcceptance(requireNotNull(catalog.get(repo)), installed)
+
+            assertEquals(InstalledAcceptance.Unconfirmed, result())
+            record(savedA, a, aRelease.tag, aProof, signer = "wrong")
+            assertEquals(InstalledAcceptance.Unconfirmed, result())
+            record(savedA, a, aRelease.tag, aProof)
+            val separate = result() as InstalledAcceptance.Saved
+            assertEquals(savedA, separate.file)
+            assertEquals("tag-a", separate.target.tag)
+            assertEquals("tag-b", service.latestNotesTarget(requireNotNull(catalog.get(repo)))?.tag)
+            assertEquals("tag-a", service.savedNotesTarget(savedA)?.tag)
+
+            // Another recorded Release for the same installed bytes makes the origin ambiguous.
+            record(ambiguous, b, bRelease.tag, bProof)
+            assertEquals(InstalledAcceptance.Unconfirmed, result())
+            shelf.delete(ambiguous)
+            catalog.update(requireNotNull(catalog.get(repo))) {
+                it.copy(history = listOf(aRelease), inspected = mapOf(a.identity() to installed))
+            }
+            assertEquals(InstalledAcceptance.Current, result())
+            assertEquals(0, requests)
+        } finally {
+            shelf.delete(savedA)
+            if (ambiguous.exists()) shelf.delete(ambiguous)
+            catalog.remove(repo)
+        }
+    }
+
     @Test fun metadataRefreshAndInspectionShareOneTransferWithSave() {
         val settings = AutoSettings(context)
         val previousDownload = settings.downloadEnabled

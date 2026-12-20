@@ -45,6 +45,22 @@ internal class SavedShelf(private val context: Context,
         ReleaseReference(currentRepo, row.optString("tag"), binding)
     }
 
+    fun installedReleaseFile(repo: String, installed: ApkInfo, digest: String): File? = synchronized(lock) {
+        val matching = dir.listFiles().orEmpty().mapNotNull { file ->
+            val row = record(file) ?: return@mapNotNull null
+            if (catalog.canonical(row.optString("repo")) != repo ||
+                row.optString("package") != installed.pkg || row.optLong("versionCode") != installed.code ||
+                row.optString("signer") != installed.signer || !row.optString("sha256").equals(digest, true) ||
+                !file.isFile || !normalOrigin(row)) return@mapNotNull null
+            val reference = releaseReference(file)?.takeIf { it.tag.isNotBlank() && it.binding.acceptance == null }
+                ?: return@synchronized null
+            if (!runCatching { authorizedHash(file, row).equals(digest, true) }.getOrDefault(false))
+                return@synchronized null
+            file to reference.fingerprint
+        }
+        matching.firstOrNull()?.takeIf { first -> matching.all { it.second == first.second } }?.first
+    }
+
     fun hasOrigin(repo: String): Boolean = synchronized(lock) {
         val files = snapshot() ?: throw ImportFailure("保存APKの実体を確認できません。")
         files.any { file ->

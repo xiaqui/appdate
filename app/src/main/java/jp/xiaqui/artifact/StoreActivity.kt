@@ -580,9 +580,17 @@ class StoreActivity : Activity() {
                         apkAction(r, latest, asset, operation = "インストール", onlyIfSaved = true)
                 }
             }
+            val ownRegistration = (r.appIdentity?.pkg ?: info?.pkg) == packageName
+            if (ownRegistration && latest != null) {
+                val current = r.sourceSelectionCurrent && (r.error.isEmpty() || r.error.startsWith(APK_INSPECTION_FAILED))
+                val candidate = if (current) "最新版候補" else "前回取得の候補"
+                val version = info?.version?.takeIf { it.isNotBlank() } ?: latest.tag
+                label("$candidate $version の実機検収・リリースノート")
+            }
             panel.addView(notes.acceptance)
             panel.addView(notes.full)
             notes.refresh()
+            if (ownRegistration) installedAcceptance(r)
             panel.addView(CheckBox(this).apply {
                 text = "更新一時停止"
                 isChecked = r.paused
@@ -987,6 +995,33 @@ class StoreActivity : Activity() {
                 .setNegativeButton("戻る", null)
                 .setPositiveButton("今回のみ許可") { _, _ -> proceed(true) }
                 .show()
+        }
+    }
+
+    private fun installedAcceptance(r: Registration) {
+        val local = Installation.installed(this, packageName) ?: return
+        val section = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(section)
+        val version = local.version.ifBlank { "（版名未確認）" }
+        executor.execute {
+            val result = runCatching { service.installedAppDateAcceptance(r, local) }
+                .getOrDefault(InstalledAcceptance.Unconfirmed)
+            runOnUiThread {
+                if (isDestroyed || isFinishing || section.parent !== panel) return@runOnUiThread
+                when (result) {
+                    InstalledAcceptance.Current -> Unit
+                    InstalledAcceptance.Unconfirmed -> section.noteText("導入版 $version に対応するReleaseを確認できません。")
+                    is InstalledAcceptance.Saved -> section.addView(Button(this).apply {
+                        isAllCaps = false
+                        text = "導入版 $version の実機検収ポイント"
+                        setOnClickListener {
+                            val current = runCatching { service.savedNotesTarget(result.file) }.getOrNull()
+                            if (current?.key == result.target.key) open(result.file)
+                            else renderPreservingScroll()
+                        }
+                    })
+                }
+            }
         }
     }
 
