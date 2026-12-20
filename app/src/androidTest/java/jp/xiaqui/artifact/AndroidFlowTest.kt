@@ -205,6 +205,58 @@ class AndroidFlowTest {
         }
     }
 
+    @Test fun xizenPlainChangesAndDeviceAcceptanceAppearInBothNotePanelModes() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val source = DistributionSource("xizen-note-fixture", PROVIDER_GITHUB, "https://github.com", 43,
+            "xiaqui/xizen", 0)
+        val binding = ReleaseBinding("github-id|43", 82, 92, "xizen.apk", null)
+        val target = ReleaseNotesTarget("xiaqui/xizen", source, binding, "v2.9.10", "fixture-auth")
+        val body = """
+            ## リリースノート
+            # XIZEN 2.9.10（versionCode 30）BoardのRoll描画軽量化
+            Boardの全配色でRollの投影影を省きます。Color・Dark・Monoの鏡像はRoll中も1パスで描きます。半透明Casinoの深度・色パスは従来どおりです。Tile・FeltではRoll影が出ます。
+            ## Xperia Z3 Tablet Compact・Xperia Z4 Tabletの実機検収
+            1. Z3TCでColor × Boardの通常密度と高密度を試します。
+            2. PauseでTimeを∞に設定してプレイへ戻ります。
+            3. Z4 Tabletでも外観と操作を確認します。
+        """.trimIndent()
+        val result = NoteResult.Available(ReleaseNoteText(body))
+        releaseNoteRequests.remember(target.key, result)
+        val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        androidx.test.core.app.ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            lateinit var activity: MainActivity
+            fun mount(saved: Boolean) {
+                scenario.onActivity {
+                    activity = it
+                    val notes = ReleaseNotePanel(it, "jp.xiaqui.xizen", acceptanceExpanded = saved,
+                        load = { result }) { target }
+                    it.setContentView(android.widget.LinearLayout(it).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        addView(notes.changes)
+                        addView(notes.acceptance)
+                    })
+                    notes.refresh()
+                }
+            }
+            try {
+                for (saved in listOf(false, true)) {
+                    mount(saved)
+                    awaitView(instrumentation, activity, "Boardの全配色でRollの投影影を省きます。Color・Dark・Monoの鏡像はRoll中も1パスで描きます。半透明Casinoの深度・色パスは従来どおりです。Tile・FeltではRoll影が出ます。")
+                    awaitView(instrumentation, activity, "実機検収ポイント ${if (saved) "▲" else "▼"}")
+                    if (!saved) scenario.onActivity {
+                        visibleTexts(it.window.decorView).single { view ->
+                            view.text.toString() == "実機検収ポイント ▼"
+                        }.performClick()
+                    }
+                    awaitView(instrumentation, activity, "3. Z4 Tabletでも外観と操作を確認します。")
+                }
+            } finally {
+                releaseNoteRequests.discard(target.key, result)
+            }
+        }
+    }
+
     @Test fun explicitPrivateSavedInstallHandsOffOnlyOnceAcrossRecreation() {
         org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 24)
         val instrumentation = InstrumentationRegistry.getInstrumentation()

@@ -36,6 +36,73 @@ class ReleaseNotesTest {
         assertEquals("更新後\n- 起動する", sections.acceptance)
     }
 
+    @Test fun xizenReleaseWrapperSeparatesPlainChangesAndDeviceAcceptance() {
+        val body = """
+            Source: ${"a".repeat(40)}
+
+            Package: jp.xiaqui.xizen
+            Version code: 30
+
+            APK SHA-256: ${"b".repeat(64)}
+
+            Reviewed PR: https://github.com/xiaqui/xizen/pull/22
+
+            ## リリースノート
+
+            # XIZEN 2.9.10（versionCode 30）BoardのRoll描画軽量化
+
+            Boardの全配色でRollの投影影を省きます。Color・Dark・Monoの鏡像はRoll中も1パスで描きます。半透明Casinoの深度・色パスは従来どおりです。Tile・FeltではRoll影が出ます。
+
+            ## Xperia Z3 Tablet Compact・Xperia Z4 Tabletの実機検収
+
+            1. Z3TCでColor × Boardの通常密度と高密度を試します。
+            2. PauseでTimeを∞に設定してプレイへ戻ります。
+            3. Z4 Tabletでも外観と操作を確認します。
+        """.trimIndent()
+        val sections = noteSections(ReleaseNoteText(body), "jp.xiaqui.xizen")
+        assertTrue(sections.changes.startsWith("Boardの全配色でRollの投影影を省きます。"))
+        assertEquals("1. Z3TCでColor × Boardの通常密度と高密度を試します。\n" +
+            "2. PauseでTimeを∞に設定してプレイへ戻ります。\n" +
+            "3. Z4 Tabletでも外観と操作を確認します。", sections.acceptance)
+        assertTrue(sections.technical.contains("Reviewed PR:"))
+        assertFalse(sections.changes.contains("Source:"))
+        assertFalse(sections.changes.contains("実機検収"))
+    }
+
+    @Test fun plainReleaseTitleCanSupplyChangesButOrdinaryExternalTextCannot() {
+        val release = """
+            # XIZEN 2.9.10
+
+            - Rollの描画を改善します。
+
+            ## Z3TCの実機検収ポイント
+            - Rollを確認します。
+        """.trimIndent()
+        assertEquals("- Rollの描画を改善します。",
+            noteSections(ReleaseNoteText(release), null).changes)
+        assertEquals("- Rollを確認します。",
+            noteSections(ReleaseNoteText(release), null).acceptance)
+
+        val ordinary = "# お知らせ\n本文です。\n## 運用\n実機検収は未実施です。"
+        assertEquals(NoteSections("", "", ""), noteSections(ReleaseNoteText(ordinary), null))
+        val fenced = "# XIZEN 2.9.10\n```\n## Z3TCの実機検収\n- 誤検出\n```"
+        assertEquals(NoteSections("", "", ""), noteSections(ReleaseNoteText(fenced), null))
+    }
+
+    @Test fun explicitChangesStillWinOverTheReleaseTitleFallback() {
+        val body = """
+            ## リリースノート
+            # App 1.0
+            この説明は採用しません。
+            ## 変更内容
+            - 明示した変更
+            ## Tabletの実機検収
+            - 起動する
+        """.trimIndent()
+        assertEquals(NoteSections("- 明示した変更", "- 起動する", ""),
+            noteSections(ReleaseNoteText(body), null))
+    }
+
     @Test fun classifiesOnlyTheCompleteDeliveryHeaderForTheSamePackage() {
         val body = "Source: " + "a".repeat(40) + "\n\nPackage: example.app\nVersion code: 4\n\nAPK SHA-256: " + "b".repeat(64)
         assertEquals(NoteSections("", "", body), noteSections(ReleaseNoteText(body), "example.app"))

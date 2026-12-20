@@ -422,6 +422,10 @@ internal object AutoUpdates {
 
     fun manualRefresh(context: Context): Boolean {
         val coverage = reserveManualRefresh(context) ?: return false
+        return startReservedManualRefresh(context, coverage)
+    }
+
+    fun startReservedManualRefresh(context: Context, coverage: ManualCoverage): Boolean {
         val app=context.applicationContext
         return try {
             executor.submit {

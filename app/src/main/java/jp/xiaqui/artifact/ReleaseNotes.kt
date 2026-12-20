@@ -20,19 +20,64 @@ private val deliveryHeader = Regex(
     """^Source: [0-9a-fA-F]{40}[ \t]*\n(?:[ \t]*\n)*Package: [A-Za-z0-9_.]+[ \t]*\nVersion code: [0-9]+[ \t]*\n(?:[ \t]*\n)*APK SHA-256: [0-9a-fA-F]{64}[ \t]*(?:\n|$)"""
 )
 private val markdownTitle = Regex("""^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$""")
-private val noteHeadings = setOf("変更内容", "変更点", "実機検収", "実機検収ポイント", "検収ポイント")
+private val changeHeadings = setOf("変更内容", "変更点")
+private val acceptanceHeadings = setOf("実機検収", "実機検収ポイント", "検収ポイント")
+private val deviceAcceptanceHeading = Regex("""^.+の実機検収(?:ポイント)?$""")
+private val reviewedPrHeader = Regex(
+    """^(?:[ \t]*\n)*Reviewed PR: (?:#?[0-9]+|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+)[ \t]*(?:\n|$)"""
+)
+
+private data class NoteHeading(val index: Int, val level: Int, val name: String)
+
+private fun headings(lines: List<String>): List<NoteHeading> {
+    val result = mutableListOf<NoteHeading>()
+    var fence: Char? = null
+    lines.forEachIndexed { index, line ->
+        val trimmed = line.trim()
+        val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
+        if (marker != null && trimmed.takeWhile { it == marker }.length >= 3 &&
+            (fence == null || fence == marker)) {
+            fence = if (fence == null) marker else null
+        } else if (fence == null) {
+            markdownTitle.matchEntire(trimmed)?.let { heading ->
+                result += NoteHeading(index, heading.groupValues[1].length,
+                    heading.groupValues[2].trimEnd(':', '：').trim())
+            }
+        }
+    }
+    return result
+}
+
+private fun acceptanceHeading(name: String, markdown: Boolean) =
+    name in acceptanceHeadings || markdown && deviceAcceptanceHeading.matches(name)
 
 internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSections {
     val input = note.text.replace("\r\n", "\n").replace('\r', '\n')
-    val header = deliveryHeader.find(input)?.takeIf {
+    val coreHeader = deliveryHeader.find(input)?.takeIf {
         packageName != null && it.value.lineSequence().any { line -> line.trim() == "Package: $packageName" }
     }?.value.orEmpty()
+    val reviewed = if (coreHeader.isEmpty()) "" else
+        reviewedPrHeader.find(input.removePrefix(coreHeader))?.value.orEmpty()
+    val header = coreHeader + reviewed
+    val lines = input.removePrefix(header).lines()
+    val markdownHeadings = headings(lines)
+    val wrapper = markdownHeadings.indexOfFirst { it.name == "リリースノート" }
+    val title = when {
+        wrapper >= 0 -> markdownHeadings.drop(wrapper + 1).firstOrNull { it.level == 1 }
+        else -> markdownHeadings.firstOrNull()?.takeIf { first ->
+            first.level == 1 && markdownHeadings.any { it.index > first.index && acceptanceHeading(it.name, true) }
+        }
+    }
+    val fallbackChanges = if (title == null) "" else {
+        val nextHeading = markdownHeadings.firstOrNull { it.index > title.index }
+        lines.subList(title.index + 1, nextHeading?.index ?: lines.size).joinToString("\n").trim()
+    }
     val changes = mutableListOf<String>()
     val acceptance = mutableListOf<String>()
     var section: MutableList<String>? = null
     var sectionLevel = 6
     var fence: Char? = null
-    for (line in input.removePrefix(header).lineSequence()) {
+    for (line in lines) {
         val trimmed = line.trim()
         val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
         if (marker != null && trimmed.takeWhile { it == marker }.length >= 3 && (fence == null || fence == marker)) {
@@ -44,12 +89,8 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
             val heading = markdownTitle.matchEntire(trimmed)
             val name = (heading?.groupValues?.get(2) ?: trimmed).trimEnd(':', '：').trim()
             val level = heading?.groupValues?.get(1)?.length ?: 6
-            if (name in noteHeadings) {
-                section = when (name) {
-                    "変更内容", "変更点" -> changes
-                    "実機検収", "実機検収ポイント", "検収ポイント" -> acceptance
-                    else -> null
-                }
+            if (name in changeHeadings || acceptanceHeading(name, heading != null)) {
+                section = if (name in changeHeadings) changes else acceptance
                 sectionLevel = level
                 continue
             }
@@ -61,7 +102,8 @@ internal fun noteSections(note: ReleaseNoteText, packageName: String?): NoteSect
         }
         section?.add(line)
     }
-    return NoteSections(changes.joinToString("\n").trim(), acceptance.joinToString("\n").trim(), header.trim())
+    return NoteSections(changes.joinToString("\n").trim().ifEmpty { fallbackChanges },
+        acceptance.joinToString("\n").trim(), header.trim())
 }
 
 internal sealed interface NoteResult {
