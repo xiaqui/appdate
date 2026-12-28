@@ -1,3 +1,13 @@
+## PR #39 AppDate 0.9.24/code41 候補
+
+- 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスク `6b32a360-1f6c-83e8-8e6b-522799c3a098`。固定TASKは commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。基点 main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。再開時に作業ツリー、PR、ブランチを照合。
+
+### A 個別の更新確認
+
+- 固定headの実際の個別詳細「更新を確認 / 再試行」を Robolectric（API 28）で操作し、GitHubとForgejoのHTTP接続をfixtureに差し替えて全要求を記録。別登録の既存Releaseキャッシュを用意し、起動時・定期確認を停止。独立した回線確認を混ぜず、個別処理、再描画、保存済み状態のローカル再照合まで確認。
+- 成功、Forgejo 500、再試行成功の3回それぞれで、対象GitHubと対象ForgejoのRelease一覧各1件、対象外0件、追加ノート・Asset一覧・APK本体0件。別登録のキャッシュは一致。APK本体を取得するWi-Fi環境の検収は未実施。既存APKの保存照合はローカルのみであることをコードでも確認。Aの製品コード差分なし。
+- 作業環境に一時Gradle init、fixture、JUnit XMLを保存（`/workspace/scratch/appdate-a.gradle`、`appdate-a-src/IndividualRefreshFixture.kt`、`appdate-a-result.xml`）。`testDebugUnitTest --tests '*IndividualRefreshFixture'`、1件成功・失敗0。
+
 ## PR #38 AppDate 0.9.23/code40
 
 - 発注識別子 `PR38/7886621716/3acaae33f0fef1f83ea7d84d9d6396af4931196a/0.9.23-code40`。[Auto Dev 着手記録](https://github.com/xiaqui/appdate/pull/38#issuecomment-7886667957)と実行履歴を照合し、先行回の終了後に[手動引き継ぎ](https://github.com/xiaqui/appdate/pull/38#issuecomment-7889408563)。Auto Dev が反映済みの実装と保存済み修正を引き継いだ。
