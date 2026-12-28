@@ -36,6 +36,14 @@
 
 - 差戻し後の正式鍵なし再試験は通常JUnit 172件、任意fixture 6件（A 2、B 2、C 2）、配送ツール回帰36件が成功。計装Kotlinコンパイル、debugビルド、lint、差分検査に成功。APKのAndroid Debug署名、0.9.24/code41、minSdk 23、targetSdk 35を再照合した。
 
+### C席正式完了・A席引継ぎ
+
+- 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスクID `6b32a360-1f6c-83e8-8e6b-522799c3a098`、固定TASK commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。Draft PR #39、`work/appdate-python-acceptance`、0.9.24/code41候補。
+- Aの試験記録は `2b2f5ae834772ba0e22a8b3fd3115f37e196cba7`、Bの実装は `9d22c847909342f5b54587311a1dd2bcb9078311`、Cの限定調査は `75ca3fa198a2544f8cfe4f70bb590eeba1b52f43`、差戻し対応は `370f08c0107bcc42ebbebc2fd3657cd4229628ef`。
+- 独立再レビューは完全head `370f08c0107bcc42ebbebc2fd3657cd4229628ef` に対してPASS、P0〜P3の未解決指摘なし。P1は復旧したファイルの内容とSHA・通知状態を整合させた。P2は模擬Wi-Fiの個別APK取得で、失敗時・成功時とも対象外HTTP 0件を確認し、A/B/Cのfixture、再現手順、結果を保存した。[ふわろん本人の独立再レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8160773957)
+- 最終headはこの完了記録を追加した文書のみのコミット。独立再レビューheadとの差分はこのファイルだけで、製品・試験・fixtureの内容が一致するため試験結果を引き継ぐ。通常JUnit 172件、追加fixture 6件、配送ツール回帰36件、計装Kotlinコンパイル、debug APKビルド、lint（0エラー・61警告）、差分検査が成功。debug APKは0.9.24/code41、minSdk 23、targetSdk 35。
+- 実機検収はZ3TC（Android 6）と新OSで、ファイル単位の許可、Downloadの同名上書きとPydroid Recentからの手動再オープン、取消・通信断・権限取消時の既存内容保護と復旧、同じSHAの重複取得・通知抑止、0.9.23からの正式署名版上書きと既存APK登録・PAT・保存状態の保持を確認する。実機の操作と回線、正式署名版からの上書きは未確認。会社Forgejoの一括読取は、許可済み読取経路、会社側バージョン・認証スコープ・HTTP応答の確認条件が揃うまで保留。[実機検収項目](../RELEASE.md)
+
 ## PR #38 AppDate 0.9.23/code40
 
 - 発注識別子 `PR38/7886621716/3acaae33f0fef1f83ea7d84d9d6396af4931196a/0.9.23-code40`。[Auto Dev 着手記録](https://github.com/xiaqui/appdate/pull/38#issuecomment-7886667957)と実行履歴を照合し、先行回の終了後に[手動引き継ぎ](https://github.com/xiaqui/appdate/pull/38#issuecomment-7889408563)。Auto Dev が反映済みの実装と保存済み修正を引き継いだ。
