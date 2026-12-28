@@ -8,6 +8,17 @@
 - 成功、Forgejo 500、再試行成功の3回それぞれで、対象GitHubと対象ForgejoのRelease一覧各1件、対象外0件、追加ノート・Asset一覧・APK本体0件。別登録のキャッシュは一致。APK本体を取得するWi-Fi環境の検収は未実施。既存APKの保存照合はローカルのみであることをコードでも確認。Aの製品コード差分なし。
 - 作業環境に一時Gradle init、fixture、JUnit XMLを保存（`/workspace/scratch/appdate-a.gradle`、`appdate-a-src/IndividualRefreshFixture.kt`、`appdate-a-result.xml`）。`testDebugUnitTest --tests '*IndividualRefreshFixture'`、1件成功・失敗0。
 
+### B 固定SHAのPython検収
+
+- Aの記録 commit `2b2f5ae834772ba0e22a8b3fd3115f37e196cba7`。Bでは既存APKと別のPython登録を追加。登録済みGitHub repoの40桁commit、treeの通常ディレクトリと通常ファイル、blobのサイズとIDを順に照合。取得先はGitHub APIに固定し、個別PAT／共通PAT／匿名の既存順序を使用。平文を取得・照合するだけで実行しない。
+- API 23から同じSAF経路を使用。初回に内部ストレージのDownload直下にある同名ファイルを選び、対象1ファイルの永続読み書き許可を使用する。未作成のファイルは、利用者が同名ファイルを用意してから登録する。確認不能のプロバイダ、異なるファイル名、他フォルダでは保留。広域のストレージ権限の追加なし。
+- 書込前に元データをアプリの非バックアップ領域へ確定し、同じ文書を開き直して読み返しと保存状態の記録まで成功させる。実行中に書込・照合・保存状態の記録に失敗したら元データを戻す。強制終了・書込権取消で復旧不能な場合は退避を残し、同じ文書の再許可と明示復旧を案内する。SAFには他プロセスからも不可分な置換の保証がない。中止は保存開始まで受け付ける。
+- 保存済みのSHAとファイルdigestが一致する場合は通信なし。不一致時の明示再取得が可能。通知はファイル・SHAの通知記録を先に永続化し、通知直前のプロセス強制終了では通知が欠ける可能性がある。成功状態と対象SHAは画面で確認できる。
+- 既存公開0.9.23/code40は公開APK、SHA256SUMS、署名、パッケージ、minSdk 23を照合。0.9.24の既存タグ・公開Releaseなしを再確認し、候補0.9.24/code41に更新。既存のAPK登録・認証・保存・署名設定と配送定義はそのまま。正式署名付き上書きの端末結果とPydroid Recentは検収待ち。
+- HTTP／保存の単体fixtureは、本物のPATやリポジトリを使わず、固定パス、SHA、個別・共通・匿名認証、誤内容、転送、中止、書込・読返し・状態記録の失敗と復旧を確認。Robolectric API 23／35の模擬DocumentsProviderで、選択URIの永続許可、HTTP 500での既存内容保護、同名の保存、成功通知、サービス再生成後の再取得・再通知抑止、破損復旧、権限取消を確認。ホスト側ファイルでOSのfstat・pwrite・ftruncateを模擬したため、実DocumentsProviderと物理端末での動作は未確認。ログとXMLは `/workspace/scratch/appdate-b-evidence/` に保存。
+
+- B候補のGitHub・保存回帰を含め、通常JUnit 171件と模擬Android 3件（A 1件、B 2件）を同時に実行し、174件成功。配送ツールのローカル回帰36件成功。通常構成の最終ビルド／lintは別コマンドで照合。
+
 ## PR #38 AppDate 0.9.23/code40
 
 - 発注識別子 `PR38/7886621716/3acaae33f0fef1f83ea7d84d9d6396af4931196a/0.9.23-code40`。[Auto Dev 着手記録](https://github.com/xiaqui/appdate/pull/38#issuecomment-7886667957)と実行履歴を照合し、先行回の終了後に[手動引き継ぎ](https://github.com/xiaqui/appdate/pull/38#issuecomment-7889408563)。Auto Dev が反映済みの実装と保存済み修正を引き継いだ。

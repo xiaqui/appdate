@@ -27,6 +27,7 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/>
         </provider>
         <activity android:name=".SavedActivity" android:exported="false"/>
+        <activity android:name=".PythonAcceptanceActivity" android:exported="false"/>
         <activity android:name=".StoreActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/>
