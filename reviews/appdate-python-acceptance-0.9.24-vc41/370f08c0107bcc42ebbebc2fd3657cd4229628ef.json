@@ -1,0 +1,14 @@
+{
+  "seat": "C",
+  "order_id": "appdate-python-acceptance-0.9.24-vc41",
+  "pr": 39,
+  "task_id": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "turn_id": "01a2bdf5-c466-7750-8c81-fdce2c8d1e74",
+  "review_comment": 8160747142,
+  "head": "370f08c0107bcc42ebbebc2fd3657cd4229628ef",
+  "task_commit": "e34120d5b3ecc9b389dadfe105c19dd43bca151e",
+  "task_blob": "3f5b580b4dff934516a8e3a7a2f8141a8ccaee50",
+  "prior_review_result": "334c829e7ab689d5beff337c98c52a0cf99cc763",
+  "claim": "6b12d51c-02ef-11f2-81ce-cb0ca6bf9f48",
+  "time": "2026-12-28T18:50:00.478Z"
+}
