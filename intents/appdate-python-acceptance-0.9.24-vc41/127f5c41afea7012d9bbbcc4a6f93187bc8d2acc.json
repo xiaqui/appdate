@@ -1,0 +1,13 @@
+{
+  "order": "appdate-python-acceptance-0.9.24-vc41",
+  "pr": 39,
+  "head": "127f5c41afea7012d9bbbcc4a6f93187bc8d2acc",
+  "base": "bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0",
+  "reviewed_head": "370f08c0107bcc42ebbebc2fd3657cd4229628ef",
+  "review_comment": 8160773957,
+  "completion_comment": 8160815984,
+  "task": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "merge_ref": "a2cc3bd11925d3b64892a1018f7e1c1d32a3f5d5",
+  "review_result": "PASS",
+  "version": 41
+}
