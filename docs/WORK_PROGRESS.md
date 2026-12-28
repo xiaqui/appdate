@@ -5,7 +5,7 @@
 ### A 個別の更新確認
 
 - 固定headの実際の個別詳細「更新を確認 / 再試行」を Robolectric（API 28）で操作し、GitHubとForgejoのHTTP接続をfixtureに差し替えて全要求を記録。別登録の既存Releaseキャッシュを用意し、起動時・定期確認を停止。独立した回線確認を混ぜず、個別処理、再描画、保存済み状態のローカル再照合まで確認。
-- 成功、Forgejo 500、再試行成功の3回それぞれで、対象GitHubと対象ForgejoのRelease一覧各1件、対象外0件、追加ノート・Asset一覧・APK本体0件。別登録のキャッシュは一致。APK本体を取得するWi-Fi環境の検収は未実施。既存APKの保存照合はローカルのみであることをコードでも確認。Aの製品コード差分なし。
+- 成功、Forgejo 500、再試行成功の3回それぞれで、対象GitHubと対象ForgejoのRelease一覧各1件、対象外0件、追加ノート・Asset一覧・APK本体0件。別登録のキャッシュは一致。初回はAPK本体を取得する回線条件を含めなかった。差戻し後の模擬Wi-Fiでの結果を後述する。既存APKの保存照合はローカルのみであることをコードでも確認。Aの製品コード差分なし。
 - 作業環境に一時Gradle init、fixture、JUnit XMLを保存（`/workspace/scratch/appdate-a.gradle`、`appdate-a-src/IndividualRefreshFixture.kt`、`appdate-a-result.xml`）。`testDebugUnitTest --tests '*IndividualRefreshFixture'`、1件成功・失敗0。
 
 ### B 固定SHAのPython検収
@@ -26,6 +26,15 @@
 - 現行ページングは応答が50件または `Link` に `rel="next"` がある場合に次ページへ進む。50件すべて他ownerでも続き、50件未満＋nextでも続くことをfixtureで確認した。上限が50未満で `Link` が届かない構成は未確認で、`X-Total-Count` 単独では現行クライアントは続行しない。既存仕様の会社固有の再現根拠はない。[ForgejoのAPIページング](https://forgejo.org/docs/latest/user/api/usage/#pagination)
 - HTTP 403は既存PATを用いた「repo URL / owner/repoを手動登録」で個別読取へ移れる。fixtureでは同一の人工PATで一覧403→個別200を確認し、401・429・500も403と区別した。C限定fixture 2件成功。人工応答の再現用ソースと結果は `/workspace/scratch/appdate-a-src/ForgejoScopeFixture.kt`、`/workspace/scratch/appdate-c-evidence/` に保存。
 - 会社で判定するには、承認済みの既存読取接続において、会社のForgejo版、対象ownerの可視性、既存トークンの読取スコープ、両GETのHTTP状態、一括応答の `Link` と `X-Total-Count` を、トークン値・社内URLなしで確認する必要がある。提供条件がないため会社での一括実用確認は保留。現行の個別登録を継続利用できる。Cの製品変更、会社側のアクセス試行、PATや権限の変更は未実施。
+
+### 独立レビュー差戻し後の確認
+
+- [ふわろんの差戻し](https://github.com/xiaqui/appdate/pull/39#issuecomment-8160539602) の対象は `75ca3fa198a2544f8cfe4f70bb590eeba1b52f43`。P1は、保存状態記録後・退避解除前に中断したケースを修正。退避中は登録画面でSHAを表示せず、復旧対象と記録済みdigestが異なる場合は書き戻し前にSHAとdigestを永続的に解除する。復旧対象と一致する状態は保持する。復旧は新しい準備完了通知を発行せず、不一致時はファイルの既存表示通知を取り消す。過去に通知したSHAの重複防止記録を保持する。
+- API 23／35の模擬環境で、新しい内容・SHAの永続記録と古い退避を種に別サービス・画面を再生成。復旧前のSHA非表示、旧内容への復旧とSHA・digestの解除、失敗した保存の再取得が必要なこと、以前通知したSHAの再通知抑止、未通知SHAの保存成功時1回通知を確認した。状態の永続記録に失敗する模擬では、ファイルの変更前に停止し、退避が残ることを単体試験した。
+- P2は自動取得ON・適格な模擬Wi-Fiで個別更新と同じ `checkAndSave` のAPK取得を匿名HTTP fixtureで検証。失敗（APK 500）と再試行成功の各回で、対象のRelease一覧1件・APK本体1件・対象外0件。失敗回に保存なし、成功回の保存APKのSHA-256はdebug APKと一致し、別登録のキャッシュは両回とも一致した。パッケージマネージャーと回線を模擬し、Aの製品コードは変更なし。
+- [A/B/Cの再現ソースと手順](verification/appdate-0924/README.md) と [JUnit由来の結果一覧](verification/appdate-0924/fixture-results.json) を保存。Cの会社側条件不足による一括確認保留は継続。実機DocumentsProviderとPydroid Recent、実回線、正式署名版からの上書きは未確認。
+
+- 差戻し後の正式鍵なし再試験は通常JUnit 172件、任意fixture 6件（A 2、B 2、C 2）、配送ツール回帰36件が成功。計装Kotlinコンパイル、debugビルド、lint、差分検査に成功。APKのAndroid Debug署名、0.9.24/code41、minSdk 23、targetSdk 35を再照合した。
 
 ## PR #38 AppDate 0.9.23/code40
 

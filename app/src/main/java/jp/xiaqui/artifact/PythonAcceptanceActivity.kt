@@ -56,7 +56,8 @@ class PythonAcceptanceActivity : Activity() {
         for (entry in downloads.registrations()) {
             val source = entry.source
             label("Download/${source.name}\n${source.repo} · ${source.path}", selectable = true)
-            if (entry.commit.isNotEmpty()) label("保存済みSHA\n${entry.commit}", selectable = true)
+            if (entry.recoveryPending) label("中断した保存の復旧待ち")
+            else if (entry.commit.isNotEmpty()) label("保存済みSHA\n${entry.commit}", selectable = true)
             button("commit SHAを指定して取得") { fetch(entry) }
             button("保存先を選び直す") { picker(source) }
             button("中断した保存を復旧") {

@@ -72,9 +72,11 @@ internal interface PythonBackup {
     fun clear()
 }
 
-internal fun recoverPython(target: PythonTarget, backup: PythonBackup): Boolean {
+internal fun recoverPython(target: PythonTarget, backup: PythonBackup,
+    beforeRestore: (ByteArray) -> Unit = {}): Boolean {
     val previous = backup.read() ?: return false
     try {
+        beforeRestore(previous)
         if (!target.read().contentEquals(previous)) {
             target.write(previous)
             if (!target.read().contentEquals(previous)) throw ImportFailure("退避内容と一致しません。")
@@ -87,7 +89,7 @@ internal fun recoverPython(target: PythonTarget, backup: PythonBackup): Boolean 
 }
 
 internal fun replacePython(target: PythonTarget, backup: PythonBackup, previous: ByteArray, verified: ByteArray,
-    remember: () -> Unit = {}) {
+    beforeRestore: (ByteArray) -> Unit = {}, remember: () -> Unit = {}) {
     if (!target.read().contentEquals(previous))
         throw ImportFailure("取得中にDownloadファイルが変更されました。内容を確認してから再試行してください。")
     if (previous.contentEquals(verified)) {
@@ -100,7 +102,7 @@ internal fun replacePython(target: PythonTarget, backup: PythonBackup, previous:
         if (!target.read().contentEquals(verified)) throw ImportFailure("保存した内容を照合できませんでした。")
         remember()
     } catch (error: Exception) {
-        recoverPython(target, backup)
+        recoverPython(target, backup, beforeRestore)
         throw error
     }
     backup.clear()

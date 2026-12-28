@@ -23,7 +23,7 @@ import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 
 internal data class PythonRegistration(val source: PythonSource, val uri: Uri,
-    val commit: String = "", val digest: String = "")
+    val commit: String = "", val digest: String = "", val recoveryPending: Boolean = false)
 
 internal const val PYTHON_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 private const val PYTHON_CHANNEL = "python-acceptance"
@@ -41,9 +41,17 @@ internal class PythonDownloads(context: Context,
     private val resolver = app.contentResolver
     private val prefs = app.getSharedPreferences("python-acceptance-v1", Context.MODE_PRIVATE)
 
-    fun registrations(): List<PythonRegistration> = prefs.all.keys.asSequence()
-        .filter { it.startsWith("file:") }.mapNotNull { registration(it.removePrefix("file:")) }
-        .sortedBy { it.source.key }.toList()
+    fun registrations(): List<PythonRegistration> = synchronized(lock) {
+        prefs.all.keys.asSequence()
+            .filter { it.startsWith("file:") }.mapNotNull { registration(it.removePrefix("file:")) }
+            .map { entry ->
+                val file = backupFile(entry.source)
+                if (file.exists() || File("${file.path}.bak").exists())
+                    entry.copy(commit = "", digest = "", recoveryPending = true)
+                else entry
+            }
+            .sortedBy { it.source.key }.toList()
+    }
 
     private fun registration(key: String): PythonRegistration? {
         val raw = prefs.getString("file:$key", null) ?: return null
@@ -111,10 +119,13 @@ internal class PythonDownloads(context: Context,
         if (!valid) throw ImportFailure("Downloadの同名ファイルを確認できません。保存先を選び直してください。")
     }
 
+    private fun backupFile(source: PythonSource): File = File(File(app.noBackupFilesDir, "python-recovery"),
+        pythonDigest(source.key.toByteArray(Charsets.UTF_8)))
+
     private fun backup(source: PythonSource): PythonBackup {
-        val root = File(app.noBackupFilesDir, "python-recovery")
-        val key = pythonDigest(source.key.toByteArray(Charsets.UTF_8))
-        val file = AtomicFile(File(root, key))
+        val destination = backupFile(source)
+        val root = checkNotNull(destination.parentFile)
+        val file = AtomicFile(destination)
         return object : PythonBackup {
             override fun read(): ByteArray? {
                 val input = try {
@@ -150,7 +161,18 @@ internal class PythonDownloads(context: Context,
     fun recover(entry: PythonRegistration): Boolean = synchronized(lock) {
         val current = verifyCurrent(entry)
         verifyDocument(current.source, current.uri)
-        recoverPython(DocumentPythonTarget(resolver, current.uri), backup(current.source))
+        recoverPython(DocumentPythonTarget(resolver, current.uri), backup(current.source)) { previous ->
+            reconcileRestoredContent(current, previous)
+        }
+    }
+
+    private fun reconcileRestoredContent(entry: PythonRegistration, previous: ByteArray) {
+        val stored = verifyCurrent(entry)
+        if (stored.commit.isEmpty() && stored.digest.isEmpty()) return
+        if (stored.commit.isNotEmpty() && stored.digest == pythonDigest(previous)) return
+        // Clear the claim durably before the file changes, even if recovery is interrupted again.
+        NotificationManagerCompat.from(app).cancel("python:${stored.source.key}", 1)
+        remember(stored.copy(commit = "", digest = ""))
     }
 
     fun fetch(entry: PythonRegistration, rawCommit: String, cancellation: PythonCancellation): String {
@@ -183,7 +205,9 @@ internal class PythonDownloads(context: Context,
             verifyDocument(current.source, current.uri)
             cancellation.beginSave()
             val saved = current.copy(commit = pinned, digest = pythonDigest(verified))
-            replacePython(target, journal, previous, verified) { remember(saved) }
+            replacePython(target, journal, previous, verified, beforeRestore = {
+                reconcileRestoredContent(current, it)
+            }) { remember(saved) }
             ready(saved, alreadySaved = false)
         }
     }

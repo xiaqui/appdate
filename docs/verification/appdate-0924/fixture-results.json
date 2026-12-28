@@ -1,0 +1,46 @@
+[
+  {
+    "suite": "jp.xiaqui.artifact.IndividualRefreshFixture",
+    "tests": [
+      {
+        "name": "selectedProvidersOnlyOnSuccessAndRetry",
+        "status": "passed"
+      }
+    ]
+  },
+  {
+    "suite": "jp.xiaqui.artifact.IndividualApkWifiFixture",
+    "tests": [
+      {
+        "name": "selectedApkTransferFailsThenSucceedsOnceWithoutOtherHttp",
+        "status": "passed"
+      }
+    ]
+  },
+  {
+    "suite": "jp.xiaqui.artifact.PythonDownloadsFixture",
+    "tests": [
+      {
+        "name": "verifiesSaveDeduplicatesAfterReopenAndKeepsGrantNarrow[23]",
+        "status": "passed"
+      },
+      {
+        "name": "verifiesSaveDeduplicatesAfterReopenAndKeepsGrantNarrow",
+        "status": "passed"
+      }
+    ]
+  },
+  {
+    "suite": "jp.xiaqui.artifact.ForgejoScopeFixture",
+    "tests": [
+      {
+        "name": "deniedEnumerationKeepsTheSameTokenForDirectRepositoryLookup",
+        "status": "passed"
+      },
+      {
+        "name": "followsFullPageAndNextRelationBeforeApplyingOwnerFilter",
+        "status": "passed"
+      }
+    ]
+  }
+]

@@ -177,6 +177,24 @@ class PythonAcceptanceTest {
         assertNull(backup.read())
     }
 
+    @Test fun recoveryWaitsUntilTheSavedStateCanBeReconciled() {
+        val previous = "normal test.py".toByteArray()
+        val target = SavedFile(body)
+        val backup = Backup().apply { save(previous) }
+        assertThrows(ImportFailure::class.java) {
+            recoverPython(target, backup) { throw IOException("fixture persisted state failure") }
+        }
+        assertEquals(0, target.writes)
+        assertArrayEquals(body, target.bytes)
+        assertArrayEquals(previous, backup.read())
+        assertTrue(recoverPython(target, backup) { bytes ->
+            assertArrayEquals(previous, bytes)
+            assertEquals(0, target.writes)
+        })
+        assertArrayEquals(previous, target.bytes)
+        assertNull(backup.read())
+    }
+
     @Test fun permissionLossKeepsRecoveryBytesForAnotherAttempt() {
         val original = "normal test.py".toByteArray()
         val file = SavedFile(original)
