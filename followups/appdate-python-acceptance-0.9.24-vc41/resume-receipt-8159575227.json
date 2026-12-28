@@ -1,0 +1,13 @@
+{
+  "seat": "C",
+  "repo": "xiaqui/appdate",
+  "pr": 39,
+  "order_id": "appdate-python-acceptance-0.9.24-vc41",
+  "hold_comment_id": 8159575227,
+  "resume_claim": "673382b72109bba54f0eab239a4886bfc168a13b",
+  "task_id": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "turn_id": "01a2bde1-506d-7252-931a-822e52bac073",
+  "admission": "started",
+  "observed_status": "inProgress",
+  "note": "same task continuation explicitly requested; no new task; native start route still unconfirmed"
+}
