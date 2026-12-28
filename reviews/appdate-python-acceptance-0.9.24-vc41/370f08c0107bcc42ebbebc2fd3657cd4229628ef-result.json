@@ -1,0 +1,13 @@
+{
+  "order_id": "appdate-python-acceptance-0.9.24-vc41",
+  "pr": 39,
+  "review_head": "370f08c0107bcc42ebbebc2fd3657cd4229628ef",
+  "review_claim": "8406929def644f63fe8e7a354e8e36407a50326a",
+  "review_comment": 8160773957,
+  "decision": "PASS",
+  "unresolved_p0_p3": 0,
+  "task_id": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "finalization_turn": "01a2bdfd-bde2-707c-8d9f-0b8abc10ec58",
+  "admission": "started",
+  "state": "inProgress"
+}
