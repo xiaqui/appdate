@@ -17,7 +17,15 @@
 - 既存公開0.9.23/code40は公開APK、SHA256SUMS、署名、パッケージ、minSdk 23を照合。0.9.24の既存タグ・公開Releaseなしを再確認し、候補0.9.24/code41に更新。既存のAPK登録・認証・保存・署名設定と配送定義はそのまま。正式署名付き上書きの端末結果とPydroid Recentは検収待ち。
 - HTTP／保存の単体fixtureは、本物のPATやリポジトリを使わず、固定パス、SHA、個別・共通・匿名認証、誤内容、転送、中止、書込・読返し・状態記録の失敗と復旧を確認。Robolectric API 23／35の模擬DocumentsProviderで、選択URIの永続許可、HTTP 500での既存内容保護、同名の保存、成功通知、サービス再生成後の再取得・再通知抑止、破損復旧、権限取消を確認。ホスト側ファイルでOSのfstat・pwrite・ftruncateを模擬したため、実DocumentsProviderと物理端末での動作は未確認。ログとXMLは `/workspace/scratch/appdate-b-evidence/` に保存。
 
-- B候補のGitHub・保存回帰を含め、通常JUnit 171件と模擬Android 3件（A 1件、B 2件）を同時に実行し、174件成功。配送ツールのローカル回帰36件成功。通常構成の最終ビルド／lintは別コマンドで照合。
+- B候補のGitHub・保存回帰を含め、通常JUnit 171件と模擬Android 3件（A 1件、B 2件）を同時に実行し、174件成功。配送ツールのローカル回帰36件成功。通常構成でも `testDebugUnitTest` 171件成功、`compileDebugAndroidTestKotlin`、`assembleDebug`、`lintDebug` 成功。生成APKはAndroid Debug署名で、0.9.24/code41、`jp.xiaqui.artifact.store.preview`、minSdk 23 / targetSdk 35を確認。
+
+### C 会社Forgejoの一括読取
+
+- Bの製品変更 commit `9d22c847909342f5b54587311a1dd2bcb9078311`。
+- 一括経路は `GET /api/v1/user/repos?limit=50&page=N` を呼び、応答を設定ownerで絞る。その後、候補のReleaseをrepo別に確認する。一覧は `read:user`、repoメタデータとReleaseは `read:repository` と対象の閲覧権限が必要。Forgejo公式文書の特定repo限定トークンには `read:user` を付与できないため、個別読取に使える既存PATでも一括が403になる条件がある。会社側のバージョンと当該403の実際の原因は未確認。[Forgejoのトークンスコープ](https://forgejo.org/docs/v17.0/user/authentication/token-scope/)
+- 現行ページングは応答が50件または `Link` に `rel="next"` がある場合に次ページへ進む。50件すべて他ownerでも続き、50件未満＋nextでも続くことをfixtureで確認した。上限が50未満で `Link` が届かない構成は未確認で、`X-Total-Count` 単独では現行クライアントは続行しない。既存仕様の会社固有の再現根拠はない。[ForgejoのAPIページング](https://forgejo.org/docs/latest/user/api/usage/#pagination)
+- HTTP 403は既存PATを用いた「repo URL / owner/repoを手動登録」で個別読取へ移れる。fixtureでは同一の人工PATで一覧403→個別200を確認し、401・429・500も403と区別した。C限定fixture 2件成功。人工応答の再現用ソースと結果は `/workspace/scratch/appdate-a-src/ForgejoScopeFixture.kt`、`/workspace/scratch/appdate-c-evidence/` に保存。
+- 会社で判定するには、承認済みの既存読取接続において、会社のForgejo版、対象ownerの可視性、既存トークンの読取スコープ、両GETのHTTP状態、一括応答の `Link` と `X-Total-Count` を、トークン値・社内URLなしで確認する必要がある。提供条件がないため会社での一括実用確認は保留。現行の個別登録を継続利用できる。Cの製品変更、会社側のアクセス試行、PATや権限の変更は未実施。
 
 ## PR #38 AppDate 0.9.23/code40
 
