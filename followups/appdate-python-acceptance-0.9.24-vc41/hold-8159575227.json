@@ -1,0 +1,15 @@
+{
+  "seat": "C",
+  "repository": "xiaqui/appdate",
+  "pr": 39,
+  "order_id": "appdate-python-acceptance-0.9.24-vc41",
+  "hold_comment_id": 8159575227,
+  "task_id": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "turn_id": "01a2bdce-3c62-7060-b8fc-c17fe44f8c07",
+  "task_commit": "e34120d5b3ecc9b389dadfe105c19dd43bca151e",
+  "head": "e34120d5b3ecc9b389dadfe105c19dd43bca151e",
+  "stage": "A",
+  "status": "held_by_coordinator_native_codex_route_unverified",
+  "details": "AppDate runtime connected; initial checkout and existing test/compile checked, fixture prepared in task workspace only, actual A HTTP result unverified; B/C unstarted; no product change, commit, push or approval pending. Existing execution listing product=Dot.",
+  "resume": "none until President confirms a verified native Codex route and the prior task/lock reconciliation"
+}
