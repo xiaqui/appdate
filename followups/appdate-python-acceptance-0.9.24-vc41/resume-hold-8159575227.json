@@ -1,0 +1,15 @@
+{
+  "seat": "C",
+  "repo": "xiaqui/appdate",
+  "pr": 39,
+  "order_id": "appdate-python-acceptance-0.9.24-vc41",
+  "hold_comment_id": 8159575227,
+  "task_id": "6b32a360-1f6c-83e8-8e6b-522799c3a098",
+  "prior_turn_id": "01a2bdce-3c62-7060-b8fc-c17fe44f8c07",
+  "fixed_task_commit": "e34120d5b3ecc9b389dadfe105c19dd43bca151e",
+  "head": "e34120d5b3ecc9b389dadfe105c19dd43bca151e",
+  "requested_at": "2026-12-28T18:16:57Z",
+  "claim_id": "Sentinel_ae9f55e94f0881919e68b23791b9c820",
+  "scope": "same existing AppDate task only; no new dispatch",
+  "evidence": "prior turn completed, PR unchanged open, guard and receipt matched, existing task visible in Codex interface with GPT-6.2 Sol Medium and prior AppDate environment connection succeeded, user requested AppDate continuation; CLI native new-start route remains unverified"
+}
