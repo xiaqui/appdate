@@ -1,0 +1,11 @@
+{
+  "repo": "xiaqui/appdate",
+  "pr": 39,
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "head": "5cd9a8c298af53a2c913d9f68239f27771246fc7",
+  "review": "47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b",
+  "review_comment": 8182394724,
+  "complete": 8188506774,
+  "merge_ref": "4e899dd0443201482a6dcc444e01253fe3f99d86",
+  "conclusion": "PASS"
+}
