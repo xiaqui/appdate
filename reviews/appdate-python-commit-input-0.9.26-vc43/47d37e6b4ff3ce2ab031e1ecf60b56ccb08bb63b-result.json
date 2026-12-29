@@ -1,0 +1,16 @@
+{
+  "seat": "C",
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "head": "47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b",
+  "claim": "dc4b0a9d0650c9cc48d009fc766ffecb8a38b873",
+  "request": 8182358712,
+  "review_comment": 8182394724,
+  "decision": "PASS",
+  "p0": 0,
+  "p1": 0,
+  "p2": 0,
+  "p3": 0,
+  "task_id": "6b336e16-c5cc-83e8-9303-ce08302250fd",
+  "reviewer": "ふわろん",
+  "time": "2026-12-29T10:26:28.308Z"
+}
