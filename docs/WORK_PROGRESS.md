@@ -1,3 +1,17 @@
+## PR #39 AppDate 0.9.25/code42 候補・独立レビュー依頼前の記録
+
+- 発注 `appdate-python-acceptance-fix-0.9.25-vc42`、receipt実タスク `6b3343be-7298-83e8-84b6-71b9c0cfd0ea`。固定TASK commit `77b6be75b8a255c71b7a55267d4383f321218ec7` / blob `5001559d406e86ebaf36d2ea31028e23d281cf63`。main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`、旧配送タグ `127f5c41afea7012d9bbbcc4a6f93187bc8d2acc` との差は開始時TASKのみ。PRのopen・Draft・branch、管理branchのlock、guard、receiptを照合。ローカルの既存branch workを保持するため、originから取得した固定headをdetached checkoutし同じ作業branchへpush。
+- 最新通常Releaseの0.9.24 APKの署名検証、公開digestとの一致、package、code41、minSdk23を確認。0.9.25タグなし、公開Releaseのタグ照会404、履歴にcode42設定なし。
+- `c21ef7f584af256b74f7f166c009008f48575794` 一覧修正。旧版で、登録前に開いた代替画面が保存後も空のままになる条件をAPI 23・35で再現。文書と再読込したSHAが一致し、画面のSHA検査が両方で失敗。旧画面だけに完了を返し、他画面は永続化の変更を購読していなかった。取得中にも一覧を隠していた。開始時の再読込と表示中の変更反映、件数表示を追加。実機報告の原因がこれに限定されるかは未確定。
+- `38e8447b38633c05f1a138581787b208a23b134a` 初回は取得元とSHAを確定し、既存の認証・Git照合が通ってから新規作成／既存上書きのSAFを開く。保存先と許可を確認し、復旧用に先に登録先を記録、退避・書込・再読込後にSHAとdigestを確定。失敗時は復旧に必要な行を保持。v1の形式と通知履歴を継続。取得済みバイト列は画面回転時にメモリで保持し、OS選択中のプロセス終了で失われれば書き込まず再試行を案内。
+
+### 軽量試験
+
+- JDK 17、Gradle 8.9、SDK 35。既存環境のactivateとキャッシュを使用。追加の模擬Android依存は既存fixtureのRobolectric 4.14.1と対応SDK JARのみ。ホームへのロック書込不可を回避するためJARを一時領域に置いてオフライン実行。
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest --tests '*PythonDownloadsFixture' --tests '*Individual*Fixture'` 10件成功、失敗・除外0。[Pythonの試験コード](verification/appdate-0924/PythonDownloadsFixture.kt) でAPI 23／35各4件。登録フォームで3項目入力、新規作成／既存上書き、OS選択要求と模擬応答、直後の一覧、次のSHAだけで更新、画面再生成を確認。選択取消、別フォルダ・連番、同名の既存内容と別取得元、HTTP 500、blob通信断、権限失効、v1直接読込、退避からの復旧、SHAと通知抑止も確認。API 28の個別APK詳細と模擬Wi-Fiの失敗→再試行は各1件成功、対象外HTTP 0。
+- `gradle --offline testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug lintDebug` 通常JUnit 172件成功、失敗・除外0。計装Kotlinコンパイル・debugビルド成功、lintはエラー0・警告63件。debug APKはAndroid Debug署名、jp.xiaqui.artifact.store.preview、0.9.25/code42、minSdk23、targetSdk35。`python3 -m unittest discover -s tools` ローカル回帰36件成功。正式鍵・CI・配送の使用なし。
+- 未確認は実機のOS選択／永続許可、プロセス・端末再起動、実通信、通知、Pydroid Recent、正式版への上書き。試験はHTTP・DocumentsProvider・ファイル操作を模擬。SAFでOSがURI返却前に作る空文書は残る場合がある。場所と名前を照合できない場合は書込・削除をしない。実機手順は [RELEASE.md](../RELEASE.md)。独立レビュー待ち。旧発注の承認・試験結果は今回に転用しない。
+
 ## PR #39 AppDate 0.9.24/code41 候補
 
 - 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスク `6b32a360-1f6c-83e8-8e6b-522799c3a098`。固定TASKは commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。基点 main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。再開時に作業ツリー、PR、ブランチを照合。
