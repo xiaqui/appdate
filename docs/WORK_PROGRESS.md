@@ -1,3 +1,16 @@
+## PR #39 AppDate 0.9.26/code43 候補・ふわろん本人の独立レビュー待ち
+
+- 発注 `appdate-python-commit-input-0.9.26-vc43`、実タスク `6b336e16-c5cc-83e8-9303-ce08302250fd`。[起動](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179299681)・[受領](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179373578)と管理branchのlock、guard、receiptを照合。固定TASK commit `0fe8b09e34257c96434fd5ff9133196dc49cac5d` / blob `ee203fa8945edf1f249302075aa1212de810ef03`。open Draft、`work/appdate-python-acceptance`、main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。配送済み `d448701cecd2a327a579ed023a070b1806a8af39` から開始時の差はTASKのみ。ローカルwork保持のためdetached HEADから対象branchに限定してpush。
+- 最新通常Release v0.9.25のAPKは公開SHA-256と一致し署名検証成功、code42・minSdk23。v0.9.26タグなし、Release照会404、取得済み履歴でcode43使用なし。既存のJDK17・Gradle8.9・SDK35とキャッシュを再利用。模擬試験の不足依存とRobolectric用API 23／28／35のJARを取得。
+- `beb7d35e925283051af92e31df66f771ce749421` で両画面の入力を共通化。短縮時のみ登録repoの `GET /repos/{owner}/{repo}/commits/{prefix}` でSHA本文を要求し、完全長と先頭一致を確認。公開済み `d448701` を匿名照会して完全SHA応答を確認。曖昧性の判定はGitHub APIに依存。入力URLは開かず、既存の完全SHA固定検証・認証・復旧・保存形式を維持。一覧と展開通知に保存済みSHA-256を追加。`ce02de1d886bb8ddfb05900a52012b998a99d9aa` でURL前後の空白も拒否し、両画面でのエラーからの再入力を検証。
+
+### 軽量試験と未確認事項
+
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`。JUnit XML集計198件成功、失敗・除外0（通常174件を含む）。[入力・API試験](../app/src/test/java/jp/xiaqui/artifact/PythonAcceptanceTest.kt)で全長7〜40、大小文字、別host・repo・userInfo・パス・不正形式、固定API・認証、転送、拒否、不一致を確認。
+- [PythonDownloadsFixture](verification/appdate-0924/PythonDownloadsFixture.kt) はAPI 23／35各10件。初回と一覧の3形式、新規・同名上書き、保存SHAとdigestの再読込・表示・通知、404／422／500・応答不一致・照会中止で既存内容と登録を保全、成功通知なし。重複時は完全SHAのURLで通信0、短縮URLで照会1回、再通知なし。旧登録、権限失効、部分書込・中断復旧も回帰。API 28のAPK個別詳細と模擬Wi-Fi取得各1件、Forgejo 2件成功。
+- 通常構成の `gradle --offline testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug lintDebug` 成功。JUnit 174件成功、失敗・除外0、lintエラー0・警告63。debug APKはAndroid Debug署名、jp.xiaqui.artifact.store.preview、0.9.26/code43、minSdk23・targetSdk35。`python3 -m unittest discover -s tools` 36件成功。
+- 実機のSAF・永続許可、端末再起動、通知、Pydroid Recent、正式版への上書き、実PAT、実回線上の曖昧SHAや通信断は未確認。アプリのHTTPと文書操作は模擬。[実機検収手順](../RELEASE.md)。正式鍵・重CI・配送・mergeは未実施。本人レビューまで停止。
+
 ## PR #39 AppDate 0.9.25/code42 候補・独立レビュー依頼前の記録
 
 - 発注 `appdate-python-acceptance-fix-0.9.25-vc42`、receipt実タスク `6b3343be-7298-83e8-84b6-71b9c0cfd0ea`。固定TASK commit `77b6be75b8a255c71b7a55267d4383f321218ec7` / blob `5001559d406e86ebaf36d2ea31028e23d281cf63`。main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`、旧配送タグ `127f5c41afea7012d9bbbcc4a6f93187bc8d2acc` との差は開始時TASKのみ。PRのopen・Draft・branch、管理branchのlock、guard、receiptを照合。ローカルの既存branch workを保持するため、originから取得した固定headをdetached checkoutし同じ作業branchへpush。
