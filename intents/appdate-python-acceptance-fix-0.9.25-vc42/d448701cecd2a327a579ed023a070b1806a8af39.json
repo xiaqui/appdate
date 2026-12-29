@@ -1,0 +1,17 @@
+{
+  "seat": "A",
+  "order": "appdate-python-acceptance-fix-0.9.25-vc42",
+  "pr": 39,
+  "head": "d448701cecd2a327a579ed023a070b1806a8af39",
+  "main": "bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0",
+  "merge_ref": "b79d33b54d2e2e1b548db89bbe7eefe35519d1d8",
+  "tree": "fa8774cd4c2cb263dae9d8a831ae71ef98233f1c",
+  "fixed_task": "77b6be75b8a255c71b7a55267d4383f321218ec7",
+  "receipt": "36955a2b446ab7868e297389a341351a513a794b",
+  "task_id": "6b3343be-7298-83e8-84b6-71b9c0cfd0ea",
+  "independent_review": 8178335685,
+  "complete": 8178365548,
+  "decision": "PASS",
+  "version": "0.9.25",
+  "code": 42
+}
