@@ -87,9 +87,9 @@ internal class PythonDownloads(context: Context,
     }
 
     fun prepare(source: PythonSource, commit: String, cancellation: PythonCancellation): PreparedPython {
-        val pinned = pythonCommit(commit)
         cancellation.check()
         synchronized(lock) { requireAvailable(source) }
+        val pinned = api.resolvePythonCommit(source, commit, cancellation::check)
         val bytes = api.python(source, pinned, cancellation::check)
         cancellation.check()
         return PreparedPython(source, pinned, bytes)
@@ -235,7 +235,6 @@ internal class PythonDownloads(context: Context,
     }
 
     fun fetch(entry: PythonRegistration, rawCommit: String, cancellation: PythonCancellation): String {
-        val pinned = pythonCommit(rawCommit)
         // The operation worker is serial. Only local reads and commits hold the registration lock.
         val current = synchronized(lock) {
             cancellation.check()
@@ -251,6 +250,7 @@ internal class PythonDownloads(context: Context,
                 throw ImportFailure("中断した保存があります。退避した内容の復旧を先に確認してください。")
             target.read()
         }
+        val pinned = api.resolvePythonCommit(current.source, rawCommit, cancellation::check)
         if (current.commit == pinned && current.digest == pythonDigest(previous)) return synchronized(lock) {
             cancellation.check()
             verifyCurrent(current)
@@ -280,7 +280,7 @@ internal class PythonDownloads(context: Context,
     }
 
     private fun ready(entry: PythonRegistration, alreadySaved: Boolean): String {
-        val body = "Download/${entry.source.name}\n${entry.commit}\nPydroidのRecentから開き直してください。"
+        val body = "Download/${entry.source.name}\n${entry.commit}\nSHA-256: ${entry.digest}\nPydroidのRecentから開き直してください。"
         val title = if (alreadySaved) "保存済みの内容と一致しました。" else "Python検収の保存と照合が完了しました。"
         val target = entry.source
         val identity = pythonDigest("${target.repo}/${target.path}\n${entry.commit}".toByteArray(Charsets.UTF_8))

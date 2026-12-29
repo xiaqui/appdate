@@ -54,6 +54,7 @@ class PythonAcceptanceTest {
             override fun getHeaderField(name: String?): String? =
                 if (name == "Location") "https://other.example/anything" else null
             override fun getInputStream() = when (url.path) {
+                "/repos/fixtures/project/commits/abcdef0" -> commit.byteInputStream()
                 "/repos/fixtures/project/git/commits/$pinned" ->
                     """{"sha":"$commit","tree":{"sha":"$root"}}""".byteInputStream()
                 "/repos/fixtures/project/git/trees/$root" ->
@@ -66,6 +67,49 @@ class PythonAcceptanceTest {
             override fun disconnect() {}
             override fun usingProxy() = false
             override fun connect() {}
+        }
+    }
+
+    @Test fun acceptsOnlyCanonicalSameRepoCommitInputs() {
+        val fixture = GitFixture()
+        val base = "https://github.com/Fixtures/Project/commit/"
+        val sha = "aBcDeF01".repeat(5)
+        for (length in 7..40) {
+            val input = sha.take(length)
+            assertEquals(input.lowercase(), source.commitPrefix(input))
+            assertEquals(input.lowercase(), source.commitPrefix(base + input))
+        }
+        assertEquals(sha.lowercase(), fixture.api.resolvePythonCommit(source, base + sha) {})
+        for (bad in listOf("", "main", "latest", "v1.0.0", "abcdef", "abcdefg", sha + "1",
+            base + "main", base + "abcdef0/", base + "abcdef0?q", base + "abcdef0#x",
+            base + "%61bcdef0", base + "abc def0", base + "abcdef0.patch", base + "abcdef0/..",
+            base.replace("https:", "http:") + sha, base.replace("Project", "other") + sha,
+            base.replace("Fixtures", "other") + sha, base.replace("/commit/", "/tree/") + sha,
+            base.replace("/commit/", "/releases/tag/") + sha, base.replace("github.com", "github.com:443") + sha,
+            base.replace("github.com", "user@github.com") + sha, base.replace("github.com", "github.com.evil") + sha,
+            base.replace("github.com", "github.com@evil") + sha, base.replace("Project", "a/../Project") + sha))
+            assertThrows(bad, ImportFailure::class.java) { fixture.api.resolvePythonCommit(source, bad) {} }
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test fun resolvesOnceOnFixedApiAndChecksTheEntireResponse() {
+        val fixture = GitFixture(object : ReleaseAuth {
+            override fun tokenFor(repository: String) = "fixtureIndividual"
+            override fun commonToken() = "fixtureCommon"
+        })
+        val input = "https://github.com/fixtures/project/commit/ABCdef0"
+        val full = "abcdef0" + "a".repeat(33)
+        fixture.commit = full
+        assertEquals(full, fixture.api.resolvePythonCommit(source, input) {})
+        assertEquals(Triple("/repos/fixtures/project/commits/abcdef0", "Bearer fixtureIndividual",
+            "application/vnd.github.sha"), fixture.requests.single())
+        for (bad in listOf(pinned, full.dropLast(1), full + "0", full.dropLast(1) + "z", "")) {
+            fixture.commit = bad
+            assertThrows(ImportFailure::class.java) { fixture.api.resolvePythonCommit(source, input) {} }
+        }
+        for (status in listOf(302, 401, 403, 404, 409, 422, 500)) {
+            fixture.status = status
+            assertThrows(ImportFailure::class.java) { fixture.api.resolvePythonCommit(source, input) {} }
         }
     }
 

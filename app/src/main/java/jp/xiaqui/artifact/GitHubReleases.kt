@@ -229,6 +229,27 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         parse(buffer.toString("UTF-8"))
     }
 
+    fun resolvePythonCommit(source: PythonSource, raw: String, allowed: () -> Unit): String {
+        val prefix = source.commitPrefix(raw)
+        allowed()
+        if (prefix.length == 40) return prefix
+        val link = ReleaseLink(source.repo, null, null, true)
+        val endpoint = "https://api.github.com/repos/${source.repo}/commits/$prefix"
+        // Request only the object ID. Never follow links or use a tree from a ref lookup.
+        val sha = read(link, endpoint, binary = false, allowed = allowed,
+            stageName = "短縮SHAの照合（曖昧な場合は桁数を増やしてください）",
+            accept = "application/vnd.github.sha") { input ->
+            val out = ByteArrayOutputStream()
+            transfer(input, out, 40L)
+            out.toString("US-ASCII")
+        }
+        allowed()
+        val pinned = pythonCommit(sha)
+        if (!pinned.startsWith(prefix))
+            throw ImportFailure("GitHubのコミットが短縮SHAと一致しません。指定を確認してください。")
+        return pinned
+    }
+
     fun python(source: PythonSource, commit: String, allowed: () -> Unit = {}): ByteArray {
         val pinned = pythonCommit(commit)
         val link = ReleaseLink(source.repo, null, null, true)

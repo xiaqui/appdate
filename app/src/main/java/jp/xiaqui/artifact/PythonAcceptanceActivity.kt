@@ -79,10 +79,12 @@ class PythonAcceptanceActivity : Activity() {
             val source = entry.source
             label("Download/${source.name}\n${source.repo} · ${source.path}", selectable = true)
             if (entry.recoveryPending) label("中断した保存の復旧待ち")
-            else if (entry.commit.isNotEmpty()) label("保存済みSHA\n${entry.commit}", selectable = true)
-            else label("未保存")
+            else if (entry.commit.isNotEmpty()) {
+                label("保存済みSHA\n${entry.commit}", selectable = true)
+                label("SHA-256\n${entry.digest}", selectable = true)
+            } else label("未保存")
             if (working) continue
-            button("commit SHAを指定して取得") { fetch(entry) }
+            button("SHA・コミットURLで取得") { fetch(entry) }
             button("保存先を選び直す") { picker(source, REBIND) }
             button("中断した保存を復旧") {
                 AlertDialog.Builder(this)
@@ -106,7 +108,7 @@ class PythonAcceptanceActivity : Activity() {
     private fun register() {
         val repo = input("owner/repo")
         val path = input("repo内の相対パス（例 scripts/blast.py）")
-        val sha = input("完全な40桁のcommit SHA")
+        val sha = input("SHA（7〜40桁）または同じrepoのコミットURL")
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(repo)
@@ -127,7 +129,7 @@ class PythonAcceptanceActivity : Activity() {
                 path.error = error.message
                 return
             }
-            val pinned = try { pythonCommit(sha.text.toString()) } catch (error: ImportFailure) {
+            val prefix = try { source.commitPrefix(sha.text.toString()) } catch (error: ImportFailure) {
                 sha.error = error.message
                 return
             }
@@ -140,7 +142,7 @@ class PythonAcceptanceActivity : Activity() {
                     picker(source, request)
                 }
             }) {
-                result = downloads.prepare(source, pinned, cancellation)
+                result = downloads.prepare(source, prefix, cancellation)
                 "内部ストレージのDownload直下で ${source.name} を指定してください。"
             }
         }
@@ -197,16 +199,16 @@ class PythonAcceptanceActivity : Activity() {
     }
 
     private fun fetch(entry: PythonRegistration) {
-        val sha = input("完全な40桁のcommit SHA")
+        val sha = input("SHA（7〜40桁）または同じrepoのコミットURL")
         val dialog = AlertDialog.Builder(this).setTitle("Download/${entry.source.name}").setView(sha)
             .setNegativeButton("戻る", null).setPositiveButton("取得して保存", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
-                    val pinned = pythonCommit(sha.text.toString())
+                    val prefix = entry.source.commitPrefix(sha.text.toString())
                     dialog.dismiss()
                     val cancellation = PythonCancellation()
-                    runWork(cancellation) { downloads.fetch(entry, pinned, cancellation) }
+                    runWork(cancellation) { downloads.fetch(entry, prefix, cancellation) }
                 } catch (error: ImportFailure) {
                     sha.error = error.message
                 }

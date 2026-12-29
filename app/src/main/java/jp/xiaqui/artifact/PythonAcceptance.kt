@@ -11,6 +11,17 @@ private val gitObjectId = Regex("[0-9a-fA-F]{40}")
 internal fun pythonCommit(raw: String): String = raw.trim().takeIf(gitObjectId::matches)?.lowercase()
     ?: throw ImportFailure("完全な40桁のcommit SHAを指定してください。")
 
+private val commitInput = Regex("(?:https://github[.]com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/commit/)?([0-9a-fA-F]{7,40})")
+
+internal fun PythonSource.commitPrefix(raw: String): String {
+    val match = commitInput.matchEntire(raw.trim())
+        ?: throw ImportFailure("7〜40桁の16進SHAか https://github.com/owner/repo/commit/SHA を指定してください。")
+    val (slug, sha) = match.destructured
+    if (slug.isNotEmpty() && slug.lowercase() != repo)
+        throw ImportFailure("登録先と同じ $repo のコミットURLを指定してください。")
+    return sha.lowercase()
+}
+
 internal class PythonSource private constructor(val repo: String, val path: String) {
     val name: String get() = path.substringAfterLast('/')
     val key: String get() = name.lowercase()
