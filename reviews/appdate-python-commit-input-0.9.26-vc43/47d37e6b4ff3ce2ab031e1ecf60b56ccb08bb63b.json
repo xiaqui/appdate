@@ -1,0 +1,14 @@
+{
+  "seat": "C",
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "pr": 39,
+  "review_request": 8182358712,
+  "head": "47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b",
+  "task_id": "6b336e16-c5cc-83e8-9303-ce08302250fd",
+  "fixed_task_commit": "0fe8b09e34257c96434fd5ff9133196dc49cac5d",
+  "fixed_task_blob": "ee203fa8945edf1f249302075aa1212de810ef03",
+  "lock": "26e1fa8e04956e6f316f8603828c9134ef0b617f",
+  "receipt": "e54090fc942862460ff817cd29b79893fc94c521",
+  "reviewer": "ふわろん",
+  "time": "2026-12-29T10:26:08.221Z"
+}
