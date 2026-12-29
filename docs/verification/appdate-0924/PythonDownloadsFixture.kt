@@ -110,6 +110,8 @@ class PythonDownloadsFixture {
         val source = PythonSource.parse("fixtures/project", "blast.py")
         val appdate = PythonDownloads(app, api)
         assertThrows(ImportFailure::class.java) { appdate.bind(source, uri, 0) }
+        // A replacement Activity opens while the previous screen's worker is still saving.
+        val replacement = Robolectric.buildActivity(PythonAcceptanceActivity::class.java).setup()
         appdate.bind(source, uri, PYTHON_GRANT)
         assertEquals(listOf(uri), app.contentResolver.persistedUriPermissions.map { it.uri })
         val entry = appdate.registrations().single()
@@ -120,8 +122,15 @@ class PythonDownloadsFixture {
         val notifications = shadowOf(notificationManager)
         assertTrue(notifications.allNotifications.isEmpty())
         httpStatus = 200
-        assertTrue(appdate.fetch(entry, pinned, PythonCancellation()).contains(pinned))
+        assertTrue(PythonDownloads.worker.submit<Boolean> {
+            appdate.fetch(entry, pinned, PythonCancellation()).contains(pinned)
+        }.get())
         assertEquals(python, file.readText())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(pinned, PythonDownloads(app, api).registrations().single().commit)
+        assertTrue("replacement screen missing saved registration",
+            labels(replacement.get().window.decorView).any { it.contains(pinned) })
+        replacement.pause().stop().destroy()
         assertEquals("Python検収準備完了",
             notifications.allNotifications.single().extras.getString(Notification.EXTRA_TITLE))
         notificationManager.cancelAll()
@@ -203,12 +212,13 @@ class PythonDownloadsFixture {
     private fun treeResponse(tree: String, blob: String, size: Int) =
         """{"sha":"$tree","truncated":false,"tree":[{"path":"blast.py","mode":"100644","type":"blob","sha":"$blob","size":$size}]}""".byteInputStream()
 
-    private fun displayedLabels(): List<String> {
-        fun labels(view: View): List<String> = when (view) {
+    private fun labels(view: View): List<String> = when (view) {
             is TextView -> listOf(view.text.toString())
             is ViewGroup -> (0 until view.childCount).flatMap { labels(view.getChildAt(it)) }
             else -> emptyList()
         }
+
+    private fun displayedLabels(): List<String> {
         val controller = Robolectric.buildActivity(PythonAcceptanceActivity::class.java).setup()
         return try { labels(controller.get().window.decorView) } finally { controller.pause().stop().destroy() }
     }

@@ -41,6 +41,11 @@ internal class PythonDownloads(context: Context,
     private val resolver = app.contentResolver
     private val prefs = app.getSharedPreferences("python-acceptance-v1", Context.MODE_PRIVATE)
 
+    fun observe(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener, enabled: Boolean) {
+        if (enabled) prefs.registerOnSharedPreferenceChangeListener(listener)
+        else prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     fun registrations(): List<PythonRegistration> = synchronized(lock) {
         prefs.all.keys.asSequence()
             .filter { it.startsWith("file:") }.mapNotNull { registration(it.removePrefix("file:")) }

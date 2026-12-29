@@ -18,13 +18,29 @@ class PythonAcceptanceActivity : Activity() {
     private var active: PythonCancellation? = null
     private lateinit var panel: LinearLayout
 
+    private var message = ""
+    private val changes = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // A worker from a previous Activity may finish after this screen has been created.
+        if (active == null && key?.startsWith("file:") == true) render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        downloads.observe(changes, true)
+        render(message)
+    }
+
+    override fun onStop() {
+        downloads.observe(changes, false)
+        super.onStop()
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         title = "Python検収"
         sourceToBind = state?.getString("repo")?.let { repo ->
             state.getString("path")?.let { PythonSource.parse(repo, it) }
         }
-        render()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -41,6 +57,7 @@ class PythonAcceptanceActivity : Activity() {
     }
 
     private fun render(message: String = "") {
+        this.message = message
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (16 * resources.displayMetrics.density).toInt()
@@ -50,14 +67,15 @@ class PythonAcceptanceActivity : Activity() {
         if (message.isNotEmpty()) label(message, selectable = true)
         if (active != null) {
             button("取得を中止") { if (active?.cancel() == true) render("取得の中止を要求しました。") }
-            return
-        }
-        button("Pythonファイルを登録") { register() }
-        for (entry in downloads.registrations()) {
+        } else button("Pythonファイルを登録") { register() }
+        val entries = downloads.registrations()
+        label("Python検収の登録一覧（${entries.size}件）")
+        for (entry in entries) {
             val source = entry.source
             label("Download/${source.name}\n${source.repo} · ${source.path}", selectable = true)
             if (entry.recoveryPending) label("中断した保存の復旧待ち")
             else if (entry.commit.isNotEmpty()) label("保存済みSHA\n${entry.commit}", selectable = true)
+            if (active != null) continue
             button("commit SHAを指定して取得") { fetch(entry) }
             button("保存先を選び直す") { picker(source) }
             button("中断した保存を復旧") {
