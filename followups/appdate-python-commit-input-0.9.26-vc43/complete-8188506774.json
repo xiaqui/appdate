@@ -1,0 +1,22 @@
+{
+  "seat": "C",
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "pr": 39,
+  "task_id": "6b336e16-c5cc-83e8-9303-ce08302250fd",
+  "fixed_task_commit": "0fe8b09e34257c96434fd5ff9133196dc49cac5d",
+  "fixed_task_blob": "ee203fa8945edf1f249302075aa1212de810ef03",
+  "review_head": "47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b",
+  "final_head": "5cd9a8c298af53a2c913d9f68239f27771246fc7",
+  "review_comment": 8182394724,
+  "complete_comment": 8188506774,
+  "review_result": "898a8088ab2c74a4da956d06d7d8730bc3c310ba",
+  "finalize_receipt": "176d6e8d3f84d215368df15ee49c24bce2a97309",
+  "recovery_claim": "1f6b08f3c941e5a241f1e8b84a580c3fd0b4dcd2",
+  "recovery_receipt": "2382709b75d89172f28880883f0f0dabfcc0bafe",
+  "turn_id": "01a2c224-7164-74c2-ab50-ea5989409c95",
+  "terminal": "completed",
+  "decision": "C seat complete A seat handoff",
+  "test": "198 JUnit, 36 delivery tools, lint 0 errors; docs-only 8 lines after review; no further changes",
+  "guard_blob": "e9d911ecc87533b63352bfdcbbdb0a643f8a84de",
+  "time": "2026-12-29T14:20:03.651Z"
+}
