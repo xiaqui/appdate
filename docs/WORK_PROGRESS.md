@@ -12,6 +12,13 @@
 - `gradle --offline testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug lintDebug` 通常JUnit 172件成功、失敗・除外0。計装Kotlinコンパイル・debugビルド成功、lintはエラー0・警告63件。debug APKはAndroid Debug署名、jp.xiaqui.artifact.store.preview、0.9.25/code42、minSdk23、targetSdk35。`python3 -m unittest discover -s tools` ローカル回帰36件成功。正式鍵・CI・配送の使用なし。
 - 未確認は実機のOS選択／永続許可、プロセス・端末再起動、実通信、通知、Pydroid Recent、正式版への上書き。試験はHTTP・DocumentsProvider・ファイル操作を模擬。SAFでOSがURI返却前に作る空文書は残る場合がある。場所と名前を照合できない場合は書込・削除をしない。実機手順は [RELEASE.md](../RELEASE.md)。独立レビュー待ち。旧発注の承認・試験結果は今回に転用しない。
 
+### 独立レビュー差戻し P2 対応
+
+- [ふわろん本人の指摘](https://github.com/xiaqui/appdate/pull/39#issuecomment-8178232289) は `95f23fa98521dd4ba700fc7bc53a0bc78bace86b` の初回保存失敗時の試験不足。製品差分は復旧待ちでも保存済みでもない登録の「未保存」表示のみ。保存処理は変更なし。
+- [PythonDownloadsFixture](verification/appdate-0924/PythonDownloadsFixture.kt) で既存文書に対し `prepare → firstSave(create=false)` を実行。最初の書込用オープンで仮登録URIと空のSHA・digestを検査。部分書込（3バイト）と書込後の読返し失敗では、元の全バイト復元・退避解除・登録と許可の解除を確認。初回登録から再試行。
+- 読返し時の権限失効では自動復旧不能、再許可前の復旧も失敗。同期書込直後の中断は例外復旧を通らない模擬停止で検証。両方で退避内容と仮登録を保持し、サービス・画面再生成時は復旧待ちでSHA・完了通知なし。必要な再許可後に復旧し、旧内容・未保存表示を確認。登録からSHA指定で再試行。全条件で成功時のみSHA・digest・通知を確認し、同一SHAの再通知なし。
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest --tests '*PythonDownloadsFixture'` でAPI 23／35各8件（追加4、既存4）計16件成功、失敗・除外0。debugビルド成功。通常JUnit、APK個別、配送ツール、lintは直前候補の結果を参照し、今回は再実行せず。実OSの文書作成・権限変更・プロセス終了・端末再起動・Pydroid Recentは未確認。再レビュー待ち。
+
 ## PR #39 AppDate 0.9.24/code41 候補
 
 - 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスク `6b32a360-1f6c-83e8-8e6b-522799c3a098`。固定TASKは commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。基点 main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。再開時に作業ツリー、PR、ブランチを照合。

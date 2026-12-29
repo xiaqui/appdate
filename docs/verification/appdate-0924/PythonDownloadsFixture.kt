@@ -74,10 +74,20 @@ class PythonDownloadsFixture {
         assertEquals(old, prefs.getString("file:blast.py", null))
     }
 
-    private fun scenario(create: Boolean?) {
+    private enum class Fault { WRITE, READ_BACK, REVOKE, STOP }
+    private class SimulatedStop : Error()
+
+    @Test fun firstOverwriteRestoresAfterPartialWrite() = scenario(false, Fault.WRITE)
+    @Test fun firstOverwriteRestoresAfterReadFailure() = scenario(false, Fault.READ_BACK)
+    @Test fun firstOverwriteKeepsBackupUntilReauthorized() = scenario(false, Fault.REVOKE)
+    @Test fun firstOverwriteRecoversAfterInterruptedWrite() = scenario(false, Fault.STOP)
+
+    private fun scenario(create: Boolean?, fault: Fault? = null) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val file = File(app.filesDir, "fixture-blast.py").apply { writeText(original) }
+        var written = false
+        var injected = false
         val provider = object : ContentProvider() {
             override fun onCreate() = true
             override fun getType(uri: Uri) = "text/plain"
@@ -90,6 +100,29 @@ class PythonDownloadsFixture {
                 throw AssertionError("unexpected rename")
             override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
                 assertEquals(this@PythonDownloadsFixture.uri, uri)
+                if (mode == "rw" && !written && fault != null) {
+                    val prefs = app.getSharedPreferences("python-acceptance-v1", Context.MODE_PRIVATE)
+                    val provisional = JSONObject(prefs.getString("file:blast.py", null)!!)
+                    assertEquals(uri.toString(), provisional.getString("uri"))
+                    assertEquals("", provisional.getString("commit"))
+                    assertEquals("", provisional.getString("sha256"))
+                    written = true
+                }
+                if (fault != null && written && mode == "r") {
+                    if (!injected && fault != Fault.WRITE) {
+                        injected = true
+                        assertEquals(python, file.readText())
+                        when (fault) {
+                            Fault.READ_BACK -> throw java.io.FileNotFoundException("read-back failed")
+                            Fault.REVOKE -> app.contentResolver.releasePersistableUriPermission(uri, PYTHON_GRANT)
+                            // Bypass exception rollback at the first read after the synced write.
+                            Fault.STOP -> throw SimulatedStop()
+                            else -> error("unexpected fault")
+                        }
+                    }
+                    if (fault == Fault.REVOKE && app.contentResolver.persistedUriPermissions.none { it.uri == uri })
+                        throw SecurityException("grant revoked")
+                }
                 return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode)).also {
                     if (mode == "rw") PythonFixtureOs.opened = it.fileDescriptor to file
                 }
@@ -130,6 +163,19 @@ class PythonDownloadsFixture {
         } })
         val source = PythonSource.parse("fixtures/project", "blast.py")
         val appdate = PythonDownloads(app, api)
+        if (fault != null) {
+            if (fault == Fault.WRITE) PythonFixtureOs.failPartialWrite = {
+                injected = true
+                throw java.io.IOException("partial write")
+            }
+            try {
+                exerciseFirstFailure(app, api, file, source, fault)
+                assertTrue("fault must occur after the first write started", written && injected)
+            } finally {
+                PythonFixtureOs.failPartialWrite = null
+            }
+            return
+        }
         if (create != null) {
             httpStatus = 500
             assertThrows(ImportFailure::class.java) { appdate.prepare(source, pinned, PythonCancellation()) }
@@ -245,6 +291,67 @@ class PythonDownloadsFixture {
         assertEquals(futurePython, file.readText())
     }
 
+    private fun exerciseFirstFailure(app: Application, api: GitHubReleases, file: File,
+        source: PythonSource, fault: Fault) {
+        val service = PythonDownloads(app, api)
+        val prepared = service.prepare(source, pinned, PythonCancellation())
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val journal = AtomicFile(File(File(app.noBackupFilesDir, "python-recovery"),
+            pythonDigest(source.key.toByteArray(Charsets.UTF_8))))
+        val expected = if (fault == Fault.STOP) SimulatedStop::class.java else java.io.IOException::class.java
+        assertThrows(expected) { service.firstSave(prepared, uri, PYTHON_GRANT, create = false) }
+
+        fun assertNoSuccess() {
+            assertFalse(displayedLabels().any { it.contains("保存済みSHA") || it.contains(pinned) || it.contains("保存と照合が完了") })
+            assertTrue(notifications.allNotifications.isEmpty())
+        }
+        assertNoSuccess()
+        val reopened = PythonDownloads(app, api)
+        if (fault == Fault.REVOKE || fault == Fault.STOP) {
+            val pending = reopened.registrations().single()
+            assertTrue(pending.recoveryPending)
+            assertEquals(uri, pending.uri)
+            assertEquals(source.repo, pending.source.repo)
+            assertEquals(source.path, pending.source.path)
+            assertEquals("", pending.commit)
+            assertTrue(displayedLabels().contains("中断した保存の復旧待ち"))
+            assertArrayEquals(original.toByteArray(), journal.readFully())
+            assertEquals(python, file.readText())
+            if (fault == Fault.REVOKE) {
+                assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
+                assertThrows(ImportFailure::class.java) { reopened.recover(pending) }
+                assertArrayEquals(original.toByteArray(), journal.readFully())
+                reopened.bind(source, uri, PYTHON_GRANT)
+            }
+            assertTrue(reopened.recover(pending))
+            val restored = PythonDownloads(app, api).registrations().single()
+            assertFalse(restored.recoveryPending)
+            assertEquals("", restored.commit)
+            assertEquals("", restored.digest)
+            assertTrue(displayedLabels().contains("未保存"))
+            assertNoSuccess()
+            assertEquals(original, file.readText())
+            assertFalse(journal.baseFile.exists())
+            reopened.fetch(restored, pinned, PythonCancellation())
+        } else {
+            assertEquals(original, file.readText())
+            assertFalse(journal.baseFile.exists())
+            assertTrue(reopened.registrations().isEmpty())
+            assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
+            reopened.firstSave(reopened.prepare(source, pinned, PythonCancellation()), uri, PYTHON_GRANT, false)
+        }
+        val saved = PythonDownloads(app, api).registrations().single()
+        assertEquals(python, file.readText())
+        assertEquals(pinned, saved.commit)
+        assertEquals(pythonDigest(python.toByteArray()), saved.digest)
+        assertTrue(displayedLabels().contains("保存済みSHA\n$pinned"))
+        assertTrue(notifications.allNotifications.single().extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            .toString().contains(pinned))
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        reopened.fetch(saved, pinned, PythonCancellation())
+        assertTrue(notifications.allNotifications.isEmpty())
+    }
+
     private fun exerciseForm(app: Application, api: GitHubReleases, file: File, create: Boolean) {
         val service = PythonDownloads(app, api)
         val controller = Robolectric.buildActivity(PythonAcceptanceActivity::class.java).setup()
@@ -332,6 +439,7 @@ class PythonDownloadsFixture {
 @Implements(Os::class)
 class PythonFixtureOs {
     companion object {
+        var failPartialWrite: (() -> Nothing)? = null
         lateinit var opened: Pair<FileDescriptor, File>
 
         @JvmStatic @Implementation fun fstat(fd: FileDescriptor): StructStat {
@@ -343,6 +451,11 @@ class PythonFixtureOs {
             assertSame(opened.first, fd)
             RandomAccessFile(opened.second, "rw").use { file ->
                 file.seek(fileOffset)
+                failPartialWrite?.let { fail ->
+                    failPartialWrite = null
+                    file.write(bytes, offset, 3)
+                    fail()
+                }
                 file.write(bytes, offset, count)
             }
             return count

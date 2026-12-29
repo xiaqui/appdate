@@ -80,6 +80,7 @@ class PythonAcceptanceActivity : Activity() {
             label("Download/${source.name}\n${source.repo} · ${source.path}", selectable = true)
             if (entry.recoveryPending) label("中断した保存の復旧待ち")
             else if (entry.commit.isNotEmpty()) label("保存済みSHA\n${entry.commit}", selectable = true)
+            else label("未保存")
             if (working) continue
             button("commit SHAを指定して取得") { fetch(entry) }
             button("保存先を選び直す") { picker(source, REBIND) }
