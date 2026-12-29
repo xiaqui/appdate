@@ -1,0 +1,15 @@
+{
+  "seat": "C",
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "pr": 39,
+  "branch": "work/appdate-python-acceptance",
+  "fixed_task": "0fe8b09e34257c96434fd5ff9133196dc49cac5d",
+  "fixed_blob": "ee203fa8945edf1f249302075aa1212de810ef03",
+  "task_id": "6b336e16-c5cc-83e8-9303-ce08302250fd",
+  "terminal_turn": "01a2c157-b0c2-726e-8751-742a130d8eee",
+  "head": "5cd9a8c298af53a2c913d9f68239f27771246fc7",
+  "guard_blob": "e9d911ecc87533b63352bfdcbbdb0a643f8a84de",
+  "reason": "terminal task confirms connection lost during comment; current PR no corresponding comment; same task continuation only",
+  "scope": "C_SEAT_COMPLETE only, no new product/doc changes",
+  "time": "2026-12-29T14:09:18.837Z"
+}
