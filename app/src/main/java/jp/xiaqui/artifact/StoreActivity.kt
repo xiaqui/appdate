@@ -480,6 +480,10 @@ class StoreActivity : Activity() {
     override fun onCreateOptionsMenu(menu: android.view.Menu): Boolean {
         menu.add("設定").setOnMenuItemClickListener { if (!busy) { settings = true; shelf = false; render() }; true }
         menu.add("保存したAPK").setOnMenuItemClickListener { if (!busy) { settings = false; shelf = true; render() }; true }
+        menu.add("Python検収").setOnMenuItemClickListener {
+            if (!busy) startActivity(Intent(this, PythonAcceptanceActivity::class.java))
+            true
+        }
         menu.add("端末のZIP / APKを開く").setOnMenuItemClickListener {
             if (!busy) startActivity(Intent(this, MainActivity::class.java)); true
         }

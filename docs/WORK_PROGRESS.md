@@ -1,3 +1,100 @@
+## PR #39 AppDate 0.9.26/code43 C席正式完了・A席引継ぎ
+
+- 発注ID `appdate-python-commit-input-0.9.26-vc43`、実タスクID `6b336e16-c5cc-83e8-9303-ce08302250fd`。固定TASK commit `0fe8b09e34257c96434fd5ff9133196dc49cac5d` / blob `ee203fa8945edf1f249302075aa1212de810ef03`。
+- 審査head `47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b` と追記前のPR最新headが一致。[ふわろん本人の独立レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8182394724) は **PASS**、P0〜P3の指摘なし。管理記録のclaim `dc4b0a9d0650c9cc48d009fc766ffecb8a38b873` とresult `898a8088ab2c74a4da956d06d7d8730bc3c310ba` を照合。
+- 審査済みの試験結果はJUnit 198件成功（通常174件を含む、失敗・除外0）、配送ツール36件成功。計装Kotlinコンパイル・debugビルド成功、lintエラー0・警告63件。今回の差分は本記録の追記のみで再試験なし。
+- 実機のSAF・永続許可、端末再起動、通知、Pydroid Recent、正式版への上書き、実PAT、実回線での通信断は未確認。短縮SHAの一意性判定はGitHub APIに依存し、模擬422の拒否を確認。実APIでの曖昧SHAの衝突は未確認。
+- C席の作業を正式完了し、A席へ引き継ぐ。意図審査・重CI・正式署名・配送・Release・mergeは実施していない。
+
+## PR #39 AppDate 0.9.26/code43 候補・ふわろん本人の独立レビュー待ち
+
+- 発注 `appdate-python-commit-input-0.9.26-vc43`、実タスク `6b336e16-c5cc-83e8-9303-ce08302250fd`。[起動](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179299681)・[受領](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179373578)と管理branchのlock、guard、receiptを照合。固定TASK commit `0fe8b09e34257c96434fd5ff9133196dc49cac5d` / blob `ee203fa8945edf1f249302075aa1212de810ef03`。open Draft、`work/appdate-python-acceptance`、main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。配送済み `d448701cecd2a327a579ed023a070b1806a8af39` から開始時の差はTASKのみ。ローカルwork保持のためdetached HEADから対象branchに限定してpush。
+- 最新通常Release v0.9.25のAPKは公開SHA-256と一致し署名検証成功、code42・minSdk23。v0.9.26タグなし、Release照会404、取得済み履歴でcode43使用なし。既存のJDK17・Gradle8.9・SDK35とキャッシュを再利用。模擬試験の不足依存とRobolectric用API 23／28／35のJARを取得。
+- `beb7d35e925283051af92e31df66f771ce749421` で両画面の入力を共通化。短縮時のみ登録repoの `GET /repos/{owner}/{repo}/commits/{prefix}` でSHA本文を要求し、完全長と先頭一致を確認。公開済み `d448701` を匿名照会して完全SHA応答を確認。曖昧性の判定はGitHub APIに依存。入力URLは開かず、既存の完全SHA固定検証・認証・復旧・保存形式を維持。一覧と展開通知に保存済みSHA-256を追加。`ce02de1d886bb8ddfb05900a52012b998a99d9aa` でURL前後の空白も拒否し、両画面でのエラーからの再入力を検証。
+
+### 軽量試験と未確認事項
+
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`。JUnit XML集計198件成功、失敗・除外0（通常174件を含む）。[入力・API試験](../app/src/test/java/jp/xiaqui/artifact/PythonAcceptanceTest.kt)で全長7〜40、大小文字、別host・repo・userInfo・パス・不正形式、固定API・認証、転送、拒否、不一致を確認。
+- [PythonDownloadsFixture](verification/appdate-0924/PythonDownloadsFixture.kt) はAPI 23／35各10件。初回と一覧の3形式、新規・同名上書き、保存SHAとdigestの再読込・表示・通知、404／422／500・応答不一致・照会中止で既存内容と登録を保全、成功通知なし。重複時は完全SHAのURLで通信0、短縮URLで照会1回、再通知なし。旧登録、権限失効、部分書込・中断復旧も回帰。API 28のAPK個別詳細と模擬Wi-Fi取得各1件、Forgejo 2件成功。
+- 通常構成の `gradle --offline testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug lintDebug` 成功。JUnit 174件成功、失敗・除外0、lintエラー0・警告63。debug APKはAndroid Debug署名、jp.xiaqui.artifact.store.preview、0.9.26/code43、minSdk23・targetSdk35。`python3 -m unittest discover -s tools` 36件成功。
+- 実機のSAF・永続許可、端末再起動、通知、Pydroid Recent、正式版への上書き、実PAT、実回線上の曖昧SHAや通信断は未確認。アプリのHTTPと文書操作は模擬。[実機検収手順](../RELEASE.md)。正式鍵・重CI・配送・mergeは未実施。本人レビューまで停止。
+
+## PR #39 AppDate 0.9.25/code42 候補・独立レビュー依頼前の記録
+
+- 発注 `appdate-python-acceptance-fix-0.9.25-vc42`、receipt実タスク `6b3343be-7298-83e8-84b6-71b9c0cfd0ea`。固定TASK commit `77b6be75b8a255c71b7a55267d4383f321218ec7` / blob `5001559d406e86ebaf36d2ea31028e23d281cf63`。main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`、旧配送タグ `127f5c41afea7012d9bbbcc4a6f93187bc8d2acc` との差は開始時TASKのみ。PRのopen・Draft・branch、管理branchのlock、guard、receiptを照合。ローカルの既存branch workを保持するため、originから取得した固定headをdetached checkoutし同じ作業branchへpush。
+- 最新通常Releaseの0.9.24 APKの署名検証、公開digestとの一致、package、code41、minSdk23を確認。0.9.25タグなし、公開Releaseのタグ照会404、履歴にcode42設定なし。
+- `c21ef7f584af256b74f7f166c009008f48575794` 一覧修正。旧版で、登録前に開いた代替画面が保存後も空のままになる条件をAPI 23・35で再現。文書と再読込したSHAが一致し、画面のSHA検査が両方で失敗。旧画面だけに完了を返し、他画面は永続化の変更を購読していなかった。取得中にも一覧を隠していた。開始時の再読込と表示中の変更反映、件数表示を追加。実機報告の原因がこれに限定されるかは未確定。
+- `38e8447b38633c05f1a138581787b208a23b134a` 初回は取得元とSHAを確定し、既存の認証・Git照合が通ってから新規作成／既存上書きのSAFを開く。保存先と許可を確認し、復旧用に先に登録先を記録、退避・書込・再読込後にSHAとdigestを確定。失敗時は復旧に必要な行を保持。v1の形式と通知履歴を継続。取得済みバイト列は画面回転時にメモリで保持し、OS選択中のプロセス終了で失われれば書き込まず再試行を案内。
+
+### 軽量試験
+
+- JDK 17、Gradle 8.9、SDK 35。既存環境のactivateとキャッシュを使用。追加の模擬Android依存は既存fixtureのRobolectric 4.14.1と対応SDK JARのみ。ホームへのロック書込不可を回避するためJARを一時領域に置いてオフライン実行。
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest --tests '*PythonDownloadsFixture' --tests '*Individual*Fixture'` 10件成功、失敗・除外0。[Pythonの試験コード](verification/appdate-0924/PythonDownloadsFixture.kt) でAPI 23／35各4件。登録フォームで3項目入力、新規作成／既存上書き、OS選択要求と模擬応答、直後の一覧、次のSHAだけで更新、画面再生成を確認。選択取消、別フォルダ・連番、同名の既存内容と別取得元、HTTP 500、blob通信断、権限失効、v1直接読込、退避からの復旧、SHAと通知抑止も確認。API 28の個別APK詳細と模擬Wi-Fiの失敗→再試行は各1件成功、対象外HTTP 0。
+- `gradle --offline testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug lintDebug` 通常JUnit 172件成功、失敗・除外0。計装Kotlinコンパイル・debugビルド成功、lintはエラー0・警告63件。debug APKはAndroid Debug署名、jp.xiaqui.artifact.store.preview、0.9.25/code42、minSdk23、targetSdk35。`python3 -m unittest discover -s tools` ローカル回帰36件成功。正式鍵・CI・配送の使用なし。
+- 未確認は実機のOS選択／永続許可、プロセス・端末再起動、実通信、通知、Pydroid Recent、正式版への上書き。試験はHTTP・DocumentsProvider・ファイル操作を模擬。SAFでOSがURI返却前に作る空文書は残る場合がある。場所と名前を照合できない場合は書込・削除をしない。実機手順は [RELEASE.md](../RELEASE.md)。独立レビュー待ち。旧発注の承認・試験結果は今回に転用しない。
+
+### 独立レビュー差戻し P2 対応
+
+- [ふわろん本人の指摘](https://github.com/xiaqui/appdate/pull/39#issuecomment-8178232289) は `95f23fa98521dd4ba700fc7bc53a0bc78bace86b` の初回保存失敗時の試験不足。製品差分は復旧待ちでも保存済みでもない登録の「未保存」表示のみ。保存処理は変更なし。
+- [PythonDownloadsFixture](verification/appdate-0924/PythonDownloadsFixture.kt) で既存文書に対し `prepare → firstSave(create=false)` を実行。最初の書込用オープンで仮登録URIと空のSHA・digestを検査。部分書込（3バイト）と書込後の読返し失敗では、元の全バイト復元・退避解除・登録と許可の解除を確認。初回登録から再試行。
+- 読返し時の権限失効では自動復旧不能、再許可前の復旧も失敗。同期書込直後の中断は例外復旧を通らない模擬停止で検証。両方で退避内容と仮登録を保持し、サービス・画面再生成時は復旧待ちでSHA・完了通知なし。必要な再許可後に復旧し、旧内容・未保存表示を確認。登録からSHA指定で再試行。全条件で成功時のみSHA・digest・通知を確認し、同一SHAの再通知なし。
+- `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest --tests '*PythonDownloadsFixture'` でAPI 23／35各8件（追加4、既存4）計16件成功、失敗・除外0。debugビルド成功。通常JUnit、APK個別、配送ツール、lintは直前候補の結果を参照し、今回は再実行せず。実OSの文書作成・権限変更・プロセス終了・端末再起動・Pydroid Recentは未確認。再レビュー待ち。
+
+### C席正式完了・A席引継ぎ（0.9.25/code42）
+
+- 発注ID `appdate-python-acceptance-fix-0.9.25-vc42`、実タスクID `6b3343be-7298-83e8-84b6-71b9c0cfd0ea`。固定TASK commit `77b6be75b8a255c71b7a55267d4383f321218ec7` / blob `5001559d406e86ebaf36d2ea31028e23d281cf63`。
+- 審査head `9c1ac8feead06bbe0c9b606576a3e06a189836e0` に対する[ふわろん本人の独立再レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8178335685)は **PASS**。初回上書きの失敗・中断時の登録と復旧を検証し、P2解消。P0〜P3の未解決指摘なし。
+- 審査headで実行した模擬Python試験はAPI 23・35各8件、計16件成功。debugビルド成功。
+- 前候補 `95f23fa98521dd4ba700fc7bc53a0bc78bace86b` の通常JUnit 172件、APK個別回帰2件、配送ツール回帰36件、計装Kotlinコンパイルの成功とlint結果（エラー0・警告63）を再利用。製品変更は「未保存」表示1行のみで、これらは審査headで再実行していない。
+- 実OSでの文書作成・永続許可、プロセス終了後の再起動、端末再起動、Pydroid Recent、正式署名版への上書きは未確認。実機の一覧不表示と模擬再現の原因が同一かも未確認。
+- AppDate 0.9.25/code42 のC席作業を正式完了し、A席の意図審査へ引き継ぐ。重CI・正式署名・配送・mergeは未実施。
+
+## PR #39 AppDate 0.9.24/code41 候補
+
+- 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスク `6b32a360-1f6c-83e8-8e6b-522799c3a098`。固定TASKは commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。基点 main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。再開時に作業ツリー、PR、ブランチを照合。
+
+### A 個別の更新確認
+
+- 固定headの実際の個別詳細「更新を確認 / 再試行」を Robolectric（API 28）で操作し、GitHubとForgejoのHTTP接続をfixtureに差し替えて全要求を記録。別登録の既存Releaseキャッシュを用意し、起動時・定期確認を停止。独立した回線確認を混ぜず、個別処理、再描画、保存済み状態のローカル再照合まで確認。
+- 成功、Forgejo 500、再試行成功の3回それぞれで、対象GitHubと対象ForgejoのRelease一覧各1件、対象外0件、追加ノート・Asset一覧・APK本体0件。別登録のキャッシュは一致。初回はAPK本体を取得する回線条件を含めなかった。差戻し後の模擬Wi-Fiでの結果を後述する。既存APKの保存照合はローカルのみであることをコードでも確認。Aの製品コード差分なし。
+- 作業環境に一時Gradle init、fixture、JUnit XMLを保存（`/workspace/scratch/appdate-a.gradle`、`appdate-a-src/IndividualRefreshFixture.kt`、`appdate-a-result.xml`）。`testDebugUnitTest --tests '*IndividualRefreshFixture'`、1件成功・失敗0。
+
+### B 固定SHAのPython検収
+
+- Aの記録 commit `2b2f5ae834772ba0e22a8b3fd3115f37e196cba7`。Bでは既存APKと別のPython登録を追加。登録済みGitHub repoの40桁commit、treeの通常ディレクトリと通常ファイル、blobのサイズとIDを順に照合。取得先はGitHub APIに固定し、個別PAT／共通PAT／匿名の既存順序を使用。平文を取得・照合するだけで実行しない。
+- API 23から同じSAF経路を使用。初回に内部ストレージのDownload直下にある同名ファイルを選び、対象1ファイルの永続読み書き許可を使用する。未作成のファイルは、利用者が同名ファイルを用意してから登録する。確認不能のプロバイダ、異なるファイル名、他フォルダでは保留。広域のストレージ権限の追加なし。
+- 書込前に元データをアプリの非バックアップ領域へ確定し、同じ文書を開き直して読み返しと保存状態の記録まで成功させる。実行中に書込・照合・保存状態の記録に失敗したら元データを戻す。強制終了・書込権取消で復旧不能な場合は退避を残し、同じ文書の再許可と明示復旧を案内する。SAFには他プロセスからも不可分な置換の保証がない。中止は保存開始まで受け付ける。
+- 保存済みのSHAとファイルdigestが一致する場合は通信なし。不一致時の明示再取得が可能。通知はファイル・SHAの通知記録を先に永続化し、通知直前のプロセス強制終了では通知が欠ける可能性がある。成功状態と対象SHAは画面で確認できる。
+- 既存公開0.9.23/code40は公開APK、SHA256SUMS、署名、パッケージ、minSdk 23を照合。0.9.24の既存タグ・公開Releaseなしを再確認し、候補0.9.24/code41に更新。既存のAPK登録・認証・保存・署名設定と配送定義はそのまま。正式署名付き上書きの端末結果とPydroid Recentは検収待ち。
+- HTTP／保存の単体fixtureは、本物のPATやリポジトリを使わず、固定パス、SHA、個別・共通・匿名認証、誤内容、転送、中止、書込・読返し・状態記録の失敗と復旧を確認。Robolectric API 23／35の模擬DocumentsProviderで、選択URIの永続許可、HTTP 500での既存内容保護、同名の保存、成功通知、サービス再生成後の再取得・再通知抑止、破損復旧、権限取消を確認。ホスト側ファイルでOSのfstat・pwrite・ftruncateを模擬したため、実DocumentsProviderと物理端末での動作は未確認。ログとXMLは `/workspace/scratch/appdate-b-evidence/` に保存。
+
+- B候補のGitHub・保存回帰を含め、通常JUnit 171件と模擬Android 3件（A 1件、B 2件）を同時に実行し、174件成功。配送ツールのローカル回帰36件成功。通常構成でも `testDebugUnitTest` 171件成功、`compileDebugAndroidTestKotlin`、`assembleDebug`、`lintDebug` 成功。生成APKはAndroid Debug署名で、0.9.24/code41、`jp.xiaqui.artifact.store.preview`、minSdk 23 / targetSdk 35を確認。
+
+### C 会社Forgejoの一括読取
+
+- Bの製品変更 commit `9d22c847909342f5b54587311a1dd2bcb9078311`。
+- 一括経路は `GET /api/v1/user/repos?limit=50&page=N` を呼び、応答を設定ownerで絞る。その後、候補のReleaseをrepo別に確認する。一覧は `read:user`、repoメタデータとReleaseは `read:repository` と対象の閲覧権限が必要。Forgejo公式文書の特定repo限定トークンには `read:user` を付与できないため、個別読取に使える既存PATでも一括が403になる条件がある。会社側のバージョンと当該403の実際の原因は未確認。[Forgejoのトークンスコープ](https://forgejo.org/docs/v17.0/user/authentication/token-scope/)
+- 現行ページングは応答が50件または `Link` に `rel="next"` がある場合に次ページへ進む。50件すべて他ownerでも続き、50件未満＋nextでも続くことをfixtureで確認した。上限が50未満で `Link` が届かない構成は未確認で、`X-Total-Count` 単独では現行クライアントは続行しない。既存仕様の会社固有の再現根拠はない。[ForgejoのAPIページング](https://forgejo.org/docs/latest/user/api/usage/#pagination)
+- HTTP 403は既存PATを用いた「repo URL / owner/repoを手動登録」で個別読取へ移れる。fixtureでは同一の人工PATで一覧403→個別200を確認し、401・429・500も403と区別した。C限定fixture 2件成功。人工応答の再現用ソースと結果は `/workspace/scratch/appdate-a-src/ForgejoScopeFixture.kt`、`/workspace/scratch/appdate-c-evidence/` に保存。
+- 会社で判定するには、承認済みの既存読取接続において、会社のForgejo版、対象ownerの可視性、既存トークンの読取スコープ、両GETのHTTP状態、一括応答の `Link` と `X-Total-Count` を、トークン値・社内URLなしで確認する必要がある。提供条件がないため会社での一括実用確認は保留。現行の個別登録を継続利用できる。Cの製品変更、会社側のアクセス試行、PATや権限の変更は未実施。
+
+### 独立レビュー差戻し後の確認
+
+- [ふわろんの差戻し](https://github.com/xiaqui/appdate/pull/39#issuecomment-8160539602) の対象は `75ca3fa198a2544f8cfe4f70bb590eeba1b52f43`。P1は、保存状態記録後・退避解除前に中断したケースを修正。退避中は登録画面でSHAを表示せず、復旧対象と記録済みdigestが異なる場合は書き戻し前にSHAとdigestを永続的に解除する。復旧対象と一致する状態は保持する。復旧は新しい準備完了通知を発行せず、不一致時はファイルの既存表示通知を取り消す。過去に通知したSHAの重複防止記録を保持する。
+- API 23／35の模擬環境で、新しい内容・SHAの永続記録と古い退避を種に別サービス・画面を再生成。復旧前のSHA非表示、旧内容への復旧とSHA・digestの解除、失敗した保存の再取得が必要なこと、以前通知したSHAの再通知抑止、未通知SHAの保存成功時1回通知を確認した。状態の永続記録に失敗する模擬では、ファイルの変更前に停止し、退避が残ることを単体試験した。
+- P2は自動取得ON・適格な模擬Wi-Fiで個別更新と同じ `checkAndSave` のAPK取得を匿名HTTP fixtureで検証。失敗（APK 500）と再試行成功の各回で、対象のRelease一覧1件・APK本体1件・対象外0件。失敗回に保存なし、成功回の保存APKのSHA-256はdebug APKと一致し、別登録のキャッシュは両回とも一致した。パッケージマネージャーと回線を模擬し、Aの製品コードは変更なし。
+- [A/B/Cの再現ソースと手順](verification/appdate-0924/README.md) と [JUnit由来の結果一覧](verification/appdate-0924/fixture-results.json) を保存。Cの会社側条件不足による一括確認保留は継続。実機DocumentsProviderとPydroid Recent、実回線、正式署名版からの上書きは未確認。
+
+- 差戻し後の正式鍵なし再試験は通常JUnit 172件、任意fixture 6件（A 2、B 2、C 2）、配送ツール回帰36件が成功。計装Kotlinコンパイル、debugビルド、lint、差分検査に成功。APKのAndroid Debug署名、0.9.24/code41、minSdk 23、targetSdk 35を再照合した。
+
+### C席正式完了・A席引継ぎ
+
+- 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスクID `6b32a360-1f6c-83e8-8e6b-522799c3a098`、固定TASK commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。Draft PR #39、`work/appdate-python-acceptance`、0.9.24/code41候補。
+- Aの試験記録は `2b2f5ae834772ba0e22a8b3fd3115f37e196cba7`、Bの実装は `9d22c847909342f5b54587311a1dd2bcb9078311`、Cの限定調査は `75ca3fa198a2544f8cfe4f70bb590eeba1b52f43`、差戻し対応は `370f08c0107bcc42ebbebc2fd3657cd4229628ef`。
+- 独立再レビューは完全head `370f08c0107bcc42ebbebc2fd3657cd4229628ef` に対してPASS、P0〜P3の未解決指摘なし。P1は復旧したファイルの内容とSHA・通知状態を整合させた。P2は模擬Wi-Fiの個別APK取得で、失敗時・成功時とも対象外HTTP 0件を確認し、A/B/Cのfixture、再現手順、結果を保存した。[ふわろん本人の独立再レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8160773957)
+- 最終headはこの完了記録を追加した文書のみのコミット。独立再レビューheadとの差分はこのファイルだけで、製品・試験・fixtureの内容が一致するため試験結果を引き継ぐ。通常JUnit 172件、追加fixture 6件、配送ツール回帰36件、計装Kotlinコンパイル、debug APKビルド、lint（0エラー・61警告）、差分検査が成功。debug APKは0.9.24/code41、minSdk 23、targetSdk 35。
+- 実機検収はZ3TC（Android 6）と新OSで、ファイル単位の許可、Downloadの同名上書きとPydroid Recentからの手動再オープン、取消・通信断・権限取消時の既存内容保護と復旧、同じSHAの重複取得・通知抑止、0.9.23からの正式署名版上書きと既存APK登録・PAT・保存状態の保持を確認する。実機の操作と回線、正式署名版からの上書きは未確認。会社Forgejoの一括読取は、許可済み読取経路、会社側バージョン・認証スコープ・HTTP応答の確認条件が揃うまで保留。[実機検収項目](../RELEASE.md)
+
 ## PR #38 AppDate 0.9.23/code40
 
 - 発注識別子 `PR38/7886621716/3acaae33f0fef1f83ea7d84d9d6396af4931196a/0.9.23-code40`。[Auto Dev 着手記録](https://github.com/xiaqui/appdate/pull/38#issuecomment-7886667957)と実行履歴を照合し、先行回の終了後に[手動引き継ぎ](https://github.com/xiaqui/appdate/pull/38#issuecomment-7889408563)。Auto Dev が反映済みの実装と保存済み修正を引き継いだ。

@@ -1,0 +1,35 @@
+// Opt-in, host-only fixtures. The application and ordinary test configuration are untouched.
+def fixtureSources = new File(gradle.startParameter.currentDir, 'docs/verification/appdate-0924')
+def sdkCache = System.getenv('APPDATE_ROBO_SDK_DIR')
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.android.testOptions.unitTests.includeAndroidResources = true
+            project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
+            project.dependencies.add('testImplementation', 'androidx.test.ext:junit:1.2.1')
+            project.android.sourceSets.test.java.srcDir(fixtureSources)
+            project.tasks.withType(Test).configureEach {
+                dependsOn 'assembleDebug'
+                inputs.file(project.layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
+                systemProperty 'appdate.fixture.apk',
+                    project.layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile.absolutePath
+                systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+                if (sdkCache) {
+                    systemProperty 'robolectric.offline', 'true'
+                    systemProperty 'robolectric.dependency.dir', sdkCache
+                }
+            }
+        }
+    }
+}
+gradle.settingsEvaluated { settings ->
+    settings.dependencyResolutionManagement.repositories.each { repository ->
+        if (repository.name == 'Google') {
+            repository.content {
+                includeGroupByRegex('androidx(\\..*)?')
+                includeGroupByRegex('com\\.android(\\..*)?')
+                includeGroup('com.google.testing.platform')
+            }
+        }
+    }
+}

@@ -110,7 +110,8 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
     private val connect: (URL) -> HttpURLConnection = TlsCompatibility::open) {
 
     private fun <T> read(link: ReleaseLink, endpoint: String, binary: Boolean, direct: Boolean = false,
-        allowed: () -> Unit = {}, consume: (InputStream) -> T): T {
+        allowed: () -> Unit = {}, stageName: String? = null, accept: String? = null,
+        consume: (InputStream) -> T): T {
         var url = URL(endpoint)
         check(url.protocol == "https" && url.host == (if (direct) "github.com" else "api.github.com") &&
             url.port == -1 && url.userInfo == null)
@@ -123,7 +124,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
             val api = hop == 0 && !direct
             val token = if (api) individual ?: common else null
             val path = URL(endpoint).path.removePrefix("/repos/${link.repository}/releases")
-            val stage = when {
+            val stage = stageName ?: when {
                 hop > 0 -> "APK転送先"
                 direct -> "公開Asset本体"
                 binary -> "Release Asset本体"
@@ -148,7 +149,7 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                     token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                connection.setRequestProperty("Accept", if (binary) "application/octet-stream" else "application/vnd.github+json")
+                connection.setRequestProperty("Accept", accept ?: if (binary) "application/octet-stream" else "application/vnd.github+json")
                 if (binary) assetNetworkOperation("$stage・接続") { connection.connect() }
                 val status = if (binary) assetNetworkOperation("$stage・HTTP応答") { connection.responseCode }
                     else connection.responseCode
@@ -169,7 +170,9 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
                         return stream.use(consume)
                     }
                     301, 302, 303, 307, 308 -> {
-                        if (!binary) throw ImportFailure("repo移転の同一性を追跡できません。新しい名前で別登録してください。旧登録・履歴は保持しています。")
+                        if (!binary) throw ImportFailure(if (stageName != null)
+                            "$stageName の転送が返されました。登録したGitHub repoを確認してください。"
+                        else "repo移転の同一性を追跡できません。新しい名前で別登録してください。旧登録・履歴は保持しています。")
                         val location = connection.getHeaderField("Location") ?: throw ImportFailure("転送先がありません。")
                         hop++
                         url = try { URL(url, location) } catch (_: IOException) {
@@ -224,6 +227,72 @@ internal class GitHubReleases(private val auth: ReleaseAuth,
         val buffer = ByteArrayOutputStream()
         transfer(it, buffer, 4L * 1024 * 1024)
         parse(buffer.toString("UTF-8"))
+    }
+
+    fun resolvePythonCommit(source: PythonSource, raw: String, allowed: () -> Unit): String {
+        val prefix = source.commitPrefix(raw)
+        allowed()
+        if (prefix.length == 40) return prefix
+        val link = ReleaseLink(source.repo, null, null, true)
+        val endpoint = "https://api.github.com/repos/${source.repo}/commits/$prefix"
+        // Request only the object ID. Never follow links or use a tree from a ref lookup.
+        val sha = read(link, endpoint, binary = false, allowed = allowed,
+            stageName = "短縮SHAの照合（曖昧な場合は桁数を増やしてください）",
+            accept = "application/vnd.github.sha") { input ->
+            val out = ByteArrayOutputStream()
+            transfer(input, out, 40L)
+            out.toString("US-ASCII")
+        }
+        allowed()
+        val pinned = pythonCommit(sha)
+        if (!pinned.startsWith(prefix))
+            throw ImportFailure("GitHubのコミットが短縮SHAと一致しません。指定を確認してください。")
+        return pinned
+    }
+
+    fun python(source: PythonSource, commit: String, allowed: () -> Unit = {}): ByteArray {
+        val pinned = pythonCommit(commit)
+        val link = ReleaseLink(source.repo, null, null, true)
+        val base = "https://api.github.com/repos/${source.repo}/git"
+        fun objectJson(endpoint: String) = read(link, "$base/$endpoint", binary = false,
+            allowed = allowed, stageName = "PythonのGit情報") { input ->
+            val out = ByteArrayOutputStream()
+            transfer(input, out, 4L * 1024 * 1024)
+            JSONObject(out.toString("UTF-8"))
+        }
+        fun objectSha(row: JSONObject): String =
+            row.optString("sha").takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+                ?: throw ImportFailure("GitオブジェクトのSHAを照合できません。")
+
+        val commitObject = objectJson("commits/$pinned")
+        if (objectSha(commitObject) != pinned) throw ImportFailure("GitHub応答のcommit SHAが指定と一致しません。")
+        var treeSha = objectSha(commitObject.getJSONObject("tree"))
+        val parts = source.path.split('/')
+        for ((index, component) in parts.withIndex()) {
+            val tree = objectJson("trees/$treeSha")
+            if (objectSha(tree) != treeSha || tree.optBoolean("truncated", true))
+                throw ImportFailure("指定commitのGit treeを照合できません。")
+            val entries = tree.getJSONArray("tree")
+            val match = (0 until entries.length()).asSequence().map(entries::getJSONObject)
+                .filter { it.optString("path") == component }.singleOrNull()
+                ?: throw ImportFailure("登録したパスが指定commitに見つかりません。")
+            val objectId = objectSha(match)
+            if (index < parts.lastIndex) {
+                if (match.optString("type") != "tree" || match.optString("mode") != "040000")
+                    throw ImportFailure("Git tree上の通常ディレクトリを指定してください。")
+                treeSha = objectId
+                continue
+            }
+            val size = match.optInt("size", -1)
+            if (match.optString("type") != "blob" || match.optString("mode") !in setOf("100644", "100755") ||
+                size !in 0..MAX_PYTHON_BYTES)
+                throw ImportFailure("2 MiB以下の通常の.pyファイルを指定してください。")
+            return read(link, "$base/blobs/$objectId", binary = false, allowed = allowed,
+                stageName = "Pythonファイル", accept = "application/vnd.github.raw+json") { input ->
+                readPythonBytes(input, allowed).also { verifyPythonBlob(it, size, objectId) }
+            }
+        }
+        throw ImportFailure("Pythonファイルを特定できません。")
     }
 
     private fun releaseRows(link: ReleaseLink, visit: (JSONObject) -> Boolean) {
