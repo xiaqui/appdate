@@ -56,6 +56,7 @@ internal fun verifyPythonBlob(bytes: ByteArray, expectedSize: Int, expectedSha: 
 
 internal class PythonCancellation {
     private val state = AtomicInteger()
+    val cancelled: Boolean get() = state.get() == 1
     fun cancel(): Boolean = state.compareAndSet(0, 1)
     fun check() { if (state.get() == 1) throw InterruptedException() }
     fun beginSave() { if (!state.compareAndSet(0, 2)) throw InterruptedException() }

@@ -25,6 +25,8 @@ import java.util.concurrent.Executors
 internal data class PythonRegistration(val source: PythonSource, val uri: Uri,
     val commit: String = "", val digest: String = "", val recoveryPending: Boolean = false)
 
+internal class PreparedPython(val source: PythonSource, val commit: String, val bytes: ByteArray)
+
 internal const val PYTHON_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 private const val PYTHON_CHANNEL = "python-acceptance"
 
@@ -68,18 +70,70 @@ internal class PythonDownloads(context: Context,
     private fun remember(entry: PythonRegistration) {
         val info = JSONObject().put("repo", entry.source.repo).put("path", entry.source.path)
             .put("uri", entry.uri.toString()).put("commit", entry.commit).put("sha256", entry.digest)
-        if (!prefs.edit().putString("file:${entry.source.key}", info.toString()).commit())
+        val key = "file:${entry.source.key}"
+        val old = prefs.getString(key, null)
+        if (!prefs.edit().putString(key, info.toString()).commit()) {
+            // SharedPreferences changes its in-memory map even on disk failure.
+            prefs.edit().putString(key, old).commit()
             throw ImportFailure("Python検収の状態を保存できませんでした。")
+        }
+    }
+
+    private fun requireAvailable(source: PythonSource) {
+        if (registration(source.key) != null)
+            throw ImportFailure("同名ファイルは登録済みです。登録一覧から取得または保存先の変更を行ってください。")
+        if (backup(source).read() != null)
+            throw ImportFailure("中断した保存の退避が残っています。上書きを中止しました。")
+    }
+
+    fun prepare(source: PythonSource, commit: String, cancellation: PythonCancellation): PreparedPython {
+        val pinned = pythonCommit(commit)
+        cancellation.check()
+        synchronized(lock) { requireAvailable(source) }
+        val bytes = api.python(source, pinned, cancellation::check)
+        cancellation.check()
+        return PreparedPython(source, pinned, bytes)
+    }
+
+    fun firstSave(prepared: PreparedPython, uri: Uri, flags: Int, create: Boolean): String = synchronized(lock) {
+        val source = prepared.source
+        requireAvailable(source)
+        val target = DocumentPythonTarget(resolver, uri)
+        val journal = backup(source)
+        val entry = PythonRegistration(source, uri)
+        acquire(source, uri, flags)
+        try {
+            verifyDocument(source, uri)
+            val previous = target.read()
+            if (create && previous.isNotEmpty())
+                throw ImportFailure("同名ファイルがあります。「既存を上書き」で選んでください。")
+            // Persist the recovery address before the first write. Never claim a SHA until read-back.
+            remember(entry)
+            val saved = entry.copy(commit = prepared.commit, digest = pythonDigest(prepared.bytes))
+            replacePython(target, journal, previous, prepared.bytes, beforeRestore = {
+                reconcileRestoredContent(entry, it)
+            }) { remember(saved) }
+            ready(saved, alreadySaved = false)
+        } catch (error: Exception) {
+            // Failed rollback must leave both the grant and the recovery row available.
+            if (journal.read() == null && registration(source.key)?.commit.isNullOrEmpty() &&
+                prefs.edit().remove("file:${source.key}").commit()) releaseGrant(uri)
+            throw error
+        }
+    }
+
+    private fun acquire(source: PythonSource, uri: Uri, flags: Int) {
+        validateLocation(source, uri)
+        if (flags and PYTHON_GRANT != PYTHON_GRANT)
+            throw ImportFailure("ファイルの読み取りと書き込みを許可してください。")
+        resolver.takePersistableUriPermission(uri, PYTHON_GRANT)
     }
 
     fun bind(source: PythonSource, uri: Uri, flags: Int) = synchronized(lock) {
         val prior = registration(source.key)
         if (prior != null && (prior.source.repo != source.repo || prior.source.path != source.path))
             throw ImportFailure("同名のDownloadファイルが別のPythonソースに登録済みです。")
-        validateLocation(source, uri)
-        if (flags and PYTHON_GRANT != PYTHON_GRANT)
-            throw ImportFailure("ファイルの読み取りと書き込みを許可してください。")
-        resolver.takePersistableUriPermission(uri, PYTHON_GRANT)
+        acquire(source, uri, flags)
         try {
             verifyDocument(source, uri)
             remember(prior?.copy(uri = uri) ?: PythonRegistration(source, uri))
