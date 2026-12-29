@@ -19,6 +19,15 @@
 - 読返し時の権限失効では自動復旧不能、再許可前の復旧も失敗。同期書込直後の中断は例外復旧を通らない模擬停止で検証。両方で退避内容と仮登録を保持し、サービス・画面再生成時は復旧待ちでSHA・完了通知なし。必要な再許可後に復旧し、旧内容・未保存表示を確認。登録からSHA指定で再試行。全条件で成功時のみSHA・digest・通知を確認し、同一SHAの再通知なし。
 - `APPDATE_ROBO_SDK_DIR=/tmp/robo gradle --offline -I docs/verification/appdate-0924/fixtures.gradle :app:testDebugUnitTest --tests '*PythonDownloadsFixture'` でAPI 23／35各8件（追加4、既存4）計16件成功、失敗・除外0。debugビルド成功。通常JUnit、APK個別、配送ツール、lintは直前候補の結果を参照し、今回は再実行せず。実OSの文書作成・権限変更・プロセス終了・端末再起動・Pydroid Recentは未確認。再レビュー待ち。
 
+### C席正式完了・A席引継ぎ（0.9.25/code42）
+
+- 発注ID `appdate-python-acceptance-fix-0.9.25-vc42`、実タスクID `6b3343be-7298-83e8-84b6-71b9c0cfd0ea`。固定TASK commit `77b6be75b8a255c71b7a55267d4383f321218ec7` / blob `5001559d406e86ebaf36d2ea31028e23d281cf63`。
+- 審査head `9c1ac8feead06bbe0c9b606576a3e06a189836e0` に対する[ふわろん本人の独立再レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8178335685)は **PASS**。初回上書きの失敗・中断時の登録と復旧を検証し、P2解消。P0〜P3の未解決指摘なし。
+- 審査headで実行した模擬Python試験はAPI 23・35各8件、計16件成功。debugビルド成功。
+- 前候補 `95f23fa98521dd4ba700fc7bc53a0bc78bace86b` の通常JUnit 172件、APK個別回帰2件、配送ツール回帰36件、計装Kotlinコンパイルの成功とlint結果（エラー0・警告63）を再利用。製品変更は「未保存」表示1行のみで、これらは審査headで再実行していない。
+- 実OSでの文書作成・永続許可、プロセス終了後の再起動、端末再起動、Pydroid Recent、正式署名版への上書きは未確認。実機の一覧不表示と模擬再現の原因が同一かも未確認。
+- AppDate 0.9.25/code42 のC席作業を正式完了し、A席の意図審査へ引き継ぐ。重CI・正式署名・配送・mergeは未実施。
+
 ## PR #39 AppDate 0.9.24/code41 候補
 
 - 発注ID `appdate-python-acceptance-0.9.24-vc41`、実タスク `6b32a360-1f6c-83e8-8e6b-522799c3a098`。固定TASKは commit `e34120d5b3ecc9b389dadfe105c19dd43bca151e` / blob `3f5b580b4dff934516a8e3a7a2f8141a8ccaee50`。基点 main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。再開時に作業ツリー、PR、ブランチを照合。
