@@ -1,3 +1,11 @@
+## PR #39 AppDate 0.9.26/code43 C席正式完了・A席引継ぎ
+
+- 発注ID `appdate-python-commit-input-0.9.26-vc43`、実タスクID `6b336e16-c5cc-83e8-9303-ce08302250fd`。固定TASK commit `0fe8b09e34257c96434fd5ff9133196dc49cac5d` / blob `ee203fa8945edf1f249302075aa1212de810ef03`。
+- 審査head `47d37e6b4ff3ce2ab031e1ecf60b56ccb08bb63b` と追記前のPR最新headが一致。[ふわろん本人の独立レビュー原文](https://github.com/xiaqui/appdate/pull/39#issuecomment-8182394724) は **PASS**、P0〜P3の指摘なし。管理記録のclaim `dc4b0a9d0650c9cc48d009fc766ffecb8a38b873` とresult `898a8088ab2c74a4da956d06d7d8730bc3c310ba` を照合。
+- 審査済みの試験結果はJUnit 198件成功（通常174件を含む、失敗・除外0）、配送ツール36件成功。計装Kotlinコンパイル・debugビルド成功、lintエラー0・警告63件。今回の差分は本記録の追記のみで再試験なし。
+- 実機のSAF・永続許可、端末再起動、通知、Pydroid Recent、正式版への上書き、実PAT、実回線での通信断は未確認。短縮SHAの一意性判定はGitHub APIに依存し、模擬422の拒否を確認。実APIでの曖昧SHAの衝突は未確認。
+- C席の作業を正式完了し、A席へ引き継ぐ。意図審査・重CI・正式署名・配送・Release・mergeは実施していない。
+
 ## PR #39 AppDate 0.9.26/code43 候補・ふわろん本人の独立レビュー待ち
 
 - 発注 `appdate-python-commit-input-0.9.26-vc43`、実タスク `6b336e16-c5cc-83e8-9303-ce08302250fd`。[起動](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179299681)・[受領](https://github.com/xiaqui/appdate/pull/39#issuecomment-8179373578)と管理branchのlock、guard、receiptを照合。固定TASK commit `0fe8b09e34257c96434fd5ff9133196dc49cac5d` / blob `ee203fa8945edf1f249302075aa1212de810ef03`。open Draft、`work/appdate-python-acceptance`、main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。配送済み `d448701cecd2a327a579ed023a070b1806a8af39` から開始時の差はTASKのみ。ローカルwork保持のためdetached HEADから対象branchに限定してpush。
