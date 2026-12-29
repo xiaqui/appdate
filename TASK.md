@@ -1,6 +1,20 @@
 # TASK — AppDate
 
-## 現在のWork実行対象（唯一）：Python検収の初回保存・登録一覧修正（2026-12-29）
+## 現在のWork実行対象（唯一）：Python検収のコミット入力簡素化（2026-12-29）
+
+社長「できるならそうして なげｔ」（17:19 JST）。C席正式発注。対象は既存PR #39、branch `work/appdate-python-acceptance`。発注ID `appdate-python-commit-input-0.9.26-vc43`。配送済み0.9.25/code42 head `d448701cecd2a327a579ed023a070b1806a8af39` を実装基点とする。main `bbbf396b46e2f378b3f4b4ffdccec3757bdd3ff0`。旧発注 appdate-python-acceptance-fix-0.9.25-vc42 は正式完了 #8178365548、意図審査 #8178395151、CI52475078374、配送52475833309、Release v0.9.25 成功。旧発注を再開せず、履歴/既存PR guardを保全し、新しい発注IDで一意受付。0.9.26/code43候補（未使用を発注時再確認）。Astra Medium Fast優先。追加課金・重複起動禁止。
+
+### 仕様（変更はコミット入力だけ）
+
+- 初回登録と専用一覧の次回取得、双方で40桁の完全SHAに加え、短縮16進commit SHA（7〜39桁、大小文字可）または通常のGitHubコミットURL（https://github.com/<owner>/<repo>/commit/<SHA>）を受け付ける。入力ラベル・説明・エラーを簡潔に更新。40桁を探させない。既存の完全SHA入力はそのまま。
+- URLは正規HTTPS github.com、登録したrepoと一致するコミットパスだけ（そのrepoの短縮または完全SHA）を厳格に解釈する。外部host、userInfo、別repo、他のパス、branch/tag/latest、非16進・不正入力は拒否。URLへ直接アクセス・PAT送信しない。正規のGitHub API固定host/登録repoのみ使用。曖昧・存在しない短縮SHA・API拒否や応答不一致はエラーとし、保存・登録・成功通知を行わない。余計なAPI走査や全コミット一覧の取得をしない。
+- 短縮SHAは登録repoのGitHub commit取得APIで一意なコミットの完全40桁SHAに解決し、返された完全SHAが入力prefixに一致することを確認。以後は既存の完全SHA固定取得（commit/tree/blob/サイズ/読み返し照合）を使い、実際に保存した完全SHAとdigestを永続化・表示・通知。同一解決SHA・同一保存内容の重複取得/通知抑止を維持（短縮解決の通信は必要最小限）。既存認証、API23+、保存先同名Downloadの権限・復旧・旧登録・APK/PAT・Pydroid手動再開を維持。
+- 既存の完整SHAとURL/短縮SHA、初回と次回、別repo/host、存在しない/曖昧/不一致/不正入力、通信エラー・取消・登録/通知/既存ファイルの保全、同一SHA重複、API23と新OSの入力経路を軽量回帰。RELEASE.md/READMEで使い方と実機検収点を明記。既存0.9.25の試験と保存安全性を流用し、過剰なUI/保存形式改変、ブランチ最新自動追従、PR監視、取得ソース自動実行は対象外。
+- C席論君が実装・軽量試験・C席本人独立レビュー・必要修正・正式完了まで。A席の意図審査・必須CI・通常GitHub正式署名配送は正規経路のみ。既公開0.9.24/0.9.25 APK保持。実機まじおkまで製品merge禁止。
+
+## 前回TASK（履歴、再実行禁止）
+
+## 前回実行対象：Python検収の初回保存・登録一覧修正（2026-12-29）
 
 状態：たすkによる仕様保存のみ。未発注。既存PR #39の続きとして扱い、別途実装指示まで着手しない。基点は配送済み0.9.24/code41、head 127f5c41afea7012d9bbbcc4a6f93187bc8d2acc。実機未承認のためmerge禁止。次の未使用版（候補0.9.25/code42）で再検収。
 
