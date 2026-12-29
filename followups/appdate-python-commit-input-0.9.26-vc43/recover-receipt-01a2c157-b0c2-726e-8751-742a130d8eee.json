@@ -1,0 +1,13 @@
+{
+  "seat": "C",
+  "order": "appdate-python-commit-input-0.9.26-vc43",
+  "pr": 39,
+  "task_id": "6b336e16-c5cc-83e8-9303-ce08302250fd",
+  "head": "5cd9a8c298af53a2c913d9f68239f27771246fc7",
+  "terminal_turn": "01a2c157-b0c2-726e-8751-742a130d8eee",
+  "claim": "1f6b08f3c941e5a241f1e8b84a580c3fd0b4dcd2",
+  "turn_id": "01a2c224-7164-74c2-ab50-ea5989409c95",
+  "status": "inProgress",
+  "model": "Astra Medium Fast",
+  "time": "2026-12-29T14:11:44.196Z"
+}
