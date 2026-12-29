@@ -1,3 +1,19 @@
+# AppDate 引き継ぎ — 2026-12-29 23:39 JST
+
+## 最新状態（旧記録より優先）
+
+- main製品統合済みは0.9.23/code40。製品PR [#39](https://github.com/xiaqui/appdate/pull/39) はDraft/open、未merge、branch work/appdate-python-acceptance、確認head 5cd9a8c298af53a2c913d9f68239f27771246fc7。
+- 0.9.24/code41：個別APK更新の対象外HTTP 0件（fixture）、Python検収導入。CI 52362705275・配送52363820722成功。社長実機で単発保存成功、一覧に出ない、同名ファイル事前用意が面倒との報告。総合承認なし。
+- 0.9.25/code42：初回の新規作成/既存上書き、登録永続化・一覧表示の改善。配送head d448701cecd2a327a579ed023a070b1806a8af39、CI 52475078374・配送52475833309成功（[通知](https://github.com/xiaqui/appdate/pull/39#issuecomment-8178618495)）。実機の個別結果は本スレッドでは未確認。
+- **0.9.26/code43：正式配送成功、実機検収待ち。** 初回/次回とも完全SHA、7〜39桁短縮SHA、同一repoの正規GitHub commit URLを受付。短縮のみ固定APIで完全SHAへ解決しprefix照合、保存後完全SHAとSHA-256を表示・通知。入力URLに直接アクセス/PAT転送しない。別repo/host・branch/tag・不正入力を拒否。
+- C席発注 appdate-python-commit-input-0.9.26-vc43、Codex task 6b336e16-c5cc-83e8-9303-ce08302250fd、固定TASK 0fe8b09e34257c96434fd5ff9133196dc49cac5d。独立PASS [#8182394724](https://github.com/xiaqui/appdate/pull/39#issuecomment-8182394724)、正式完了 [#8188506774](https://github.com/xiaqui/appdate/pull/39#issuecomment-8188506774)、A席意図PASS [#8188545212](https://github.com/xiaqui/appdate/pull/39#issuecomment-8188545212)、CI 52540109716、配送52541306380 [成功通知](https://github.com/xiaqui/appdate/pull/39#issuecomment-8188862034)、[Release v0.9.26](https://github.com/xiaqui/appdate/releases/tag/v0.9.26)。JUnit198、配送ツール36成功、lint0エラー63警告、debug build/計装compile成功との記録。今回は試験再実行なし。
+- 次は社長実機検収。Z3TCと新OSで初回新規作成/既存上書き、一覧永続化、短縮SHA/URL、同名更新、Pydroid Recent、通知重複抑止、既存APK/PAT維持を確認。[検収項目](https://github.com/xiaqui/appdate/blob/5cd9a8c298af53a2c913d9f68239f27771246fc7/RELEASE.md)。実OS SAF・実PAT・実回線等未確認。まじおkまでmerge禁止。最新headと配送headを再照合してからmerge。旧発注・CI・配送の重複禁止。
+- Pythonは専用一覧のままでよい。AppDateは取得・保存・通知のみ、審査は倫、実行はPydroid手動。PR監視・自動実行・APK一覧統合は対象外。
+- Forgejo一括読み取りは会社認証条件不足で保留、個別登録維持。PR #16低優先、起動復帰Wi-Fi ONはBubble側復帰優先で保留。恋ちゃんUI全面刷新は独立提案・採用前実装禁止。LAN転送はIPMSGの職域。開発進捗管理は職域拡大を避ける。
+- 実行仕様はPR #39 branchのTASK.mdを優先。mainの旧TASKを再実行しない。本引継ぎはmainの文書のみ更新し、配送済みPR headを変更しない。
+
+## 以前の引き継ぎ（履歴）
+
 # AppDate Center — 次スレッド引き継ぎ（2026-12-21 JST）
 
 対象: xiaqui/appdate / appdate.rin。実装担当は appdate.sol（原則Sol中）。本書は引き継ぎであり、新規発注ではない。
