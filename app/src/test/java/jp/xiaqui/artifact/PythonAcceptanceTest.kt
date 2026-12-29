@@ -81,7 +81,7 @@ class PythonAcceptanceTest {
         }
         assertEquals(sha.lowercase(), fixture.api.resolvePythonCommit(source, base + sha) {})
         for (bad in listOf("", "main", "latest", "v1.0.0", "abcdef", "abcdefg", sha + "1",
-            base + "main", base + "abcdef0/", base + "abcdef0?q", base + "abcdef0#x",
+            base + "main", " " + base + sha, base + sha + "\n", base + "abcdef0/", base + "abcdef0?q", base + "abcdef0#x",
             base + "%61bcdef0", base + "abc def0", base + "abcdef0.patch", base + "abcdef0/..",
             base.replace("https:", "http:") + sha, base.replace("Project", "other") + sha,
             base.replace("Fixtures", "other") + sha, base.replace("/commit/", "/tree/") + sha,

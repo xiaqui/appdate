@@ -48,9 +48,9 @@ class PythonDownloadsFixture {
     private val uri = DocumentsContract.buildDocumentUri(authority, "primary:Download/blast.py")
     private val original = "existing download\n"
     private val python = "print('fixture')\n"
-    private val pinned = "1".repeat(40)
+    private val pinned = "a1".repeat(20)
     private val tree = "2".repeat(40)
-    private val future = "3".repeat(40)
+    private val future = "b3".repeat(20)
     private val futureTree = "4".repeat(40)
     private val futurePython = "print('new commit')\n"
     private val futureBlob = "8cf87e1ffaaa89a7dfa6d4f1a18e96b9b4b4de16"
@@ -59,6 +59,10 @@ class PythonDownloadsFixture {
     @Test fun verifiesSaveDeduplicatesAfterReopenAndKeepsGrantNarrow() = scenario(null)
     @Test fun createsFromFormAndUpdatesFromList() = scenario(true)
     @Test fun overwritesFromFormAndUpdatesFromList() = scenario(false)
+
+    private val commitUrl = "https://github.com/fixtures/project/commit/"
+    @Test fun shortThenUrl() = scenario(true, first = pinned.take(7).uppercase(), next = commitUrl + future.take(39))
+    @Test fun urlThenShort() = scenario(false, first = commitUrl + pinned, next = future.take(7).uppercase())
 
     @Test fun readsLegacyStateWithoutRewritingIt() {
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -82,7 +86,7 @@ class PythonDownloadsFixture {
     @Test fun firstOverwriteKeepsBackupUntilReauthorized() = scenario(false, Fault.REVOKE)
     @Test fun firstOverwriteRecoversAfterInterruptedWrite() = scenario(false, Fault.STOP)
 
-    private fun scenario(create: Boolean?, fault: Fault? = null) {
+    private fun scenario(create: Boolean?, fault: Fault? = null, first: String = pinned, next: String = future) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val file = File(app.filesDir, "fixture-blast.py").apply { writeText(original) }
@@ -145,9 +149,16 @@ class PythonDownloadsFixture {
         var requests = 0
         var disconnected = false
         var httpStatus = 200
+        var cancelDuringLookup: PythonCancellation? = null
+        var resolution: String? = null
         val api = GitHubReleases(SessionAuth(), connect = { url -> object : HttpURLConnection(url) {
             override fun getResponseCode(): Int { requests++; return httpStatus }
             override fun getInputStream() = when {
+                url.path.startsWith("/repos/fixtures/project/commits/") -> {
+                    cancelDuringLookup?.cancel()
+                    val prefix = url.path.substringAfterLast('/')
+                    (resolution ?: listOf(pinned, future).single { it.startsWith(prefix) }).byteInputStream()
+                }
                 url.path.endsWith("/commits/$pinned") -> commitResponse(pinned, tree)
                 url.path.endsWith("/commits/$future") -> commitResponse(future, futureTree)
                 url.path.endsWith("/trees/$tree") -> treeResponse(tree, blob, python.length)
@@ -176,7 +187,34 @@ class PythonDownloadsFixture {
             }
             return
         }
+        fun rejectLookup(entry: PythonRegistration?) {
+            fun lookup(cancel: PythonCancellation = PythonCancellation()) {
+                val input = commitUrl + future.take(7)
+                if (entry == null) appdate.prepare(source, input, cancel)
+                else appdate.fetch(entry, input, cancel)
+            }
+            val before = file.readText()
+            val count = requests
+            for (code in listOf(404, 422, 500)) {
+                httpStatus = code
+                assertThrows(ImportFailure::class.java) { lookup() }
+            }
+            httpStatus = 200
+            resolution = pinned
+            assertThrows(ImportFailure::class.java) { lookup() }
+            resolution = null
+            val cancel = PythonCancellation()
+            cancelDuringLookup = cancel
+            assertThrows(InterruptedException::class.java) { lookup(cancel) }
+            cancelDuringLookup = null
+            assertEquals(count + 5, requests)
+            assertEquals(before, file.readText())
+            assertEquals(entry?.commit, appdate.registrations().singleOrNull()?.commit)
+            assertEquals(entry?.digest, appdate.registrations().singleOrNull()?.digest)
+            assertTrue(shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty())
+        }
         if (create != null) {
+            rejectLookup(null)
             httpStatus = 500
             assertThrows(ImportFailure::class.java) { appdate.prepare(source, pinned, PythonCancellation()) }
             assertTrue(appdate.registrations().isEmpty())
@@ -192,7 +230,7 @@ class PythonDownloadsFixture {
             assertThrows(ImportFailure::class.java) { appdate.firstSave(prepared, uri, PYTHON_GRANT, true) }
             assertTrue(appdate.registrations().isEmpty())
             assertEquals(original, file.readText())
-            return exerciseForm(app, api, file, create)
+            return exerciseForm(app, api, file, create, first, next)
         }
         assertThrows(ImportFailure::class.java) { appdate.bind(source, uri, 0) }
         // A replacement Activity opens while the previous screen's worker is still saving.
@@ -223,6 +261,12 @@ class PythonDownloadsFixture {
         val reopened = PythonDownloads(app, api)
         val saved = reopened.registrations().single()
         assertEquals(pinned, saved.commit)
+        rejectLookup(saved)
+        val initial = requests
+        reopened.fetch(saved, commitUrl + pinned, PythonCancellation())
+        assertEquals(initial, requests)
+        reopened.fetch(saved, commitUrl + pinned.take(7), PythonCancellation())
+        assertEquals(initial + 1, requests)
         val count = requests
         assertTrue(reopened.fetch(saved, pinned, PythonCancellation()).contains("保存済み"))
         assertEquals(count, requests)
@@ -352,7 +396,7 @@ class PythonDownloadsFixture {
         assertTrue(notifications.allNotifications.isEmpty())
     }
 
-    private fun exerciseForm(app: Application, api: GitHubReleases, file: File, create: Boolean) {
+    private fun exerciseForm(app: Application, api: GitHubReleases, file: File, create: Boolean, first: String, next: String) {
         val service = PythonDownloads(app, api)
         val controller = Robolectric.buildActivity(PythonAcceptanceActivity::class.java).setup()
         val screen = controller.get()
@@ -372,17 +416,23 @@ class PythonDownloadsFixture {
             assertTrue(texts(screen.window.decorView).single { it.text.toString() == name }.performClick())
             shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        fun dialog(values: List<String>, positive: Boolean) {
+        fun dialog(values: List<String>, positive: Boolean, rejected: Boolean = false) {
             val alert = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
             val fields = texts(alert.window!!.decorView).filterIsInstance<android.widget.EditText>()
             assertEquals(values.size, fields.size)
             fields.zip(values).forEach { (field, value) -> field.setText(value) }
             alert.getButton(if (positive) -1 else -3).performClick()
             idle()
+            if (rejected) {
+                assertTrue(alert.isShowing)
+                assertNotNull(fields.last().error)
+            }
         }
         fun select(result: Uri?) {
             click("Pythonファイルを登録")
-            dialog(listOf("fixtures/project", "blast.py", pinned), create)
+            dialog(listOf("fixtures/project", "blast.py", "https://github.com/other/project/commit/$pinned"),
+                create, rejected = true)
+            dialog(listOf("fixtures/project", "blast.py", first), create)
             val picker = shadowOf(screen).nextStartedActivityForResult.intent
             assertEquals(if (create) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT, picker.action)
             if (create) assertEquals("blast.py", picker.getStringExtra(Intent.EXTRA_TITLE))
@@ -403,6 +453,10 @@ class PythonDownloadsFixture {
         assertEquals(python, file.readText())
         val entry = PythonDownloads(app, api).registrations().single()
         assertEquals(pinned, entry.commit)
+        assertEquals(pythonDigest(file.readBytes()), entry.digest)
+        assertTrue(labels(screen.window.decorView).any { it.contains(entry.digest) })
+        val message = notifications.allNotifications.single().extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(message.contains(pinned) && message.contains(entry.digest))
         assertEquals(uri, entry.uri)
         assertEquals("fixtures/project", entry.source.repo)
         assertTrue(labels(screen.window.decorView).contains("保存済みSHA\n$pinned"))
@@ -410,8 +464,11 @@ class PythonDownloadsFixture {
         assertThrows(ImportFailure::class.java) {
             service.prepare(PythonSource.parse("fixtures/other", "dir/blast.py"), future, PythonCancellation())
         }
-        click("commit SHAを指定して取得")
-        dialog(listOf(future), true)
+        click("SHA・コミットURLで取得")
+        dialog(listOf("https://user@github.com/fixtures/project/commit/$future"), true, rejected = true)
+        assertEquals(python, file.readText())
+        assertEquals(pinned, service.registrations().single().commit)
+        dialog(listOf(next), true)
         assertEquals(futurePython, file.readText())
         assertTrue(labels(screen.window.decorView).contains("保存済みSHA\n$future"))
         controller.pause().stop().destroy()
